@@ -777,6 +777,7 @@ class MultiLineEnv:
                       'time_table.xlsx', 'passenger_OD.xlsx'}
     JOURNEY_SCHEMA = "transit-simulator-journeys-v1"
     route_a_aligned = False
+    route_a_service_v2 = False
     align_shared_stop_boarding = False
 
     @classmethod
@@ -805,17 +806,33 @@ class MultiLineEnv:
         observation_speed_seed: int | None = None,
         *,
         route_a_aligned: bool = False,
+        route_a_service_v2: bool = False,
         align_shared_stop_boarding: bool = True,
         align_decision_time_neighbors: bool = True,
         align_open_door_hold_clock: bool = True,
         align_alighting_clock: bool = True,
         align_keyed_runtime_rng: bool = True,
         network_xml: str | None = None,
+        continuation: bool = False,
+        demand_seed: int | None = None,
+        scenario_dir: str | None = None,
+        shock_type: str = "none",
+        causal_prior=None,
+        published_timetable=None,
     ):
         self.path   = path
         self.debug  = debug
         self.render = render
         self.journey_demand = self._load_causal_journeys(path)
+        self.route_a_service_v2 = route_a_service_v2
+        if route_a_service_v2:
+            route_a_aligned = True
+            if not all((align_shared_stop_boarding, align_decision_time_neighbors,
+                        align_open_door_hold_clock, align_alighting_clock, align_keyed_runtime_rng)):
+                raise ValueError("Route A service v2 requires all alignment clocks")
+            if network_xml is None:
+                network_xml = os.path.join(os.path.dirname(os.path.abspath(path)),
+                                           "network_data", "a_sorted_busline_edge.xml")
         self.route_a_aligned = route_a_aligned
         self.network_xml = network_xml
         if route_a_aligned:
@@ -906,6 +923,7 @@ class MultiLineEnv:
                 le.central_journey_demand = self.journey_demand is not None
                 if route_a_aligned:
                     le.route_a_aligned = True
+                    le.route_a_service_v2 = route_a_service_v2
                     le.align_decision_time_neighbors = self.align_decision_time_neighbors
                     le.align_open_door_hold_clock = self.align_open_door_hold_clock
                     le.align_alighting_clock = self.align_alighting_clock
@@ -927,6 +945,10 @@ class MultiLineEnv:
 
         self._install_route_coordinate_calibration()
         self._physical_stop_positions = self._install_physical_stop_ids()
+        if route_a_service_v2:
+            self._configure_service_v2(
+                continuation, demand_seed, scenario_dir, shock_type, causal_prior, published_timetable
+            )
         self._load_dynamic_observation_speed_profiles(runtime_calibration_path)
         self._install_backward_headway_observation_speeds()
         self._stations_by_line = self._station_lookup()
@@ -954,6 +976,62 @@ class MultiLineEnv:
             low=np.array([0.0, 0.1], dtype=np.float32),
             high=np.array([60.0, 10.0], dtype=np.float32),
         )
+
+    def _configure_service_v2(self, continuation, demand_seed, scenario_dir, shock_type,
+                              prior, published_timetable):
+        """Freeze exogenous inputs and the published service before the first reset."""
+        from bus_h2o.route_a.causal_prior import CausalArrivalRatePrior, extend_prior, load_prior
+        from bus_h2o.route_a.shocks import shock_metadata
+
+        self.continuation = continuation
+        self.shock_type = shock_type
+        self.shock_metadata = shock_metadata(shock_type)
+        self.demand_seed = int(demand_seed if demand_seed is not None else self._observation_speed_seed or 0)
+        self._scenario_journeys = None
+        if scenario_dir is not None:
+            from bus_h2o.route_a.continuation import scenario_journeys
+            core = scenario_journeys(scenario_dir, self.journey_demand["journeys"])
+            self._scenario_journeys = self._prepare_journeys(core)
+        if prior is None:
+            prior = load_prior()
+        if not isinstance(prior, CausalArrivalRatePrior):
+            raise TypeError("service v2 requires a physical-stop CausalArrivalRatePrior")
+        self.prior = copy.deepcopy(extend_prior(prior) if continuation else prior)
+        published = dict(published_timetable) if published_timetable is not None else None
+        for lid, line in self.line_map.items():
+            line.shock_type = shock_type
+            line.arrival_rate_prior = self.prior
+            for stop in line.stations:
+                for hour in range(self.prior.hours):
+                    self.prior.required_rate(stop.physical_stop_id, lid, hour * 3600)
+            times = [float(trip.launch_time) for trip in line.timetables]
+            if published is not None:
+                times = [float(published.pop(f"{lid}_{i+1}")) for i in range(len(times))]
+                if (any(not math.isfinite(t) or t < 0 for t in times)
+                        or any(a >= b for a, b in zip(times, times[1:]))):
+                    raise ValueError(f"invalid published schedule on {lid}")
+            if continuation:
+                from bus_h2o.route_a.continuation import extend_launches
+                times = extend_launches(times)
+            # Never mutate the process-wide cached dataframe. Reset recreates
+            # Timetables and derives headway targets from this episode's plan.
+            line.timetable_set = pd.DataFrame(dict(
+                launch_time=times, direction=1, launch_turn=range(len(times)),
+            ))
+            line.timetables = line.set_timetables()
+            line.effective_trip_num = line.max_agent_num = len(times)
+        if published:
+            raise ValueError("unknown trip in published service")
+
+    def _prepare_journeys(self, rows):
+        """Freeze background demand before translating any interior pulse."""
+        if self.continuation:
+            from bus_h2o.route_a.continuation import extend_journeys
+            rows = extend_journeys(rows, self.demand_seed)
+        if self.shock_type.startswith("pulse"):
+            from bus_h2o.route_a.shocks import pulse_journeys
+            rows = pulse_journeys(rows, self.shock_type)
+        return rows
 
     def _install_physical_stop_ids(self):
         """Map line-local stop names back to shared SUMO stopping places."""
@@ -1267,15 +1345,21 @@ class MultiLineEnv:
         fractional_copy = scale - whole_copies
         jitter = float(self.journey_demand["departure_jitter_seconds"])
         self._journey_episode_index += 1
+        if self.route_a_service_v2 and self._scenario_journeys is not None:
+            self._pending_initial_journeys = list(self._scenario_journeys)
+            self._generated_journey_ids = {row["journey_id"] for row in self._scenario_journeys}
+            return
+        rng = (np.random.RandomState(self.demand_seed + self._journey_episode_index)
+               if self.route_a_service_v2 else np.random)
         for template in self.journey_demand["journeys"]:
             copies = whole_copies
-            if fractional_copy > 0.0 and np.random.random() < fractional_copy:
+            if fractional_copy > 0.0 and rng.random() < fractional_copy:
                 copies += 1
             for copy_index in range(copies):
                 base_departure = float(template["departure_seconds"])
                 departure = base_departure
                 if jitter > 0.0:
-                    departure += float(np.random.uniform(-jitter, jitter))
+                    departure += float(rng.uniform(-jitter, jitter))
                 departure = float(
                     np.clip(
                         departure,
@@ -1302,6 +1386,12 @@ class MultiLineEnv:
         self._pending_initial_journeys.sort(
             key=lambda row: (row["appearance_time"], row["journey_id"])
         )
+        if self.route_a_service_v2:
+            rows = self._prepare_journeys(self._pending_initial_journeys)
+            self._pending_initial_journeys = rows
+            self._generated_journey_ids = {row["journey_id"] for row in rows}
+            if len(rows) != len(self._generated_journey_ids):
+                raise RuntimeError("duplicate journey in service v2 inputs")
 
     @staticmethod
     def _select_leg_candidate(leg):
@@ -1549,6 +1639,9 @@ class MultiLineEnv:
         self._install_backward_headway_observation_speeds()
         self._stations_by_line = self._station_lookup()
         self._sample_causal_journeys()
+        if self.route_a_service_v2:
+            self.departed_trip_times = {}
+            self.completed_trip_times = {}
         if self.route_a_aligned:
             self._departed_journey_ids = set()
             for line in self.line_map.values():
@@ -1584,8 +1677,10 @@ class MultiLineEnv:
         would charge shared waiters twice. Only active buses require ticking.
         """
         now = self.current_time
+        observation_time = now + 1 if self.route_a_service_v2 else now
         self._inject_due_journeys(now)
         pending, retired = [], []
+        shared_wait = []
         for lid, line in self.line_map.items():
             if not self.align_keyed_runtime_rng and now % line.args["route_state_update_freq"] == 0:
                 for route in line.routes:
@@ -1595,6 +1690,8 @@ class MultiLineEnv:
                 if trip.launch_time > now:
                     break
                 line.launch_bus(trip)
+                if self.route_a_service_v2:
+                    self.departed_trip_times[f"{lid}_{trip.launch_turn + 1}"] = now
                 trip.launched = True
                 line.active_buses.append(line.bus_all[-1])
                 line.next_launch += 1
@@ -1605,13 +1702,24 @@ class MultiLineEnv:
                 bus.drive(now, commands.get(bus.bus_id), line.bus_all, debug)
                 if not bus.on_route:
                     retired.append((lid, bus.bus_id))
+                    if self.route_a_service_v2:
+                        self.completed_trip_times[f"{lid}_{bus.trip_id + 1}"] = observation_time
                 elif bus.decision_pending:
                     pending.append((line, bus))
+                elif (self.route_a_service_v2 and bus.state == BusState.HOLDING
+                      and bus._initial_eligible_waiters):
+                    shared_wait.append((line, bus))
                 elif bus.obs:
                     line.state[bus.bus_id] = [bus.obs]
                     line.reward[bus.bus_id] = bus.reward
             line.active_buses = [b for b in line.active_buses if b.on_route]
 
+        # A later line in this tick may have claimed a frozen queue member.
+        # Publish all such completions before computing any headway.
+        for line, bus in shared_wait:
+            bus._finish_mandatory_service(observation_time)
+            if bus.decision_pending:
+                pending.append((line, bus))
         self._consume_completed_passengers()
         if pending:
             context = PhysicalCoLineContext(self._physical_stop_positions, {
@@ -1619,7 +1727,7 @@ class MultiLineEnv:
                 for lid, line in self.line_map.items()
             })
             for line, bus in pending:
-                bus._prepare_for_action(now, line.bus_all, debug, context)
+                bus._prepare_for_action(observation_time, line.bus_all, debug, context)
                 if bus.obs:
                     line.state[bus.bus_id] = [bus.obs]
                     line.reward[bus.bus_id] = bus.reward
@@ -1633,9 +1741,12 @@ class MultiLineEnv:
                 ),
                 in_vehicle_passengers=sum(len(b.passengers) for b in line.active_buses),
             )
-            line.last_step_passenger_time = ledger.snapshot()
+            if not self.route_a_service_v2:
+                line.last_step_passenger_time = ledger.snapshot()
             line.current_time = now + 1
             ledger.advance_to(line.current_time)
+            if self.route_a_service_v2:
+                line.last_step_passenger_time = ledger.snapshot()
             line.done = line.current_time >= line.max_time
         snapshot = aggregate_passenger_time_snapshots(
             line.last_step_passenger_time for line in self.line_map.values()

@@ -20,6 +20,7 @@ PRIOR_PATH = PACKAGE / "artifacts" / "causal_arrival_rate_prior_v1.json"
 TRAINING = PACKAGE.parent / "training_scenarios_v6" / "formal_v1"
 NOMINAL_SEEDS = range(1201, 1211)
 SCHEMA = "route-a-causal-arrival-rate-v1"
+CONTINUATION_SCHEMA = "route-a-causal-arrival-rate-continuation-v1"
 HOURS = 5
 
 
@@ -31,16 +32,48 @@ def _digest(payload: dict) -> str:
 @dataclass(frozen=True)
 class CausalArrivalRatePrior:
     rates: dict[str, dict[str, list[float]]]
-    sha256: str  # SHA-256 of the complete artifact file
+    sha256: str  # Artifact file or canonical in-memory continuation payload
+    schema: str = SCHEMA
+
+    @property
+    def hours(self) -> int:
+        return HOURS + 2 if self.schema == CONTINUATION_SCHEMA else HOURS
 
     def rate(self, stop_id: str, line_id: str, simulation_seconds: float) -> float:
         # A missing published pair means a schema error. True zeroes are explicit.
         hourly = self.rates[line_id][stop_id]
         hour = int(simulation_seconds // 3600)
-        return hourly[hour] if 0 <= hour < HOURS else 0.0
+        return hourly[hour] if 0 <= hour < self.hours else 0.0
+
+    def required_rate(self, stop_id: str, line_id: str, simulation_seconds: float) -> float:
+        """Reject missing physical-stop bins. No arrivals accrue in the drain."""
+        hourly = self.rates[line_id][stop_id]
+        if len(hourly) != self.hours:
+            raise ValueError(f"incomplete arrival-rate prior for {line_id} at {stop_id}")
+        value = self.rate(stop_id, line_id, simulation_seconds)
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"invalid arrival-rate prior for {line_id} at {stop_id}")
+        return value
 
 
-def load_prior(path=None) -> CausalArrivalRatePrior:
+def extend_prior(prior: CausalArrivalRatePrior) -> CausalArrivalRatePrior:
+    """Copy the last nominal training hour twice, independent of test demand."""
+    if prior.schema == CONTINUATION_SCHEMA:
+        return prior
+    if prior.schema != SCHEMA:
+        raise ValueError("unknown causal arrival-rate prior schema")
+    rates = {}
+    for line, stops in prior.rates.items():
+        rates[line] = {}
+        for stop, hourly in stops.items():
+            prior.required_rate(stop, line, 14400)
+            rates[line][stop] = [*hourly, hourly[4], hourly[4]]
+    digest = _digest({"schema": CONTINUATION_SCHEMA, "source_sha256": prior.sha256,
+                      "rates_per_second": rates})
+    return CausalArrivalRatePrior(rates, digest, CONTINUATION_SCHEMA)
+
+
+def load_prior(path=None, *, continuation=False) -> CausalArrivalRatePrior:
     data = Path(path or PRIOR_PATH).read_bytes()
     payload = json.loads(data)
     expected = payload.pop("payload_sha256")
@@ -51,7 +84,8 @@ def load_prior(path=None) -> CausalArrivalRatePrior:
         for hourly in stops.values():
             if len(hourly) != HOURS or any(not math.isfinite(x) or x < 0 for x in hourly):
                 raise ValueError("invalid hourly arrival rates")
-    return CausalArrivalRatePrior(rates, hashlib.sha256(data).hexdigest())
+    prior = CausalArrivalRatePrior(rates, hashlib.sha256(data).hexdigest())
+    return extend_prior(prior) if continuation else prior
 
 
 def _training_legs(sources: dict):
