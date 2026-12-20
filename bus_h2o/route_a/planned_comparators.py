@@ -7,7 +7,7 @@ A fixed overlay is executed as max(uncompressed headway baseline, floor).
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from itertools import product
@@ -17,9 +17,10 @@ from pathlib import Path
 import random
 from statistics import mean, median
 from types import MappingProxyType
-import xml.etree.ElementTree as ET
 
 from .causal_prior import NOMINAL_SEEDS, PACKAGE, PRIOR_PATH, _digest, load_prior
+from .continuation import CORE_END, DRAIN_END, MIN_TAIL_GAP, fast_accounting, frozen_tail_launches
+from .continuation import published_lines as _published
 from .fixed_table import FixedFloorTable, _manifest, causal_60_active
 from .fleet_blocks import CausalResourceMask
 
@@ -53,19 +54,6 @@ class PublishedTimetable:
         return json.loads(self._provenance_json)
 
 
-def _published():
-    name = "save_obj_bus.add.xml"
-    data = (PACKAGE.parent / "sumo_env" / "initialize_obj" / name).read_bytes()
-    expected = json.loads(PRIOR_PATH.read_bytes())["provenance"]["source_sha256"][name]
-    if sha256(data).hexdigest() != expected:
-        raise ValueError("published training timetable has changed")
-    lines = defaultdict(list)
-    for bus in ET.fromstring(data).iter("bus_obj"):
-        lines[bus.get("belong_line_id_s")].append(
-            (float(bus.get("start_time_n")), bus.get("bus_id_s")))
-    return {line: sorted(rows) for line, rows in sorted(lines.items())}
-
-
 def _gaps(times):
     return [b - a for a, b in zip(times, times[1:])]
 
@@ -75,18 +63,22 @@ class _InvalidGap(ValueError):
 
 
 def redesign_timetable(offset_s=0, *, line_offsets=None, min_gap_s=120, max_gap_s=1800):
-    """Shift published slots in [3600, 18000), preserving all trip identities."""
+    """Shift core slots, tapering the final slot before the fixed tail if needed."""
     lines = _published()
+    tail = frozen_tail_launches()
     overrides = dict(line_offsets or {})
     if overrides.keys() - lines.keys() or not 0 < min_gap_s <= max_gap_s < math.inf:
         raise ValueError("invalid line offsets or gap bounds")
-    rows = []
+    rows, tapered = [], {}
     offsets = {line: float(overrides.get(line, offset_s)) for line in lines}
     for line, trips in lines.items():
         offset = offsets[line]
         if not offset.is_integer():
             raise ValueError("published offsets must be finite whole seconds")
-        shifted = [t + offset if 3600 <= t < 18000 else t for t, _ in trips]
+        shifted = [t + offset if 3600 <= t < CORE_END else t for t, _ in trips]
+        latest = tail[f"{line}_{len(trips) + 1}"] - max(MIN_TAIL_GAP, math.ceil(min_gap_s))
+        if shifted[-1] > latest:
+            shifted[-1] = tapered[trips[-1][1]] = latest
         gaps = _gaps(shifted)
         if not all(min_gap_s <= gap <= max_gap_s for gap in gaps):
             raise _InvalidGap(f"invalid redesigned gap on {line}")
@@ -95,6 +87,7 @@ def redesign_timetable(offset_s=0, *, line_offsets=None, min_gap_s=120, max_gap_
                     for (_, bus), t, fwd, bwd in zip(
                         trips, shifted, [default] + gaps, gaps + [default]))
     metadata = dict(mode="redesigned_published_timetable", line_offsets=offsets,
+                    tapered_launches=tapered,
                     min_gap_s=min_gap_s, max_gap_s=max_gap_s)
     return PublishedTimetable(tuple(rows), json.dumps(metadata, sort_keys=True))
 
@@ -114,10 +107,14 @@ def _provenance(seeds, continuation, max_trip_hold_s):
     calibrated = {name: sha256((path / name).read_bytes()).hexdigest() for name in (
         "simulator_journeys_v1.json", "observation_speed_profiles_v7_v1.npz",
         "segment_runtime_calibration_v7_v4.json")}
-    return dict(training_seeds=seeds, route_a_service_v2=True, demand_scale=1.0,
-                continuation=continuation, max_trip_hold_s=max_trip_hold_s,
-                manifest_sha256=manifests, calibration_sha256=calibrated,
-                prior_sha256=load_prior(continuation=continuation).sha256)
+    metadata = dict(training_seeds=seeds, route_a_service_v2=True, demand_scale=1.0,
+                    continuation=continuation, max_trip_hold_s=max_trip_hold_s,
+                    manifest_sha256=manifests, calibration_sha256=calibrated,
+                    prior_sha256=load_prior(continuation=continuation).sha256)
+    if continuation:
+        metadata.update(tail_launches_sha256=_digest(dict(frozen_tail_launches())),
+                        continuation_controller="h_H")
+    return metadata
 
 
 def _training_scenario(seed):
@@ -142,19 +139,19 @@ def _calibration_path():
     raise FileNotFoundError("missing v7 fast simulator calibration")
 
 
-def _rollout(seed, timetable, table, continuation, max_trip_hold_s):
+def _rollout(seed, timetable, table, continuation, max_trip_hold_s, *, diagnostic_replay=False):
     """Run one fresh nominal v2 day. A missing table selects closed-loop A2."""
     import numpy as np
     from bus_h2o.envs.all_lines_sim_env import AllLinesSimEnv
     from bus_h2o.route_a_sim.pilot_1a_fast_counterpart import _event
-    from .pilot_1a_runner import choose_hold
+    from .pilot_1a_runner import choose_hold, common_continuation_event
 
     path = _calibration_path()
     py_state, np_state = random.getstate(), np.random.get_state()
     try:
         random.seed(seed)
         np.random.seed(seed)
-        horizon = 28800 if continuation else 24000
+        horizon = DRAIN_END if continuation else 24000
         env = AllLinesSimEnv(
             str(path), observation_schema="v7", episode_seconds=horizon,
             network_xml=str(path.parent / "network_data/a_sorted_busline_edge.xml"),
@@ -166,6 +163,7 @@ def _rollout(seed, timetable, table, continuation, max_trip_hold_s):
         )
         env.reset()
         activated, trace = set(), []
+        arm = "A2_causal_h_H_60" if table is None else "A3_fixed_table_F_h_H"
         while not env.done:
             actions = {}
             for (line, bus), obs in env.state.items():
@@ -173,30 +171,34 @@ def _rollout(seed, timetable, table, continuation, max_trip_hold_s):
                     continue
                 event = _event(env.line_map[line], bus, obs[-1])
                 meta = event.metadata
+                hold = choose_hold(arm, event, table=table, continuation=continuation,
+                                   diagnostic_replay=diagnostic_replay)
                 if table is None:
-                    hold = choose_hold("A2_causal_h_H_60", event)
                     key = (line, int(meta["trip_idx"]), event.stop_idx)
                     # A baseline of 60 alone is not an A2 activation.
-                    if causal_60_active(event.sim_time, event.forward_bus_present,
-                                        event.backward_bus_present, meta["causal_lambda"],
-                                        event.onboard_passengers, event.bus_capacity):
+                    common = continuation and not diagnostic_replay and common_continuation_event(event)
+                    if not common and causal_60_active(
+                            event.sim_time, event.forward_bus_present, event.backward_bus_present,
+                            meta["causal_lambda"], event.onboard_passengers, event.bus_capacity):
                         activated.add(key)
                     trace.append((*key, event.sim_time, meta["b_x"], hold))
-                else:
-                    hold = choose_hold("A3_fixed_table_F_h_H", event, table=table)
                 actions[line, bus] = hold
             env.step_to_event(actions)
         ledger = env.passenger_time_snapshot
         summary = env.last_episode_journey_summary
         n = summary["departed_journeys"]
+        expected = set(timetable.launches)
+        if continuation:
+            expected.update(frozen_tail_launches())
         if (ledger.time_seconds != horizon or n != summary["generated_journeys"] or not n
                 or summary["journey_state_balance_error"]
-                or not timetable.launches.keys() <= env.completed_trip_times.keys()
+                or expected != env.departed_trip_times.keys()
+                or expected != env.completed_trip_times.keys()
                 or any(b.missed_alightings for line in env.line_map.values() for b in line.bus_all)):
             raise RuntimeError(f"invalid training rollout on seed {seed}")
         if continuation:
-            from .continuation import fast_accounting
-            score = fast_accounting(env)["core"]["Y"]
+            accounting = fast_accounting(env)
+            score = accounting["core"]["Y"]
         else:
             score = (2 * ledger.accrued_wait_seconds + ledger.accrued_in_vehicle_seconds) / n
         mask = env.resource_mask
@@ -206,6 +208,8 @@ def _rollout(seed, timetable, table, continuation, max_trip_hold_s):
                      projection_count=mask.projection_count, activations=len(activated),
                      incremental_overrides=sum(s > 0 for s in increments),
                      additional_hold_seconds=sum(increments))
+        if continuation:
+            audit.update(fleet_blocks=accounting["fleet_blocks"], diagnostic_replay=diagnostic_replay)
         return score, activated, audit
     finally:
         random.setstate(py_state)
@@ -227,6 +231,7 @@ def fit_closed_loop_floor(training_seeds=NOMINAL_SEEDS, *, timetable=None,
         votes.update(active)
     provenance = _provenance(seeds, continuation, max_trip_hold_s)
     provenance.update(method="A2_causal_h_H_60_closed_loop", timetable_sha256=plan.sha256,
+                      nominal_seeds=seeds,
                       threshold="2 * activated_blocks >= all_blocks", training_runs=audits,
                       votes=[[*key, count] for key, count in sorted(votes.items())])
     return FixedFloorTable({k: 60 for k, count in votes.items() if 2 * count >= len(seeds)},
@@ -290,6 +295,9 @@ def fit_low_dim_overlay(training_seeds=NOMINAL_SEEDS, *, timetable=None, closed_
             seeds, timetable=plan, continuation=continuation, max_trip_hold_s=max_trip_hold_s)
     origin = closed_floor.provenance
     vote_seeds = _seeds(origin.get("training_seeds", ()))
+    if (not set(vote_seeds) <= set(seeds)
+            or _seeds(origin.get("nominal_seeds", vote_seeds)) != vote_seeds):
+        raise ValueError("closed floor nominal seeds must be a subset of the overlay training seeds")
     required = _provenance(vote_seeds, continuation, max_trip_hold_s)
     if (origin.get("timetable_sha256") != plan.sha256
             or origin.get("method") != "A2_causal_h_H_60_closed_loop"
@@ -307,5 +315,6 @@ def fit_low_dim_overlay(training_seeds=NOMINAL_SEEDS, *, timetable=None, closed_
         candidates.append((tuple(profile), plan, FixedFloorTable(cells)))
     _, selected, metadata = _select(candidates, seeds, continuation, max_trip_hold_s)
     metadata.update(method="low_dim_overlay", timetable_sha256=plan.sha256,
-                    vote_sha256=closed_floor.sha256)
+                    vote_sha256=closed_floor.sha256, table_sha256=closed_floor.sha256,
+                    nominal_seeds=vote_seeds)
     return FixedFloorTable(selected, metadata)

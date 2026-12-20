@@ -57,6 +57,7 @@ class AllLinesSimEnv(MultiLineEnv):
         causal_prior: CausalArrivalRatePrior | None = None,
         continuation: bool = False,
         demand_seed: int | None = None,
+        background_seed: int | None = None,
         scenario_dir: str | None = None,
         shock_type: str = "none",
         published_timetable: Mapping[str, float] | None = None,
@@ -106,6 +107,7 @@ class AllLinesSimEnv(MultiLineEnv):
             continuation=continuation,
             shock_type=shock_type,
             demand_seed=demand_seed,
+            background_seed=background_seed,
             scenario_dir=scenario_dir,
             published_timetable=published_timetable,
             align_shared_stop_boarding=align_shared_stop_boarding,
@@ -299,6 +301,14 @@ class AllLinesSimEnv(MultiLineEnv):
         return self.state
 
     def _nested_actions(self, flat_actions: dict[AgentKey, Any]) -> dict[str, dict[int, Any]]:
+        # Validate pending decisions before a projection can spend any trip budget.
+        # Reset includes empty histories for buses that have not yet launched.
+        for key, action in flat_actions.items():
+            if not isinstance(key, tuple) or len(key) != 2:
+                raise ValueError("all-lines actions must use (line_id, bus_id) keys")
+            if ((self.route_a_aligned or self.route_a_service_v2)
+                    and action is not None and not self.state.get(key)):
+                raise ValueError(f"no pending observation for simulator agent {key!r}")
         nested = {
             line_id: {bus_id: None for bus_id in range(line_env.max_agent_num)}
             for line_id, line_env in self.line_map.items()
@@ -311,8 +321,6 @@ class AllLinesSimEnv(MultiLineEnv):
                 if observations and flat_actions.get(key) is None:
                     flat_actions[key] = 0.0
         for key, action in flat_actions.items():
-            if not isinstance(key, tuple) or len(key) != 2:
-                raise ValueError("all-lines actions must use (line_id, bus_id) keys")
             line_id, bus_id = key
             if line_id not in nested or int(bus_id) not in nested[line_id]:
                 raise KeyError(f"unknown simulator agent {key!r}")

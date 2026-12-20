@@ -9,7 +9,7 @@ from statistics import mean
 
 from .baselines import POLICIES, analytic_optimal_hold, simple_trunk_mpc, zero_policy
 from .fast_sim import FastSimulator, run_fast
-from .manifest import NetworkBConfig, build_manifest
+from .manifest import NetworkBConfig, build_manifest, require_clean_service
 from .sumo_runner import run_sumo
 
 
@@ -108,6 +108,7 @@ def benchmark_pair(manifest, policy_name, directory):
     target = Path(directory) / f"p{c.pressure_multiplier}_delay{c.branch_delay_shock:g}" / policy_name
     fast = run_fast(manifest, policy)
     live = run_sumo(manifest, policy, target)
+    require_clean_service(live["missed_alightings"], live["teleports"])
     return dict(pressure=c.pressure_multiplier, delay=c.branch_delay_shock, policy=policy_name,
                 fast=fast, sumo=live)
 
@@ -132,8 +133,6 @@ def overload_recovery_probe():
     for name, manifest in cases.items():
         sim = FastSimulator(manifest)
         metrics = sim.run(zero_policy)
-        if sim.launched:
-            raise RuntimeError("cannot extrapolate waiting cost while buses are still active")
         waiting = [sum(p.depart_time < t <= sim.boarded.get(p.pid, manifest.config.horizon_s)
                        for p in manifest.passengers) for t in (1800, 5400, 9000, 12600, 14400)]
         results[name] = dict(waiting=waiting, Y=metrics["Y_core"], R=metrics["R_core"],
@@ -145,6 +144,18 @@ def write_report(rows, worlds, comparison, recovery, path):
     """Write an English Markdown summary without adding simulation files to the package."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    rows = list(rows)
+    early = {"sumo": 0, "fast": 0}
+    for row in rows:
+        for engine in early:
+            result = row[engine]
+            require_clean_service(result["missed_alightings"], result["teleports"])
+            visits = result["log"] + list(result["terminal_log"].values())
+            if len(visits) != result["stop_visits"]:
+                raise RuntimeError("incomplete visit ledger")
+            early[engine] += sum(v["last_exchange"] is not None and
+                                 v["departure_time"] < v["last_exchange"] + 3 for v in visits)
+    focal = worlds["early"]["observation"]
     lines = [
         "# Network B center verification", "",
         "SUMO and netconvert 1.25.0. Seed 42, headway 360 s, 180 s stagger, "
@@ -155,6 +166,8 @@ def write_report(rows, worlds, comparison, recovery, path):
         "Waiting and riding accrue through 14400 s, even for unfinished journeys. "
         "Y = 2W + V in seconds per passenger. R is the completed fraction. "
         "The 1.4 case has 56 nominal riders per 50 seats and measures finite overload.", "",
+        "Controllers forecast rates and dwell at nominal pressure 1.0 with no hourly override "
+        "or pulse. Scheduled launches and observed progress determine predicted gaps.", "",
         "| Pressure | Shock (s) | Rule | SUMO Y | Fast Y | SUMO W | SUMO V | R | Denials | "
         "Peak buses | Bus hours | Background Y | Combined Y |",
         "|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -182,6 +195,8 @@ def write_report(rows, worlds, comparison, recovery, path):
         f"stop visits, {sum(s['missed_alightings'] for s in live)} missed alightings, "
         f"{sum(s['teleports'] for s in live)} teleports and {sum(s['warnings'] for s in live)} "
         "warning log lines. ID and completion counts above use zero holding.", "",
+        "Counting terminal visits and late boardings, departures before the final exchange "
+        f"tick plus 3 s totaled {early['sumo']} in SUMO and {early['fast']} in the fast simulator.", "",
         "## Finite overload and recovery", "",
         "Fast zero holding with the +90 s delay. Recovery changes only the tail arrival "
         "pressure at 9000 s. Queue sizes count all entries still waiting just before each "
@@ -197,7 +212,8 @@ def write_report(rows, worlds, comparison, recovery, path):
         "", "## Fast coordination probes", "",
         "Pressure 0.6 and through/local ratio 0.5 give a positive interior solution "
         "without saturation. Feeder batches are off to keep arrivals regular. "
-        "The focal A bus has two 360 s own-line gaps and eight riders. "
+        f"The focal A bus has a {focal['forward_headway']:.0f} s forward gap, a predicted "
+        f"{focal['backward_headway']:.0f} s backward gap and {focal['onboard']} riders. "
         "Each fork rolls forward with zero further holds.", "",
         "| B arrival | Predicted gap (s) | Analytic (s) | Best (s) | "
         "Y at 0 | Y at 15 | Y at 30 | Y at 45 | Y at 60 |",
@@ -224,8 +240,8 @@ def write_report(rows, worlds, comparison, recovery, path):
         gain = comparison["gains"][key]
         lines.append(f"| {label} | {gain['coupled']:.6f} | {gain['uncoupled']:.6f} | "
                      f"{gain['difference']:.6f} |")
-    lines.extend(["", "The system-wide own-line controller also corrects within-line disturbances. "
-                  "Its difference from the analytic rule persists without coupling. "
+    lines.extend(["", "At pressure 0.6 the nominal forecast overestimates service times on the approach. "
+                  "The own-line rule can therefore command positive holds even without coupling. "
                   "Only the matched MPC contrast directly isolates the value of live inputs. "
                   "These deterministic checks do not establish policy superiority or statistical equivalence."])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

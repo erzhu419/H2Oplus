@@ -22,7 +22,10 @@ if not __package__:  # Also support direct invocation by file path.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from bus_h2o.route_a.causal_prior import PRIOR_PATH, load_prior
-from bus_h2o.route_a.continuation import DEADLINE, DRAIN_END, prepared_scenario
+from bus_h2o.route_a.continuation import (
+    CORE_END, DEADLINE, DRAIN_END, cohort_accounting, continuation_fleet,
+    frozen_tail_launches, prepared_scenario,
+)
 from bus_h2o.route_a.depot_shift import shifted_scenario
 from bus_h2o.route_a.fleet_blocks import CausalResourceMask, fleet_metrics_from_snapshot
 from bus_h2o.route_a.shocks import SHOCK_TYPES
@@ -117,10 +120,25 @@ def generate_scenario(
     return manifest.parent
 
 
-def choose_hold(arm, event, *, table=DEFAULT_TABLE) -> float:
+def common_continuation_event(event) -> bool:
+    """Identify post-core decisions and frozen tail trips in either simulator."""
+    if event.sim_time >= CORE_END:
+        return True
+    trip_id = (getattr(event, "trip_id", None) or event.metadata.get("trip_id")
+               or getattr(event, "bus_id", None))
+    if trip_id is None:
+        # The fast policy adapter carries a zero-based published trip index.
+        trip_id = f"{event.line_id}_{int(event.metadata['trip_idx']) + 1}"
+    return trip_id in frozen_tail_launches()
+
+
+def choose_hold(arm, event, *, table=DEFAULT_TABLE, continuation=False,
+                diagnostic_replay=False) -> float:
     """Return a physical hold in seconds. No demand label or scoring horizon enters."""
     if arm not in ARMS:
         raise ValueError(f"Unknown arm {arm!r}")
+    if continuation and not diagnostic_replay and common_continuation_event(event):
+        return event.metadata["b_x"]
     if arm == "A0_zero":
         return 0.0
     meta = event.metadata
@@ -182,7 +200,7 @@ def run_episode(
     scenario_dir, arm, *, block=9101, horizon=None, snapshots=None,
     table=DEFAULT_TABLE, sumo_root=None, service_v2=False, continuation=False,
     shock="none", trip_hold_cap=None, sumo_diagnostics_dir=None, custom_table_json=None,
-    timetable_launches=None,
+    timetable_launches=None, diagnostic_replay=False,
 ) -> dict:
     """Evaluate a fresh matched arm and collect all accounting times in one run."""
     if horizon is None:
@@ -195,7 +213,8 @@ def run_episode(
             or sumo_diagnostics_dir is not None or timetable_launches is not None):
         service_v2 = True
     snapshots = _accounting_times(horizon, snapshots)
-    if continuation and horizon >= DRAIN_END:
+    full_continuation = continuation and horizon >= DRAIN_END
+    if full_continuation:
         snapshots = tuple(sorted(set(snapshots) | {DEADLINE, DRAIN_END}))
     if (arm not in ARMS or block not in BLOCKS or shock not in SHOCK_TYPES
             or not (isinstance(table, FixedFloorTable) or table in FLOORS)):
@@ -241,7 +260,9 @@ def run_episode(
             while not bridge.done:
                 events, _, _ = bridge.fetch_events()
                 for event in events:
-                    bridge.apply_action(event, choose_hold(arm, event, table=table))
+                    hold = choose_hold(arm, event, table=table, continuation=continuation,
+                                       diagnostic_replay=diagnostic_replay)
+                    bridge.apply_action(event, hold)
             if bridge.current_time != horizon or set(bridge.snapshots) != set(snapshots):
                 raise RuntimeError("Incomplete Pilot 1A episode or missing accounting snapshot")
             for snapshot in bridge.snapshots.values():
@@ -251,7 +272,7 @@ def run_episode(
                     if snapshot["missed_alighting_events"]:
                         raise RuntimeError("incomplete physical service")
                     if continuation:
-                        # At 24,000 s the tail is still in service.
+                        # Drain validation below uses the frozen core and tail manifest.
                         continue
                 if snapshot["registered_count"] != scenario["scaled_total_persons"]:
                     raise RuntimeError("SUMO cohort size differs from the passenger manifest")
@@ -278,11 +299,15 @@ def run_episode(
             }
             if service_v2:
                 mask = bridge.resource_mask
-                audit = bridge.audit_bus_service_semantics(require_all_departed_trips_completed=False)
+                audit = bridge.audit_bus_service_semantics(
+                    require_all_departed_trips_completed=full_continuation,
+                    expected_trip_ids=shifted.published_launches.keys() if full_continuation else None,
+                )
                 if not audit["passed"]:
                     raise RuntimeError(f"invalid completed trip service: {audit['checks']}")
                 result.update(
                     route_a_service_v2=True,
+                    diagnostic_replay=diagnostic_replay,
                     inputs=shifted.metadata,
                     background_vehicle_teleports=bridge.background_vehicle_teleports,
                     service_audit=audit,
@@ -294,14 +319,17 @@ def run_episode(
                     physical_exits=bridge.service.exits,
                 )
                 final = bridge.snapshots[max(snapshots)]
-                if final["completed_trip_times"].keys() == bridge.bus_obj_dic.keys():
+                if continuation:
+                    result["continuation_controller"] = "arm" if diagnostic_replay else "h_H"
+                if full_continuation:
+                    drain = bridge.snapshots[DRAIN_END]
+                    result["fleet_blocks"] = continuation_fleet(drain, shifted.published_launches.keys())
+                    result["cohorts"] = cohort_accounting(
+                        shifted.departures, drain, bridge.snapshots[DEADLINE]
+                    )
+                elif final["completed_trip_times"].keys() == bridge.bus_obj_dic.keys():
                     result["fleet_blocks"] = fleet_metrics_from_snapshot(
                         final, {key: b.belong_line_id_s for key, b in bridge.bus_obj_dic.items()}
-                    )
-                if continuation and horizon >= DRAIN_END:
-                    from bus_h2o.route_a.continuation import cohort_accounting
-                    result["cohorts"] = cohort_accounting(
-                        shifted.departures, bridge.snapshots[DRAIN_END], bridge.snapshots[DEADLINE]
                     )
             return result
         finally:
@@ -356,11 +384,28 @@ def matched_pair(reference, candidate) -> dict:
     return row
 
 
+def _episode_stem(block, demand, arm, options):
+    """Keep the legacy stem for the default run and identify each service variant."""
+    parts = [f"{block}_d{demand:.2f}_{arm}"]
+    if options.get("service_v2"):
+        parts.append("service-v2")
+    if options.get("continuation"):
+        parts.append("continuation")
+    if options.get("shock", "none") != "none":
+        parts.append(f"shock-{options['shock']}")
+    if options.get("trip_hold_cap") is not None:
+        cap = float(options["trip_hold_cap"])
+        parts.append(f"trip-hold-cap-{int(cap) if cap.is_integer() else cap}")
+    if options.get("diagnostic_replay"):
+        parts.append("diagnostic-replay")
+    return "_".join(parts)
+
+
 def _worker(job):
     output_dir, scenario, arm, options = job
     result = run_episode(scenario, arm, **options)
-    name = f"{result['block']}_d{result['demand']:.2f}_{arm}.json"
-    target = output_dir / name
+    stem = _episode_stem(result["block"], result["demand"], arm, options)
+    target = output_dir / (stem + ".json")
     temporary = target.with_suffix(".json.partial")
     with temporary.open("w") as handle:
         json.dump(result, handle, allow_nan=False, separators=(",", ":"))
@@ -379,24 +424,49 @@ def _write_csv(path, rows):
         writer.writerows(rows)
 
 
-def write_comparisons(output_dir, results):
+def _cohort_snapshot(snapshot, *, background):
+    """Restrict a snapshot to the locked ID cohort and its actual departures."""
+    registered = {pid for pid in snapshot["registered_ids"] if pid.startswith("bg_") == background}
+    departed = registered.intersection(snapshot["departed_ids"])
+    completed = departed.intersection(snapshot["completed_ids"])
+    n = len(departed)
+    wait = sum(snapshot["wait_seconds_by_id"][pid] for pid in departed)
+    ride = sum(snapshot["in_vehicle_seconds_by_id"][pid] for pid in departed)
+    return dict(
+        registered_count=len(registered), departed_count=n, completed_count=len(completed),
+        unfinished_count=n - len(completed), accrued_wait_seconds=wait,
+        accrued_in_vehicle_seconds=ride,
+        welfare_seconds_per_passenger=(2 * wait + ride) / n if n else None,
+        wait_seconds_per_passenger=wait / n if n else None,
+        in_vehicle_seconds_per_passenger=ride / n if n else None,
+        completion_rate=len(completed) / n if n else None,
+        departed_ids=departed, completed_ids=completed, unfinished_ids=departed - completed,
+        passenger_seconds_by_id={pid: snapshot["passenger_seconds_by_id"][pid] for pid in departed},
+    )
+
+
+def write_comparisons(output_dir, results, *, continuation=False):
     cells = {}
     summary, pairs = [], []
+    core_rows, background_rows, core_pairs = [], [], []
+    passenger_fields = (
+        "registered_count", "departed_count", "completed_count", "unfinished_count",
+        "welfare_seconds_per_passenger", "wait_seconds_per_passenger",
+        "in_vehicle_seconds_per_passenger", "completion_rate",
+        "accrued_wait_seconds", "accrued_in_vehicle_seconds",
+    )
     for block, demand, arm, snapshots in results:
         for t, snapshot in snapshots.items():
             cells.setdefault((block, demand, t), {})[arm] = snapshot
     for (block, demand, t), snapshots in sorted(cells.items()):
         key = {"block": block, "demand": demand, "time_seconds": t}
         arms = sorted(snapshots, key=ARMS.index)
+        core = {}
         for arm in arms:
             snapshot = snapshots[arm]
             summary.append({
                 **key, "arm": arm,
-                **{field: snapshot[field] for field in (
-                    "registered_count", "departed_count", "completed_count", "unfinished_count",
-                    "welfare_seconds_per_passenger", "wait_seconds_per_passenger",
-                    "in_vehicle_seconds_per_passenger", "completion_rate",
-                    "accrued_wait_seconds", "accrued_in_vehicle_seconds",
+                **{field: snapshot[field] for field in passenger_fields + (
                     "capacity_denied_count", "distinct_denied_passengers",
                     "missed_alighting_events", "distinct_missed_alighting_passengers",
                 )},
@@ -405,13 +475,22 @@ def write_comparisons(output_dir, results):
                 **snapshot["fleet_metrics"],
                 **snapshot["counts"],
             })
+            if continuation:
+                core[arm] = _cohort_snapshot(snapshot, background=False)
+                background = _cohort_snapshot(snapshot, background=True)
+                for rows, group in ((core_rows, core[arm]), (background_rows, background)):
+                    rows.append({**key, "arm": arm, **{k: group[k] for k in passenger_fields}})
         for first, second in combinations(arms, 2):
-            pairs.append({
-                **key, "reference": first, "candidate": second,
-                **matched_pair(snapshots[first], snapshots[second]),
-            })
+            pair = {**key, "reference": first, "candidate": second}
+            pairs.append({**pair, **matched_pair(snapshots[first], snapshots[second])})
+            if continuation:
+                core_pairs.append({**pair, **matched_pair(core[first], core[second])})
     _write_csv(output_dir / "summary.csv", summary)
     _write_csv(output_dir / "matched_pairs.csv", pairs)
+    if continuation:
+        _write_csv(output_dir / "summary_core.csv", core_rows)
+        _write_csv(output_dir / "matched_pairs_core.csv", core_pairs)
+        _write_csv(output_dir / "summary_background.csv", background_rows)
 
 
 def _values(tokens, convert):
@@ -428,6 +507,8 @@ def main(argv=None):
     parser.add_argument("--horizon", type=int, help="default 27000, or 28800 with continuation")
     parser.add_argument("--service-v2", action="store_true")
     parser.add_argument("--continuation", action="store_true", help="add tail service and enable v2")
+    parser.add_argument("--diagnostic-replay", action="store_true",
+                        help="replay arm-specific continuation decisions for diagnostics only")
     parser.add_argument("--shock", choices=SHOCK_TYPES, default="none")
     parser.add_argument("--trip-hold-cap", type=float)
     parser.add_argument("--sumo-diagnostics-dir", type=Path)
@@ -465,22 +546,23 @@ def main(argv=None):
             block, demand, scenario_root=args.scenario_root, sumo_root=args.sumo_root
         )
         for arm in arms:
-            diagnostics = args.sumo_diagnostics_dir
-            if diagnostics:
-                diagnostics = diagnostics / f"{block}_d{demand:.2f}_{arm}"
             options = dict(block=block, horizon=args.horizon, snapshots=snapshots,
                            table=table, sumo_root=args.sumo_root, service_v2=args.service_v2,
                            continuation=args.continuation, shock=args.shock,
-                           trip_hold_cap=args.trip_hold_cap, sumo_diagnostics_dir=diagnostics)
+                           trip_hold_cap=args.trip_hold_cap, diagnostic_replay=args.diagnostic_replay)
+            if args.sumo_diagnostics_dir:
+                options["sumo_diagnostics_dir"] = (
+                    args.sumo_diagnostics_dir / _episode_stem(block, demand, arm, options)
+                )
             jobs.append((args.output_dir, scenario, arm, options))
     if args.workers == 1:
-        write_comparisons(args.output_dir, map(_worker, jobs))
+        write_comparisons(args.output_dir, map(_worker, jobs), continuation=args.continuation)
     else:
         with ProcessPoolExecutor(
             max_workers=min(args.workers, len(jobs)),
             mp_context=multiprocessing.get_context("spawn"),
         ) as pool:
-            write_comparisons(args.output_dir, pool.map(_worker, jobs))
+            write_comparisons(args.output_dir, pool.map(_worker, jobs), continuation=args.continuation)
 
 
 if __name__ == "__main__":

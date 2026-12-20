@@ -6,19 +6,25 @@ from collections import defaultdict
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 import json
 import math
 from pathlib import Path
 import random
+from types import MappingProxyType
 import xml.etree.ElementTree as ET
 
 from bus_h2o.passenger_time import aggregate_passenger_time_snapshots
-from bus_h2o.route_a.causal_prior import _digest
+from bus_h2o.route_a.causal_prior import PACKAGE, PRIOR_PATH, _digest
 from bus_h2o.route_a.depot_shift import ShiftedScenario, shifted_scenario
+from bus_h2o.route_a.fleet_blocks import fleet_metrics_from_snapshot
 from bus_h2o.route_a.shocks import pulse_departure, shock_metadata
 
 CORE_END = 18000
+CORE_TRIP_COUNT = 389
+TAIL_TRIP_COUNT = 144
+MIN_TAIL_GAP = 120
 TAIL_HOURS = 2
 TAIL_END = CORE_END + TAIL_HOURS * 3600
 DRAIN_END = TAIL_END + 3600
@@ -27,30 +33,63 @@ ENTRY_BANDS = ((0, 3600), (3600, 10800), (10800, 14400), (14400, CORE_END))
 ROUTE_NAMES = ("passengers_direct.rou.xml", "passengers_transfer.rou.xml")
 
 
-def extend_launches(times) -> list[float]:
-    """Continue the final published headway on its original time grid.
+@lru_cache(maxsize=1)
+def published_lines():
+    """Load the original published timetable pinned by the nominal prior."""
+    name = "save_obj_bus.add.xml"
+    data = (PACKAGE.parent / "sumo_env" / "initialize_obj" / name).read_bytes()
+    expected = json.loads(PRIOR_PATH.read_bytes())["provenance"]["source_sha256"][name]
+    if sha256(data).hexdigest() != expected:
+        raise ValueError("published training timetable has changed")
+    lines = defaultdict(list)
+    for bus in ET.fromstring(data).iter("bus_obj"):
+        lines[bus.get("belong_line_id_s")].append(
+            (float(bus.get("start_time_n")), bus.get("bus_id_s")))
+    return MappingProxyType({line: tuple(sorted(rows)) for line, rows in sorted(lines.items())})
+
+
+@lru_cache(maxsize=1)
+def frozen_tail_launches():
+    """Freeze one immutable tail manifest from the original published headways.
 
     The next 705S grid point is 17880. Skip points inside the locked core
     instead of introducing an extra core trip or shifting the tail grid.
     """
+    tail = {}
+    for line, trips in published_lines().items():
+        last = trips[-1][0]
+        gap = last - trips[-2][0]
+        index = len(trips)
+        for i in range(1, math.floor((TAIL_END - last) / gap) + 1):
+            launch = last + i * gap
+            if launch >= CORE_END:
+                index += 1
+                tail[f"{line}_{index}"] = launch
+    if len(tail) != TAIL_TRIP_COUNT:
+        raise ValueError("unexpected number of published tail trips")
+    return MappingProxyType(tail)
+
+
+def extend_launches(times, *, line_id=None) -> list[float]:
+    """Attach the fixed slots for a line, preserving every core trip identity."""
     launches = list(map(float, times))
-    if (len(launches) < 2 or any(not math.isfinite(t) or t < 0 for t in launches)
+    if line_id is None:
+        # A bare original schedule identifies the line. Retiming requires its ID.
+        line_id = next((line for line, trips in published_lines().items()
+                        if launches == [t for t, _ in trips]), None)
+    if (line_id not in published_lines() or len(launches) != len(published_lines()[line_id])
+            or any(not math.isfinite(t) or t < 0 for t in launches)
             or any(a >= b for a, b in zip(launches, launches[1:]))):
-        raise ValueError("expected a strictly increasing nonnegative timetable")
-    gap = launches[-1] - launches[-2]
-    if gap < 1:
-        raise ValueError("Changsha launches must be separated by at least one tick")
-    last = launches[-1]
-    for i in range(1, math.floor((TAIL_END - last) / gap) + 1):
-        launch = last + i * gap
-        if launch >= CORE_END:
-            launches.append(launch)
-    return launches
+        raise ValueError(f"invalid core timetable for {line_id}")
+    tail = [t for key, t in frozen_tail_launches().items() if key.startswith(line_id + "_")]
+    if tail[0] - launches[-1] < MIN_TAIL_GAP:
+        raise ValueError(f"core trip violates the minimum gap before the first tail slot on {line_id}")
+    return launches + tail
 
 
-def _background(departures, demand_seed):
+def _background(departures, demand_seed, background_seed=None):
     """Bootstrap each hour from already scaled, unperturbed final-hour journeys."""
-    rng = random.Random(int(demand_seed) + 100000)
+    rng = random.Random(int(demand_seed) + 100000 if background_seed is None else int(background_seed))
     pool = sorted(pid for pid, t in departures.items() if CORE_END - 3600 <= t < CORE_END)
     for hour in range(1, TAIL_HOURS + 1):
         for i in range(len(pool)):
@@ -64,13 +103,13 @@ def _validate_core(departures, count):
         raise ValueError("core IDs must be unique, disjoint from bg_ and depart before 18000")
 
 
-def extend_journeys(rows: list[dict], demand_seed: int) -> list[dict]:
+def extend_journeys(rows: list[dict], demand_seed: int, *, background_seed=None) -> list[dict]:
     """Return a private sorted fast episode with a deterministic background."""
     by_id = {r["journey_id"]: r for r in rows}
     departures = {pid: r["source_departure_time"] for pid, r in by_id.items()}
     _validate_core(departures, len(rows))
     extended = list(rows)
-    for pid, source, t in _background(departures, demand_seed):
+    for pid, source, t in _background(departures, demand_seed, background_seed):
         extended.append(dict(by_id[source], journey_id=pid, appearance_time=t,
                              source_departure_time=t))
     return sorted(extended, key=lambda r: (r["appearance_time"], r["journey_id"]))
@@ -176,6 +215,11 @@ def _write_people(private, continuation, shock_type, seed, metadata):
 
 def _write_trips(private, continuation, timetable_launches, metadata):
     published = dict(private.published_launches)
+    if continuation:
+        original = {key: t for trips in published_lines().values() for t, key in trips}
+        if published != original:
+            raise ValueError("continuation requires the original published schedule")
+        metadata["tail_launches_sha256"] = _digest(dict(frozen_tail_launches()))
     if timetable_launches is not None:
         if timetable_launches.keys() != published.keys():
             raise ValueError("redesigned timetable must cover exactly the core trip IDs")
@@ -201,20 +245,21 @@ def _write_trips(private, continuation, timetable_launches, metadata):
     for line, buses in lines.items():
         last = buses[-1]
         times = [published[b.attrib["bus_id_s"]] for b in buses]
-        extended = extend_launches(times)
+        if (any(not math.isfinite(t) or t < 0 for t in times)
+                or any(a >= b for a, b in zip(times, times[1:]))):
+            raise ValueError(f"invalid published schedule on {line}")
         if not continuation:
             continue
-        if len(extended) == len(times):
-            raise ValueError(f"no tail service through {TAIL_END} for {line}")
-        tail_service[line] = dict(headway=times[-1] - times[-2],
-                                  first_launch=extended[len(times)], last_launch=extended[-1],
-                                  trip_count=len(extended) - len(times))
-        if times[-1] + (times[-1] - times[-2]) < CORE_END:
-            skipped[line] = dict(last_core=times[-1], headway=times[-1] - times[-2],
-                                 first_tail=extended[len(times)])
-        for index, launch in enumerate(extended[len(times):], len(times) + 1):
-            if launch <= float(last.attrib["start_time_n"]):
-                raise ValueError(f"operating delay crosses first tail launch on {line}")
+        tail = extend_launches(times, line_id=line)[len(times):]
+        if tail[0] - float(last.attrib["start_time_n"]) < MIN_TAIL_GAP:
+            raise ValueError(f"operating delay violates the first tail gap on {line}")
+        original_last = private.published_launches[last.attrib["bus_id_s"]]
+        gap = original_last - private.published_launches[buses[-2].attrib["bus_id_s"]]
+        tail_service[line] = dict(headway=gap, first_launch=tail[0], last_launch=tail[-1],
+                                  trip_count=len(tail))
+        if original_last + gap < CORE_END:
+            skipped[line] = dict(last_core=original_last, headway=gap, first_tail=tail[0])
+        for index, launch in enumerate(tail, len(times) + 1):
             key = f"{line}_{index}"
             bus = deepcopy(last)
             bus.set("bus_id_s", key)
@@ -240,7 +285,7 @@ def _write_trips(private, continuation, timetable_launches, metadata):
             bins = values.split()
             speeds.set(key, " ".join(bins + [bins[-1]] * (8 - len(bins))))
     _write_xml(lines_xml, path)
-    metadata.update(core_trip_count=389, tail_trip_count=len(published) - 389,
+    metadata.update(core_trip_count=CORE_TRIP_COUNT, tail_trip_count=len(published) - CORE_TRIP_COUNT,
                     tail_service_by_line=tail_service, published_launches_sha256=_digest(published),
                     trip_count=len(published), skipped_pre_core_end_launches=skipped,
                     redesigned_timetable=timetable_launches is not None,
@@ -314,27 +359,43 @@ def fast_snapshot(env) -> dict:
     }
 
 
-def cohort_accounting(departures, final_snapshot, deadline_snapshot=None) -> dict:
-    """Score fixed exogenous cohorts, including censored waits and unfinished rides.
+def continuation_fleet(snapshot, expected_trip_ids) -> dict:
+    """Require an actual launch and retirement for each scheduled trip by drain."""
+    expected = set(expected_trip_ids)
+    published = {key for trips in published_lines().values() for _, key in trips}
+    if (snapshot["time_seconds"] != DRAIN_END or len(published) != CORE_TRIP_COUNT
+            or expected != published.union(frozen_tail_launches())):
+        raise RuntimeError("expected the 533 published core and tail trips at drain")
+    for field in ("departed_trip_ids", "completed_trip_ids"):
+        ids = snapshot[field]
+        if len(ids) != len(expected) or set(ids) != expected:
+            raise RuntimeError(f"incomplete {field} at drain, missing={sorted(expected - set(ids))}")
+    if any(t > DRAIN_END for t in snapshot["completed_trip_times"].values()):
+        raise RuntimeError("trip completed after drain")
+    try:
+        metrics = fleet_metrics_from_snapshot(snapshot, {k: k.rsplit("_", 1)[0] for k in expected})
+    except (KeyError, ValueError) as exc:
+        raise RuntimeError("fleet matching requires complete trip times at drain") from exc
+    if not metrics or metrics.get("n_trips") != len(expected) or "matching_size" not in metrics:
+        raise RuntimeError("missing fleet matching at drain")
+    return metrics
 
-    Both completion fractions use the same full cohort denominator. Background
-    includes people scheduled to enter after the 24000 s deadline.
-    """
+
+def cohort_accounting(departures, final_snapshot, deadline_snapshot) -> dict:
+    """Score each cohort on the actual departed set at each accounting boundary."""
     wait = final_snapshot["wait_seconds_by_id"]
     ride = final_snapshot["in_vehicle_seconds_by_id"]
     completed = set(final_snapshot["completed_ids"])
-    if deadline_snapshot is None:
-        # Fast tick 24000 is processed after its 24000 s accounting boundary.
-        # SUMO reports the preceding tick's completions on the boundary itself.
-        start_clock = final_snapshot.get("completion_clock") == "tick_start"
-        deadline = {pid for pid, t in final_snapshot["completed_passenger_times"].items()
-                    if t < DEADLINE or (t == DEADLINE and not start_clock)}
-    else:
-        if deadline_snapshot["time_seconds"] != DEADLINE:
-            raise ValueError("expected 24000 s accounting snapshot")
-        deadline = set(deadline_snapshot["completed_ids"])
+    if deadline_snapshot is None or deadline_snapshot["time_seconds"] != DEADLINE:
+        raise ValueError("expected 24000 s accounting snapshot")
+    departed = set(deadline_snapshot["departed_ids"])
+    deadline = set(deadline_snapshot["completed_ids"])
+    wait_at_deadline = deadline_snapshot["wait_seconds_by_id"]
+    ride_at_deadline = deadline_snapshot["in_vehicle_seconds_by_id"]
     ids = set(departures)
-    if (wait.keys() != ids or ride.keys() != ids or not deadline <= completed <= ids
+    if (wait_at_deadline.keys() != departed or ride_at_deadline.keys() != departed
+            or not deadline <= departed <= ids or not deadline <= completed <= ids
+            or wait.keys() != ids or ride.keys() != ids
             or final_snapshot["time_seconds"] < DEADLINE
             or final_snapshot.get("missed_alighting_events", 0)):
         raise ValueError("expected all departures and physical completion records after service")
@@ -345,14 +406,21 @@ def cohort_accounting(departures, final_snapshot, deadline_snapshot=None) -> dic
         raise ValueError("invalid exogenous cohort windows")
 
     def score(group):
+        entered = group & departed
+        m = len(entered)
+        wd = sum(wait_at_deadline[i] for i in entered)
+        vd = sum(ride_at_deadline[i] for i in entered)
         n = len(group)
         w = sum(wait[i] for i in group)
         v = sum(ride[i] for i in group)
         d = len(group & deadline)
         c = len(group & completed)
-        return dict(N=n, W=w / n if n else None, V=v / n if n else None,
+        return dict(N=n, registered_count=n, departed_count_24000=m,
+                    W=w / n if n else None, V=v / n if n else None,
                     Y=(2 * w + v) / n if n else None,
-                    R_phys_24000=d / n if n else None, R_phys_final=c / n if n else None,
+                    W_24000=wd / m if m else None, V_24000=vd / m if m else None,
+                    Y_24000=(2 * wd + vd) / m if m else None,
+                    R_phys_24000=d / m if m else None, R_phys_final=c / n if n else None,
                     deadline_completed_count=d, completed_count=c,
                     accrued_wait_seconds=w, accrued_in_vehicle_seconds=v)
 
@@ -365,4 +433,7 @@ def fast_accounting(env) -> dict:
     """Score a finished fast run on the same basis as the SUMO audit."""
     departures = {row["journey_id"]: row["source_departure_time"]
                   for row in env._pending_initial_journeys}
-    return cohort_accounting(departures, fast_snapshot(env))
+    final = env.capture_full_system_snapshot()
+    fleet = continuation_fleet(final, env.expected_trip_ids)
+    scores = cohort_accounting(departures, final, env.deadline_snapshot)
+    return dict(scores, fleet_blocks=fleet)

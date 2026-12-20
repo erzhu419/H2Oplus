@@ -815,6 +815,7 @@ class MultiLineEnv:
         network_xml: str | None = None,
         continuation: bool = False,
         demand_seed: int | None = None,
+        background_seed: int | None = None,
         scenario_dir: str | None = None,
         shock_type: str = "none",
         causal_prior=None,
@@ -947,7 +948,8 @@ class MultiLineEnv:
         self._physical_stop_positions = self._install_physical_stop_ids()
         if route_a_service_v2:
             self._configure_service_v2(
-                continuation, demand_seed, scenario_dir, shock_type, causal_prior, published_timetable
+                continuation, demand_seed, background_seed, scenario_dir, shock_type,
+                causal_prior, published_timetable,
             )
         self._load_dynamic_observation_speed_profiles(runtime_calibration_path)
         self._install_backward_headway_observation_speeds()
@@ -977,8 +979,8 @@ class MultiLineEnv:
             high=np.array([60.0, 10.0], dtype=np.float32),
         )
 
-    def _configure_service_v2(self, continuation, demand_seed, scenario_dir, shock_type,
-                              prior, published_timetable):
+    def _configure_service_v2(self, continuation, demand_seed, background_seed, scenario_dir,
+                              shock_type, prior, published_timetable):
         """Freeze exogenous inputs and the published service before the first reset."""
         from bus_h2o.route_a.causal_prior import CausalArrivalRatePrior, extend_prior, load_prior
         from bus_h2o.route_a.shocks import shock_metadata
@@ -987,6 +989,7 @@ class MultiLineEnv:
         self.shock_type = shock_type
         self.shock_metadata = shock_metadata(shock_type)
         self.demand_seed = int(demand_seed if demand_seed is not None else self._observation_speed_seed or 0)
+        self.background_seed = self.demand_seed + 100000 if background_seed is None else int(background_seed)
         self._scenario_journeys = None
         if scenario_dir is not None:
             from bus_h2o.route_a.continuation import scenario_journeys
@@ -998,6 +1001,11 @@ class MultiLineEnv:
             raise TypeError("service v2 requires a physical-stop CausalArrivalRatePrior")
         self.prior = copy.deepcopy(extend_prior(prior) if continuation else prior)
         published = dict(published_timetable) if published_timetable is not None else None
+        core_ids = {f"{lid}_{i+1}" for lid, line in self.line_map.items()
+                    for i in range(len(line.timetables))}
+        if published is not None and published.keys() != core_ids:
+            raise ValueError("published timetable must cover exactly the core trip IDs")
+        tail_ids = set()
         for lid, line in self.line_map.items():
             line.shock_type = shock_type
             line.arrival_rate_prior = self.prior
@@ -1006,13 +1014,14 @@ class MultiLineEnv:
                     self.prior.required_rate(stop.physical_stop_id, lid, hour * 3600)
             times = [float(trip.launch_time) for trip in line.timetables]
             if published is not None:
-                times = [float(published.pop(f"{lid}_{i+1}")) for i in range(len(times))]
+                times = [float(published[f"{lid}_{i+1}"]) for i in range(len(times))]
                 if (any(not math.isfinite(t) or t < 0 for t in times)
                         or any(a >= b for a, b in zip(times, times[1:]))):
                     raise ValueError(f"invalid published schedule on {lid}")
             if continuation:
                 from bus_h2o.route_a.continuation import extend_launches
-                times = extend_launches(times)
+                times = extend_launches(times, line_id=lid)
+                tail_ids.update(f"{lid}_{i+1}" for i in range(len(line.timetables), len(times)))
             # Never mutate the process-wide cached dataframe. Reset recreates
             # Timetables and derives headway targets from this episode's plan.
             line.timetable_set = pd.DataFrame(dict(
@@ -1020,14 +1029,18 @@ class MultiLineEnv:
             ))
             line.timetables = line.set_timetables()
             line.effective_trip_num = line.max_agent_num = len(times)
-        if published:
-            raise ValueError("unknown trip in published service")
+        if continuation:
+            from bus_h2o.route_a.continuation import CORE_TRIP_COUNT, TAIL_TRIP_COUNT
+            if len(core_ids) != CORE_TRIP_COUNT or len(tail_ids) != TAIL_TRIP_COUNT:
+                raise ValueError("incomplete Changsha continuation timetable")
+        self.tail_trip_ids = frozenset(tail_ids)
+        self.expected_trip_ids = frozenset(core_ids | tail_ids)
 
     def _prepare_journeys(self, rows):
         """Freeze background demand before translating any interior pulse."""
         if self.continuation:
             from bus_h2o.route_a.continuation import extend_journeys
-            rows = extend_journeys(rows, self.demand_seed)
+            rows = extend_journeys(rows, self.demand_seed, background_seed=self.background_seed)
         if self.shock_type.startswith("pulse"):
             from bus_h2o.route_a.shocks import pulse_journeys
             rows = pulse_journeys(rows, self.shock_type)
@@ -1283,14 +1296,17 @@ class MultiLineEnv:
         if self._observation_speed_profiles_by_demand is None:
             self._current_observation_speed_profile = None
             return
+        # Service v2 exposes nominal stop speeds while physical runtimes retain
+        # their own demand-conditioned calibration on each line.
+        profile_scale = 1.0 if self.route_a_service_v2 else float(self.demand_scale)
         matching_scales = [
             scale
             for scale in self._observation_speed_profiles_by_demand
-            if np.isclose(scale, float(self.demand_scale), rtol=0.0, atol=1e-12)
+            if np.isclose(scale, profile_scale, rtol=0.0, atol=1e-12)
         ]
         if len(matching_scales) != 1:
             raise ValueError(
-                f"no registered observation-speed demand scale for {self.demand_scale}"
+                f"no registered observation-speed demand scale for {profile_scale}"
             )
         self._observation_speed_episode_index += 1
         profiles = self._observation_speed_profiles_by_demand[matching_scales[0]]
@@ -1349,7 +1365,11 @@ class MultiLineEnv:
             self._pending_initial_journeys = list(self._scenario_journeys)
             self._generated_journey_ids = {row["journey_id"] for row in self._scenario_journeys}
             return
-        rng = (np.random.RandomState(self.demand_seed + self._journey_episode_index)
+        # A continuation bootstraps its background from one fixed core tape.
+        # Keep both source IDs and the sampling seed independent of reset count.
+        fixed_tape = self.route_a_service_v2 and self.continuation
+        episode = 0 if fixed_tape else self._journey_episode_index
+        rng = (np.random.RandomState(self.demand_seed + episode)
                if self.route_a_service_v2 else np.random)
         for template in self.journey_demand["journeys"]:
             copies = whole_copies
@@ -1368,7 +1388,7 @@ class MultiLineEnv:
                     )
                 )
                 journey_id = (
-                    f"episode{self._journey_episode_index}:"
+                    f"episode{episode}:"
                     f"{template['template_id']}:{copy_index}"
                 )
                 if journey_id in self._generated_journey_ids:
@@ -1392,6 +1412,8 @@ class MultiLineEnv:
             self._generated_journey_ids = {row["journey_id"] for row in rows}
             if len(rows) != len(self._generated_journey_ids):
                 raise RuntimeError("duplicate journey in service v2 inputs")
+            if fixed_tape:
+                self._scenario_journeys = tuple(rows)
 
     @staticmethod
     def _select_leg_candidate(leg):
@@ -1642,6 +1664,7 @@ class MultiLineEnv:
         if self.route_a_service_v2:
             self.departed_trip_times = {}
             self.completed_trip_times = {}
+            self.deadline_snapshot = None
         if self.route_a_aligned:
             self._departed_journey_ids = set()
             for line in self.line_map.values():
@@ -1757,6 +1780,17 @@ class MultiLineEnv:
         self._completed_agent_passenger_time.update(dict.fromkeys(retired, snapshot))
         self.passenger_time_snapshot = snapshot
         self.done = all(line.done for line in self.line_map.values())
+        if self.route_a_service_v2 and self.continuation:
+            from bus_h2o.route_a.continuation import DEADLINE, DRAIN_END, fast_snapshot
+            if observation_time == DEADLINE:
+                self.deadline_snapshot = fast_snapshot(self)
+            if observation_time == DRAIN_END and (
+                    self.departed_trip_times.keys() != self.expected_trip_ids
+                    or self.completed_trip_times.keys() != self.expected_trip_ids):
+                raise RuntimeError(
+                    f"incomplete Changsha continuation at drain: expected {len(self.expected_trip_ids)}, "
+                    f"launched {len(self.departed_trip_times)}, completed {len(self.completed_trip_times)}"
+                )
         if self.done:
             for line in self.line_map.values():
                 line.last_episode_passengers = tuple(

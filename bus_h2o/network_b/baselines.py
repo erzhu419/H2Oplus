@@ -47,6 +47,7 @@ def optimal_hold(g_minus, g_plus, n, arrival_rate, w_q=2.0, w_i=1.0):
 
 
 def analytic_optimal_hold(obs):
+    """Use the tracker forecast supplied to the policy at decision time."""
     return optimal_hold(obs["g_minus"], obs["g_plus"], obs["onboard"], obs["arrival_rate"])
 
 
@@ -55,7 +56,7 @@ def simple_trunk_mpc(obs):
 
     Forecast a common shift through downstream stops and charge displaced
     flexible boardings up to available seats. L0 imputes the competing bus
-    from the periodic phase. The own-line contribution uses captive demand.
+    from the periodic phase. Both rates come from the same nominal prior.
     """
     if not obs["downstream_stops"]:
         return 0.0
