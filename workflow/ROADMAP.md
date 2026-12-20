@@ -16,14 +16,18 @@ The rejected IEEE T-ITS manuscript (`T-ITS-26-10-6104`) failed because:
 4. **Questionable rule physics & unverified thresholds (R3, R4 #4, R1 #5, AE #2)**: `I_b = 0` triggered 98.18% on regular trips at early stops 0–7 (shifting downstream arrivals +2.5 min later and worsening network headway SD), appearing tailored to the `T = 24,000 s` horizon cutoff; no sensitivity sweep over thresholds.
 5. **Single network & missing external SOTA baselines (R1 #9, R2, R3, R4 #5, AE #4)**: Only Changsha 12-line network; missing rolling-horizon passenger-time MPC, distributional transit RL, MARL, and `tdag059` baselines (BC, CQL, RE-SAC, WSRL, RLPD).
 
-**Route A Success Criterion (Hard Go/No-Go Gate before Confirmation/Paper)**:
+**Route A Success Criterion (User-Approved Go/No-Go Gates — Confirmed 2026-12-20)**:
 A **clean, zero-leakage, service-invariant learning controller** trained using offline microscopic logs + bounded interaction in an aligned fast event-based simulator MUST:
-1. **Strictly eliminate all P0 code/evaluation defects**: zero arrival-rate look-ahead leakage (`rl_bridge.py:480-484`), aligned event-simulator neighbor observation timing & completion denominator, frozen SUMO/libsumo `1.25.0` runtime across collection/evaluation, and verified signed intervention-response simulator fidelity.
-2. **Achieve genuine, end-to-end learning dominance WITHOUT ad-hoc hand-crafted inference hacks** (no post-hoc `Eq. 14` guillotine, no hard-coded `I_b=0` 60-s override — OR if a lightweight safety shield is ablated, the *learned policy itself* must drive the primary gain):
-   - Beat **Zero hold**, **Daganzo**, **Two-way linear `h_H`**, **Rolling-horizon Passenger-Time MPC**, **Legacy `h_H + 60-s rule`**, AND **offline/online/hybrid RL SOTA** (`BC`, `CQL`, `IQL`, `RE-SAC`, `Online SAC`, `RLPD`, `WSRL`, `DARC`, `QR-SAC`, `Event-driven MARL`) on **generalized passenger time `Y` AND completion rate `R_cmp`** across **ALL demand regimes (0.75×, 1.00×, 1.25×)** on **fresh, unseen Changsha SUMO test blocks** (never touching old v20 confirmation seeds 8101–8110/8201–8210 for dev tuning!).
-3. **Demonstrate genuine cross-network generalization & applicability boundaries**:
-   - Evaluate **A → A** (Changsha unseen), **A → B** (Changsha → independent synthetic 2-line shared-trunk SUMO corridor, zero-shot transfer!), and **B → B** (synthetic retrained), plus a **27-cell Domain of Applicability** response surface over `Headway (180/360/600 s) × Onboard-to-Boarding Ratio (Low/Med/High) × Demand (0.6/1.0/1.4)` + stop-spacing/capacity probes.
-4. **Resolve ALL valid technical points from Reviewer 1 (R1-1 through R1-7, R1-9)** while **strictly rejecting R1-8's 4 coercive unrelated citations**.
+1. **Strictly eliminate all P0 code/evaluation defects**: zero arrival-rate look-ahead leakage (`rl_bridge.py:480-484`, `all_lines_sim_env.py:94-103`), uncompressed raw $b(x)=h_H(x)$, fail-closed SUMO actuation & sensor handling, aligned event-simulator shared-stop multi-line boarding / neighbor timing / completion denominator, unified tie-ordering, and frozen SUMO/libsumo `1.25.0` runtime.
+2. **Offline Dataset Policy (User Option 1)**: Quarantine the 30 contaminated `myopic-welfare` episodes in `D_off`; regenerate strictly causal features + uncompressed $b(x)$ on the remaining **210 clean episodes** (SUMO `1.27.1`, explicitly labeled as mixed-runtime warm-start sensitivity for Phase 1–2); decide after Pilot 1C whether to recollect a pure-`1.25.0` offline dataset (including gain-1 `h_H` & schedule control) before Phase 5 confirmation.
+3. **Prospective Advancement & Dominance Gate (User Option 1 — Balanced Top-Venue Gate)**:
+   - On pooled welfare across demands against each key comparator (`h_H`, `Causal h_H+60`, `Fixed Table F`, `Rolling-Horizon MPC`, and best offline/hybrid RL baselines): achieve **`>= 10 s/pax` net welfare improvement** (`\delta = 10 s/pax`),
+   - Per-demand completion noninferiority: **`<= 0.10 pp` max completion loss per demand** (with strict `0.00 pp` nondegradation reported explicitly alongside),
+   - Per-demand welfare harm cap: **`<= 5 s/pax` max degradation in any single demand regime** (explicitly mapping low-demand applicability boundaries rather than overclaiming universal dominance),
+   - All evaluated on **fresh, unseen Changsha SUMO blocks** (Phase 1A/1B/1C dev blocks: fresh seeds `9101–9103` / `9201–9203`, completely disjoint from historical v14–v20 seeds `5101–8210`; Phase 5 confirmation blocks: fresh seeds `9501–9525` / `9601–9625`).
+4. **Demonstrate genuine cross-network generalization & applicability boundaries**:
+   - Evaluate **A → A** (Changsha unseen), **A → B** (Changsha → independent synthetic 2-line shared-trunk SUMO corridor, zero-shot transfer!), and **B → B** (synthetic retrained), staged **9 corners+center → 27-cell Domain of Applicability** over `Headway (180/360/600 s) × Through-to-Local Ratio (0.5/2/5) × Pressure (0.6/1.0/1.4)` + stop-spacing/capacity probes.
+5. **Resolve ALL valid technical points from Reviewer 1 (R1-1 through R1-7, R1-9)** while **strictly rejecting R1-8's 4 coercive unrelated citations**.
 
 ---
 
