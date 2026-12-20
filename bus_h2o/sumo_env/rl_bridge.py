@@ -82,7 +82,19 @@ class SumoRLBridge:
         passenger_obj_xml: Optional[str] = None,
         edge_xml: Optional[str] = None,
         sumo_backend: str = "libsumo",
+        route_a_strict: bool = False,
+        causal_arrival_rate_prior=None,
+        published_launches: Optional[Dict[str, float]] = None,
+        snapshot_times: Tuple[int, ...] = (24000, 27000),
     ) -> None:
+        self.route_a_strict = route_a_strict
+        if route_a_strict:
+            from bus_h2o.route_a.causal_prior import load_prior
+            if time_step != 1 or scale != 1:
+                raise ValueError("Route A requires one-second ticks and unscaled SUMO inputs")
+            self.causal_arrival_rate_prior = load_prior(causal_arrival_rate_prior)
+            self.published_launches = published_launches
+            self.snapshot_times = frozenset(snapshot_times)
         self.root_dir = os.path.abspath(root_dir)
         self.sumo_cfg = sumo_cfg if os.path.isabs(sumo_cfg) else os.path.join(self.root_dir, sumo_cfg)
         self.gui = gui
@@ -392,8 +404,8 @@ class SumoRLBridge:
         Supplying ``--fcd-output /dev/null`` still makes SUMO construct an FCD
         record for every selected vehicle at every step.  Canonical rollouts do
         not consume those records, so remove output-only configuration before
-        startup.  The temporary file lives beside the source config so relative
-        network and route paths keep exactly the same resolution semantics.
+        startup. Legacy runs keep the temporary file beside the source config.
+        Route A rebases inputs so the source directory can stay read-only.
         """
 
         if self._runtime_sumo_cfg_path is not None:
@@ -418,10 +430,21 @@ class SumoRLBridge:
         if not changed:
             return self.sumo_cfg
 
+        runtime_dir = os.path.dirname(self.sumo_cfg)
+        if self.route_a_strict:
+            # Keep read-only source scenarios untouched even when diagnostics
+            # need stripping. Rebase the relative SUMO inputs before moving.
+            for option in root.findall("input/*"):
+                if option.tag in {"net-file", "additional-files", "route-files"}:
+                    option.set("value", ",".join(
+                        os.path.join(runtime_dir, name.strip())
+                        for name in option.get("value").split(",")
+                    ))
+            runtime_dir = None
         file_descriptor, runtime_path = tempfile.mkstemp(
             prefix=".transit_runtime_",
             suffix=".sumocfg",
-            dir=os.path.dirname(self.sumo_cfg),
+            dir=runtime_dir,
         )
         try:
             with os.fdopen(file_descriptor, "wb") as handle:
@@ -446,6 +469,11 @@ class SumoRLBridge:
         self.line_obj_dic = result[3]
         self.bus_obj_dic = result[4]
         self.passenger_obj_dic = result[5]
+        if self.route_a_strict:
+            from bus_h2o.route_a.baseline_contract import RouteAAudit
+            self._audit = RouteAAudit(self, self.published_launches)
+            self.decision_log = self._audit.log
+            self.snapshots = self._audit.snapshots
         for bus in self.bus_obj_dic.values():
             bus.last_forward_headway = None  # Store the last calculated forward headway (for backward bus logic)
             if not hasattr(bus, 'trajectory_dict'):
@@ -480,7 +508,8 @@ class SumoRLBridge:
         trigger_time = 900
         for stop_id, stop_obj in self.stop_obj_dic.items():
             stop_obj.get_accessible_stop(self.line_obj_dic)
-            stop_obj.get_passenger_arriver_rate(self.passenger_obj_dic)
+            if not self.route_a_strict:
+                stop_obj.get_passenger_arriver_rate(self.passenger_obj_dic)
             stop_obj.get_initial_just_leave_data(line_station_od_otd_dict, trigger_time)
         
         # Optimization: Skip signal object initialization as it is unused for Holding Control
@@ -490,7 +519,17 @@ class SumoRLBridge:
             
         for bus_id, bus_obj in self.bus_obj_dic.items():
             line = self.line_obj_dic[bus_obj.belong_line_id_s]
-            bus_obj.get_arriver_timetable(line)
+            if self.route_a_strict and self.published_launches is not None:
+                # Published speed profiles have five bins. A delayed launch
+                # may be in hour six, but the published timetable is unchanged.
+                operating = bus_obj.start_time_n
+                try:
+                    bus_obj.start_time_n = self._audit.published[bus_id]
+                    bus_obj.get_arriver_timetable(line)
+                finally:
+                    bus_obj.start_time_n = operating
+            else:
+                bus_obj.get_arriver_timetable(line)
 
         for line_id, line in self.line_obj_dic.items():
             self.stop_indices[line_id] = {stop_id: idx for idx, stop_id in enumerate(line.stop_id_l)}
@@ -502,6 +541,8 @@ class SumoRLBridge:
             if len(buses) > 1:
                 buses.sort(key=lambda b: b.start_time_n)
                 start_times = [b.start_time_n for b in buses]
+                if self.route_a_strict:
+                    start_times = [self._audit.published[b.bus_id_s] for b in buses]
                 diffs = [j - i for i, j in zip(start_times[:-1], start_times[1:])]
                 if diffs:
                     self.line_headways[line_id] = float(np.median(diffs))
@@ -516,7 +557,9 @@ class SumoRLBridge:
                 end_pos = traci.busstop.getEndPos(stop_id)
                 length = max(end_pos - start_pos, 15.0)
                 self.station_capacities[stop_id] = int(length // 15.0)
-            except Exception:
+            except Exception as exc:
+                if self.route_a_strict:
+                    raise RuntimeError(f"station geometry failed at {stop_id}") from exc
                 self.station_capacities[stop_id] = 2  # Safe default if TraCI fails
 
         # Precalculate absolute distances of each stop from the start of its respective line
@@ -555,6 +598,9 @@ class SumoRLBridge:
     # endregion
 
     # region RL hooks
+    def fleet_metrics(self):
+        return self._audit.fleet_metrics()
+
     def fetch_events(self) -> Tuple[List[DecisionEvent], bool, List[str]]:
         if self.done:
             return [], True, []
@@ -585,14 +631,11 @@ class SumoRLBridge:
         """Subscribe to aggregate welfare and station-capacity variables."""
 
         self._passenger_time_subscribed_bus_ids.clear()
+        variables = (tc.VAR_BUS_STOP_WAITING, tc.VAR_STOP_STARTING_VEHICLES_IDS)
+        if self.route_a_strict:
+            variables += (tc.VAR_BUS_STOP_WAITING_IDS,)
         for stop_id in self.stop_obj_dic:
-            traci.busstop.subscribe(
-                stop_id,
-                (
-                    tc.VAR_BUS_STOP_WAITING,
-                    tc.VAR_STOP_STARTING_VEHICLES_IDS,
-                ),
-            )
+            traci.busstop.subscribe(stop_id, variables)
 
     @staticmethod
     def _next_passable_lines(passenger: Any, line_obj_dic: Dict[str, Any]) -> List[str]:
@@ -660,6 +703,8 @@ class SumoRLBridge:
             return
 
         if previous_state == "Stop" and current_state != "Stop":
+            if self.route_a_strict:
+                self._audit.departed(bus_obj, next(iter(bus_obj.just_server_stop_data_d)), traci)
             current_onboard = set(traci.vehicle.getPersonIDList(bus_id))
             for passenger_id in current_onboard:
                 passenger = self.passenger_obj_dic.get(passenger_id)
@@ -678,12 +723,17 @@ class SumoRLBridge:
     def _subscribe_bus_passenger_count(self, bus_id: str) -> None:
         if bus_id in self._passenger_time_subscribed_bus_ids:
             return
-        traci.vehicle.subscribe(bus_id, (tc.VAR_PERSON_NUMBER,))
+        variables = (tc.VAR_PERSON_NUMBER,)
+        if self.route_a_strict:
+            variables += (tc.LAST_STEP_PERSON_ID_LIST,)
+        traci.vehicle.subscribe(bus_id, variables)
         self._passenger_time_subscribed_bus_ids.add(bus_id)
 
     def _subscription_passenger_counts(
         self, bus_ids: Set[str]
     ) -> Tuple[int, int]:
+        if self.route_a_strict:
+            return self._audit.passenger_counts(self.stop_obj_dic, bus_ids, traci, tc)
         stop_results = traci.busstop.getAllSubscriptionResults() or {}
         waiting = 0
         for stop_id in self.stop_obj_dic:
@@ -921,6 +971,8 @@ class SumoRLBridge:
 
     def apply_action(self, event: DecisionEvent, action_value: Any) -> None:
         if not self.initialized or self.done:
+            if self.route_a_strict:
+                raise RuntimeError("cannot actuate outside an active episode")
             return
 
         # The registered control problem has one physical degree of freedom:
@@ -959,6 +1011,10 @@ class SumoRLBridge:
                 + float(event.base_stop_duration),
             )
         )
+        if self.route_a_strict:
+            if event.sim_time != self.current_time or event.assigned_action is not None:
+                raise RuntimeError(f"late or duplicate hold for {bus_id} at {stop_id}")
+            service_completion_time = event.sim_time
         
         try:
             # Physics Override Fix: setMaxSpeed only caps the vehicle mechanically,
@@ -969,8 +1025,19 @@ class SumoRLBridge:
             # The event is emitted after base passenger service. SUMO treats a
             # changed duration as time remaining from this modification instant;
             # using base+hold here would execute the base dwell twice.
-            traci.vehicle.setStopParameter(bus_id, 0, "duration", str(hold_value))
-        except traci.TraCIException as e:
+            # SUMO 1.25 decrements remaining duration before testing release.
+            # Without the extra tick both 0 and 1 depart at the command time.
+            duration = hold_value
+            if self.route_a_strict and hold_value > 0:
+                duration += self.time_step
+            traci.vehicle.setStopParameter(bus_id, 0, "duration", str(duration))
+            if self.route_a_strict:
+                self._audit.commanded(event, hold_value, duration, traci)
+        except Exception as e:
+            if self.route_a_strict:
+                raise RuntimeError(f"failed to apply hold to {bus_id} at {stop_id}") from e
+            if not isinstance(e, traci.TraCIException):
+                raise
             # If it still fails, log it but don't crash.
             # This might happen if the bus somehow left the stop despite our best efforts.
             print(f"WARNING: Failed to apply holding to {bus_id} at {stop_id}. Error: {e}")
@@ -996,11 +1063,24 @@ class SumoRLBridge:
     # region simulation stepping
     def _advance_until_event(self) -> None:
         while not self.done and not self.decision_queue:
-            self._advance_one_step()
+            try:
+                self._advance_one_step()
+            except Exception as exc:
+                if self.route_a_strict and not isinstance(exc, RuntimeError):
+                    raise RuntimeError(f"SUMO step failed at {self.current_time}") from exc
+                raise
 
     def _advance_one_step(self) -> None:
         if self.done:
             return
+        # Strict decisions are applied on the observed tick. Include the
+        # horizon's arrivals and departures before taking the last snapshot.
+        if self.route_a_strict:
+            traci.simulationStep()
+            self.current_time = traci.simulation.getTime()
+            self.steps += 1
+            if self.current_time != self.steps:
+                raise RuntimeError("Route A simulation clock drift")
         simulation_current_time = traci.simulation.getTime()
         self.passenger_time_ledger.advance_to(simulation_current_time)
         completed_bus_ids = []
@@ -1116,12 +1196,16 @@ class SumoRLBridge:
                 simulation_current_time,
             )
 
-        self._collect_new_events(simulation_current_time)
-
-        traci.simulationStep()
-        self.current_time = traci.simulation.getTime()
-        self.passenger_time_ledger.advance_to(self.current_time)
-        self.steps += 1
+        if self.route_a_strict:
+            self._audit.observe(self, traci, tc, simulation_current_time)
+            if self.steps < self.max_steps:
+                self._collect_new_events(simulation_current_time)
+        else:
+            self._collect_new_events(simulation_current_time)
+            traci.simulationStep()
+            self.current_time = traci.simulation.getTime()
+            self.passenger_time_ledger.advance_to(self.current_time)
+            self.steps += 1
 
         self._check_station_capacity()
 
@@ -1136,6 +1220,8 @@ class SumoRLBridge:
                 values = subscription_results.get(stop_id) or {}
                 parked_buses = values.get(tc.VAR_STOP_STARTING_VEHICLES_IDS)
                 if parked_buses is None:
+                    if self.route_a_strict:
+                        raise RuntimeError(f"missing station subscription for {stop_id}")
                     parked_buses = traci.busstop.getVehicleIDs(stop_id)
                     self._station_capacity_subscription_fallbacks += 1
                 occupancy = len(parked_buses)
@@ -1145,10 +1231,14 @@ class SumoRLBridge:
                 )
                 if occupancy >= capacity:
                     self._station_capacity_saturation_station_steps += 1
-            except Exception:
+            except Exception as exc:
+                if self.route_a_strict:
+                    raise RuntimeError(f"failed occupancy read at {stop_id}") from exc
                 self._station_capacity_observation_errors += 1
 
     def _find_neighbors(self, line_id: str, current_bus_id: str) -> Tuple[Optional[Any], Optional[Any]]:
+        if self.route_a_strict:
+            return self._audit.neighbors[current_bus_id]
         # Find all buses on this line
         buses = [b for b in self.bus_obj_dic.values() if b.belong_line_id_s == line_id]
         # Sort by start_time_n (earlier start time = forward bus)
@@ -1200,6 +1290,10 @@ class SumoRLBridge:
         used to build the calibrated low-fidelity simulator demand.
         """
 
+        if self.route_a_strict:
+            return self.causal_arrival_rate_prior.rate(
+                stop_internal_obj.stop_id_s, line_id, simulation_current_time
+            )
         if stop_internal_obj is None:
             return 0.0
         period = int(max(simulation_current_time, 0.0) // 3600)
@@ -1230,7 +1324,9 @@ class SumoRLBridge:
         return float(total_rate)
 
     def _collect_new_events(self, simulation_current_time: float) -> None:
-        for bus_id, bus_obj in self.bus_obj_dic.items():
+        # Resolve same-tick predecessor visibility in canonical scheduled order.
+        buses = self._audit.ordered_buses if self.route_a_strict else self.bus_obj_dic.items()
+        for bus_id, bus_obj in buses:
             if bus_obj.bus_state_s != "Stop" or not bus_obj.just_server_stop_data_d:
                 continue
             stop_id = next(iter(bus_obj.just_server_stop_data_d.keys()))
@@ -1290,6 +1386,12 @@ class SumoRLBridge:
                 target_backward = abs(
                     scheduled_backward_bus.start_time_n - bus_obj.start_time_n
                 )
+            if self.route_a_strict:
+                published = self._audit.published
+                if scheduled_forward_bus:
+                    target_forward = published[bus_id] - published[scheduled_forward_bus.bus_id_s]
+                if scheduled_backward_bus:
+                    target_backward = published[scheduled_backward_bus.bus_id_s] - published[bus_id]
                 
             # Service Completion Time: When passenger exchange finishes (Arrive + Duration)
             # This is the exact time point used for Headway calculation in LSTM-RL
@@ -1320,15 +1422,20 @@ class SumoRLBridge:
 
             stop_internal_obj = self.stop_obj_dic.get(stop_id)
             segment_mean_speed = 10.0
+            if self.route_a_strict and not (stop_internal_obj and stop_internal_obj.at_lane_s):
+                raise RuntimeError(f"missing lane for stop {stop_id}")
             if stop_internal_obj and stop_internal_obj.at_lane_s:
                 try:
                     measured_speed = float(
                         traci.lane.getLastStepMeanSpeed(stop_internal_obj.at_lane_s)
                     )
-                    if np.isfinite(measured_speed) and measured_speed >= 1.0:
+                    if self.route_a_strict and (not math.isfinite(measured_speed) or measured_speed < 0):
+                        raise ValueError("invalid measured lane speed")
+                    if self.route_a_strict or (np.isfinite(measured_speed) and measured_speed >= 1.0):
                         segment_mean_speed = measured_speed
-                except Exception:
-                    pass
+                except Exception as exc:
+                    if self.route_a_strict:
+                        raise RuntimeError(f"lane speed read failed at {stop_id}") from exc
 
             # Robust Headway Calculation
             # Forward Headway: Me - Front
@@ -1374,16 +1481,20 @@ class SumoRLBridge:
                     self.passenger_obj_dic[passenger_id], "passable_line_l", ()
                 )
             )
-            try:
-                onboard_passengers = int(traci.vehicle.getPersonNumber(bus_id))
-            except Exception:
-                onboard_passengers = 0
-            try:
-                bus_capacity = float(traci.vehicle.getPersonCapacity(bus_id))
-            except Exception:
-                bus_capacity = 50.0
-            if not np.isfinite(bus_capacity) or bus_capacity <= 0.0:
-                bus_capacity = 50.0
+            if self.route_a_strict:
+                from bus_h2o.route_a.baseline_contract import vehicle_load
+                onboard_passengers, bus_capacity = vehicle_load(traci.vehicle, bus_id)
+            else:
+                try:
+                    onboard_passengers = int(traci.vehicle.getPersonNumber(bus_id))
+                except Exception:
+                    onboard_passengers = 0
+                try:
+                    bus_capacity = float(traci.vehicle.getPersonCapacity(bus_id))
+                except Exception:
+                    bus_capacity = 50.0
+                if not np.isfinite(bus_capacity) or bus_capacity <= 0.0:
+                    bus_capacity = 50.0
 
             eligible_arrival_rate = self._eligible_arrival_rate(
                 stop_internal_obj=self.stop_obj_dic.get(stop_id),
@@ -1428,6 +1539,8 @@ class SumoRLBridge:
                     co_line_bwd = min(min(bwd_dists) / effective_speed, max_headway_cap)
 
             stop_data = traci.vehicle.getStops(bus_id, 1)
+            if self.route_a_strict and (not stop_data or stop_data[0].stoppingPlaceID != stop_id):
+                raise RuntimeError(f"unexpected active stop for {bus_id}, expected {stop_id}")
             stopping_place = stop_data[0].stoppingPlaceID if stop_data else stop_id
             
             # Resolve physical fleet index for obs[2]
@@ -1476,11 +1589,14 @@ class SumoRLBridge:
             # Pre-emptive Holding:
             # Immediately set a large duration to keep the stop active in SUMO while the agent decides.
             # This prevents the "not downstream" error caused by SUMO finishing the stop prematurely.
-            try:
-                # Use setStopParameter to modify the current stop (index 0)
-                traci.vehicle.setStopParameter(bus_id, 0, "duration", "3600.0")
-            except traci.TraCIException:
-                pass
+            if self.route_a_strict:
+                # The arrival protection is still in effect on this tick.
+                self._audit.annotate(event, self, scheduled_backward_bus)
+            else:
+                try:
+                    traci.vehicle.setStopParameter(bus_id, 0, "duration", "3600.0")
+                except traci.TraCIException:
+                    pass
 
             self.decision_queue.append(event)
             self.pending_events[key] = event
@@ -1505,7 +1621,7 @@ class SumoRLBridge:
     def _check_termination(self) -> None:
         if self.steps >= self.max_steps:
             self.done = True
-        elif traci.simulation.getMinExpectedNumber() <= 0:
+        elif not self.route_a_strict and traci.simulation.getMinExpectedNumber() <= 0:
             self.done = True
         if self.done:
             self._cleanup_departed_buses()

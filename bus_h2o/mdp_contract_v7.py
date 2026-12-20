@@ -237,10 +237,25 @@ def raw_event_to_local_canonical_v7(
     raw_event_observations: np.ndarray,
     station_max_by_line: Iterable[float],
     config: TransitMDPConfigV7 = DEFAULT_CONFIG_V7,
-) -> np.ndarray:
-    """Normalize one or more physical events without duplicating global state."""
+    *,
+    route_a_strict: bool = False,
+) -> np.ndarray | tuple[np.ndarray, float | np.ndarray]:
+    """Normalize physical events. Strict mode also returns the raw hold in seconds."""
 
     observations, was_vector = _as_event_batch(raw_event_observations)
+    if route_a_strict:
+        from bus_h2o.route_a.baseline_contract import compute_uncompressed_h_H
+
+        # Read the caller's original precision before clipping or normalizing.
+        fields = (
+            "forward_headway_seconds", "target_forward_headway_seconds", "forward_bus_present",
+            "backward_headway_seconds", "target_backward_headway_seconds", "backward_bus_present",
+        )
+        indices = [RAW_EVENT_STATE_INDEX[field] for field in fields]
+        baseline = np.asarray([
+            compute_uncompressed_h_H(*row, max_hold=config.max_hold_seconds)
+            for row in np.atleast_2d(raw_event_observations)[:, indices]
+        ], dtype=np.float64)
     observations = observations.copy()
     for name in ("forward_headway_seconds", "backward_headway_seconds"):
         index = RAW_EVENT_STATE_INDEX[name]
@@ -345,7 +360,10 @@ def raw_event_to_local_canonical_v7(
             backward_present,
         )
     ).astype(np.float32, copy=False)
-    return canonical[0] if was_vector else canonical
+    result = canonical[0] if was_vector else canonical
+    if route_a_strict:
+        return result, float(baseline[0]) if was_vector else baseline
+    return result
 
 
 def pack_event_batch_v7(
