@@ -12,13 +12,81 @@ import hashlib
 import json
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from functools import lru_cache
+from numbers import Integral
 from pathlib import Path
+from types import MappingProxyType
 
 from .causal_prior import NOMINAL_SEEDS, PACKAGE, PRIOR_PATH, TRAINING, _digest, load_prior
 
 TABLE_PATH = PACKAGE / "artifacts" / "fixed_table_F_v1.json"
 SCHEMA = "route-a-fixed-table-v1"
+V2_SCHEMA = "route-a-fixed-floor-v2"
+
+
+@dataclass(frozen=True)
+class FixedFloorTable(Mapping):
+    """A run-local, immutable table. Its digest covers both cells and provenance."""
+
+    floors: Mapping = field(hash=False)
+    _provenance_json: str
+    sha256: str
+
+    def __init__(self, floors, provenance=None):
+        cells = {}
+        for (line, trip, stop), value in floors.items():
+            if (not isinstance(line, str) or not line
+                    or not all(isinstance(i, Integral) and i >= 0 for i in (trip, stop))
+                    or not 0 <= float(value) <= 60):
+                raise ValueError("invalid line, trip, stop or hold in fixed floor table")
+            cells[line, int(trip), int(stop)] = float(value)
+        encoded = json.dumps(dict(provenance or {}), sort_keys=True, allow_nan=False)
+        object.__setattr__(self, "floors", MappingProxyType(cells))
+        object.__setattr__(self, "_provenance_json", encoded)
+        object.__setattr__(self, "sha256", _digest(self._payload()))
+
+    @property
+    def provenance(self):
+        return json.loads(self._provenance_json)
+
+    def __getitem__(self, key):
+        return self.floors[key]
+
+    def __iter__(self):
+        return iter(self.floors)
+
+    def __len__(self):
+        return len(self.floors)
+
+    def __reduce__(self):
+        # MappingProxyType itself cannot cross a multiprocessing queue.
+        return type(self), (dict(self.floors), self.provenance)
+
+    def _payload(self):
+        return {"schema": V2_SCHEMA, "provenance": self.provenance,
+                "rows": [[*key, value] for key, value in sorted(self.floors.items())]}
+
+    def to_json(self, path):
+        path = Path(path)
+        if path.resolve() in (TABLE_PATH.resolve(), PRIOR_PATH.resolve()):
+            raise ValueError("refusing to overwrite a frozen Route A artifact")
+        payload = dict(self._payload(), payload_sha256=self.sha256)
+        path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
+
+    @classmethod
+    def from_json(cls, path):
+        payload = json.loads(Path(path).read_bytes())
+        if payload.pop("payload_sha256", None) != _digest(payload):
+            raise ValueError("invalid fixed floor table digest")
+        width = {SCHEMA: 5, V2_SCHEMA: 4}.get(payload["schema"])
+        if not width or any(len(row) != width for row in payload["rows"]):
+            raise ValueError("invalid fixed floor table schema")
+        cells = {tuple(row[:3]): row[-1] for row in payload["rows"]}
+        if len(cells) != len(payload["rows"]):
+            raise ValueError("duplicate key in fixed floor table")
+        return cls(cells, payload["provenance"])
 
 
 def fixed_table_starter(event) -> float:
@@ -37,9 +105,14 @@ def _floors():
     return {(line, trip, stop): floor for line, trip, stop, _, floor in payload["rows"]}
 
 
-def fixed_table_empirical(event) -> float:
+def fixed_table_empirical(event, table=None) -> float:
     key = (event.line_id, event.metadata["trip_idx"], event.stop_idx)
-    return _floors().get(key, 0.0)
+    if table is None:
+        return _floors().get(key, 0.0)
+    value = table.get(key, 0.0)
+    if not 0 <= value <= 60:
+        raise ValueError("fixed holding floor must be in [0, 60] seconds")
+    return value
 
 
 def causal_60_active(t, forward, backward, rate, load, capacity) -> bool:

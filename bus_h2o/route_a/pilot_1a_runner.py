@@ -21,9 +21,13 @@ from pathlib import Path
 if not __package__:  # Also support direct invocation by file path.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from bus_h2o.route_a.causal_prior import PRIOR_PATH
+from bus_h2o.route_a.causal_prior import PRIOR_PATH, load_prior
+from bus_h2o.route_a.continuation import DEADLINE, DRAIN_END, prepared_scenario
 from bus_h2o.route_a.depot_shift import shifted_scenario
+from bus_h2o.route_a.fleet_blocks import CausalResourceMask, fleet_metrics_from_snapshot
+from bus_h2o.route_a.shocks import SHOCK_TYPES
 from bus_h2o.route_a.fixed_table import (
+    FixedFloorTable,
     TABLE_PATH,
     causal_60_active,
     fixed_table_empirical,
@@ -127,7 +131,8 @@ def choose_hold(arm, event, *, table=DEFAULT_TABLE) -> float:
     if arm in ("A1_h_H", "A4_depot_p150_h_H"):
         return base
     if arm == "A3_fixed_table_F_h_H":
-        return max(base, FLOORS[table](event))
+        floor = FLOORS[table](event) if isinstance(table, str) else fixed_table_empirical(event, table)
+        return max(base, floor)
     if arm == "A2_early_only" and (meta["final_trip"] or not 0 <= event.stop_idx <= 4):
         return base
     if arm == "A2_final_only" and not meta["final_trip"]:
@@ -174,12 +179,26 @@ def _validate_full_snapshot(snapshot, scheduled_ids):
 
 
 def run_episode(
-    scenario_dir, arm, *, block=9101, horizon=27000, snapshots=None,
-    table=DEFAULT_TABLE, sumo_root=None
+    scenario_dir, arm, *, block=9101, horizon=None, snapshots=None,
+    table=DEFAULT_TABLE, sumo_root=None, service_v2=False, continuation=False,
+    shock="none", trip_hold_cap=None, sumo_diagnostics_dir=None, custom_table_json=None,
+    timetable_launches=None,
 ) -> dict:
     """Evaluate a fresh matched arm and collect all accounting times in one run."""
+    if horizon is None:
+        horizon = DRAIN_END if continuation else 27000
+    if custom_table_json is not None:
+        table = FixedFloorTable.from_json(custom_table_json)
+    elif isinstance(table, dict):
+        table = FixedFloorTable(table)
+    if (continuation or shock != "none" or trip_hold_cap is not None
+            or sumo_diagnostics_dir is not None or timetable_launches is not None):
+        service_v2 = True
     snapshots = _accounting_times(horizon, snapshots)
-    if arm not in ARMS or table not in FLOORS or block not in BLOCKS:
+    if continuation and horizon >= DRAIN_END:
+        snapshots = tuple(sorted(set(snapshots) | {DEADLINE, DRAIN_END}))
+    if (arm not in ARMS or block not in BLOCKS or shock not in SHOCK_TYPES
+            or not (isinstance(table, FixedFloorTable) or table in FLOORS)):
         raise ValueError("Invalid Pilot 1A arm, table, or block")
     scenario_dir = Path(scenario_dir)
     runtime, scenario = load_validated_scenario(scenario_dir / "manifest.json")
@@ -194,17 +213,28 @@ def run_episode(
     from bus_h2o.sumo_env.rl_bridge import SumoRLBridge
 
     retimed = arm in ("A4_depot_p150_h_H", "A5_depot_p150_causal_h_H_60")
-    context = shifted_scenario(scenario_dir, online_control=online) if retimed else nullcontext()
+    if service_v2:
+        context = prepared_scenario(
+            scenario_dir, online_control=online, continuation=continuation,
+            shock_type=shock, shift_seconds=150 if retimed else 0,
+            timetable_launches=timetable_launches,
+        )
+    else:
+        context = shifted_scenario(scenario_dir, online_control=online) if retimed else nullcontext()
     with context as shifted:
         bridge = SumoRLBridge(
-            root_dir=str(shifted.root_dir if retimed else online),
-            sumo_cfg=str(shifted.config_path if retimed else runtime["sumo_cfg"]),
-            passenger_obj_xml=runtime["passenger_obj_xml"],
+            root_dir=str(shifted.root_dir if shifted else online),
+            sumo_cfg=str(shifted.config_path if shifted else runtime["sumo_cfg"]),
+            passenger_obj_xml=str(shifted.passenger_obj_xml) if service_v2 else runtime["passenger_obj_xml"],
             seed=block,
             max_steps=horizon,
             route_a_strict=True,
             snapshot_times=snapshots,
-            published_launches=shifted.published_launches if retimed else None,
+            published_launches=shifted.published_launches if shifted else None,
+            route_a_service_v2=service_v2,
+            causal_arrival_rate_prior=load_prior(continuation=continuation) if service_v2 else None,
+            shock_type=shock, sumo_log_dir=sumo_diagnostics_dir,
+            resource_mask=CausalResourceMask(trip_hold_cap) if service_v2 else None,
         )
         try:
             bridge.reset()
@@ -215,10 +245,19 @@ def run_episode(
             if bridge.current_time != horizon or set(bridge.snapshots) != set(snapshots):
                 raise RuntimeError("Incomplete Pilot 1A episode or missing accounting snapshot")
             for snapshot in bridge.snapshots.values():
+                if service_v2:
+                    if set(snapshot["registered_ids"]) != shifted.departures.keys():
+                        raise RuntimeError("SUMO registered IDs differ from prepared passenger inputs")
+                    if snapshot["missed_alighting_events"]:
+                        raise RuntimeError("incomplete physical service")
+                    if continuation:
+                        # At 24,000 s the tail is still in service.
+                        continue
                 if snapshot["registered_count"] != scenario["scaled_total_persons"]:
                     raise RuntimeError("SUMO cohort size differs from the passenger manifest")
                 _validate_full_snapshot(snapshot, bridge.bus_obj_dic.keys())
-            return {
+            custom = isinstance(table, FixedFloorTable)
+            result = {
                 "arm": arm,
                 "block": block,
                 "demand": scenario["demand_scale"],
@@ -227,16 +266,44 @@ def run_episode(
                 "sumo_version": FORMAL_V7_SUMO_VERSION,
                 "scenario": scenario,
                 "prior_sha256": bridge.causal_arrival_rate_prior.sha256,
-                "table": table if arm == "A3_fixed_table_F_h_H" else None,
+                "table": ("custom" if custom else table) if arm == "A3_fixed_table_F_h_H" else None,
                 "table_sha256": (
-                    sha256(TABLE_PATH)
-                    if table == "empirical" and arm == "A3_fixed_table_F_h_H" else None
+                    (table.sha256 if custom else sha256(TABLE_PATH) if table == "empirical" else None)
+                    if arm == "A3_fixed_table_F_h_H" else None
                 ),
                 "depot_shift": shifted.metadata if retimed else None,
                 "fleet_metrics": bridge.fleet_metrics(),
                 "snapshots": bridge.snapshots,
                 "decision_log": bridge.decision_log,
             }
+            if service_v2:
+                mask = bridge.resource_mask
+                audit = bridge.audit_bus_service_semantics(require_all_departed_trips_completed=False)
+                if not audit["passed"]:
+                    raise RuntimeError(f"invalid completed trip service: {audit['checks']}")
+                result.update(
+                    route_a_service_v2=True,
+                    inputs=shifted.metadata,
+                    background_vehicle_teleports=bridge.background_vehicle_teleports,
+                    service_audit=audit,
+                    prior_schema=bridge.causal_arrival_rate_prior.schema,
+                    resource_mask=dict(max_trip_hold_s=trip_hold_cap,
+                                       projection_count=mask.projection_count,
+                                       projection_rate=mask.projection_rate),
+                    uncontrolled_visits=[r for r in bridge.service.log if not r.get("controlled", True)],
+                    physical_exits=bridge.service.exits,
+                )
+                final = bridge.snapshots[max(snapshots)]
+                if final["completed_trip_times"].keys() == bridge.bus_obj_dic.keys():
+                    result["fleet_blocks"] = fleet_metrics_from_snapshot(
+                        final, {key: b.belong_line_id_s for key, b in bridge.bus_obj_dic.items()}
+                    )
+                if continuation and horizon >= DRAIN_END:
+                    from bus_h2o.route_a.continuation import cohort_accounting
+                    result["cohorts"] = cohort_accounting(
+                        shifted.departures, bridge.snapshots[DRAIN_END], bridge.snapshots[DEADLINE]
+                    )
+            return result
         finally:
             bridge.shutdown()
 
@@ -358,7 +425,13 @@ def main(argv=None):
     parser.add_argument("--demands", nargs="+", default=["1.00", "1.25"])
     parser.add_argument("--arms", nargs="+", default=CORE_ARMS, help=", ".join(ARMS))
     parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--horizon", type=int, default=27000)
+    parser.add_argument("--horizon", type=int, help="default 27000, or 28800 with continuation")
+    parser.add_argument("--service-v2", action="store_true")
+    parser.add_argument("--continuation", action="store_true", help="add tail service and enable v2")
+    parser.add_argument("--shock", choices=SHOCK_TYPES, default="none")
+    parser.add_argument("--trip-hold-cap", type=float)
+    parser.add_argument("--sumo-diagnostics-dir", type=Path)
+    parser.add_argument("--custom-table-json", type=Path)
     parser.add_argument("--snapshots", nargs="+", help="e.g. 24000,27000")
     parser.add_argument("--table", choices=FLOORS, default=DEFAULT_TABLE,
                         help=f"A3 floor table (default {DEFAULT_TABLE})")
@@ -366,7 +439,11 @@ def main(argv=None):
     parser.add_argument("--scenario-root", type=Path, default=SCENARIOS)
     parser.add_argument("--sumo-root", type=Path)
     args = parser.parse_args(argv)
+    if args.horizon is None:
+        args.horizon = DRAIN_END if args.continuation else 27000
     try:
+        CausalResourceMask(args.trip_hold_cap)
+        table = FixedFloorTable.from_json(args.custom_table_json) if args.custom_table_json else args.table
         blocks = _values(args.blocks, int)
         demands = _values(args.demands, float)
         arms = _values(args.arms, str)
@@ -387,9 +464,15 @@ def main(argv=None):
         scenario = generate_scenario(
             block, demand, scenario_root=args.scenario_root, sumo_root=args.sumo_root
         )
-        options = dict(block=block, horizon=args.horizon, snapshots=snapshots,
-                       table=args.table, sumo_root=args.sumo_root)
-        jobs.extend((args.output_dir, scenario, arm, options) for arm in arms)
+        for arm in arms:
+            diagnostics = args.sumo_diagnostics_dir
+            if diagnostics:
+                diagnostics = diagnostics / f"{block}_d{demand:.2f}_{arm}"
+            options = dict(block=block, horizon=args.horizon, snapshots=snapshots,
+                           table=table, sumo_root=args.sumo_root, service_v2=args.service_v2,
+                           continuation=args.continuation, shock=args.shock,
+                           trip_hold_cap=args.trip_hold_cap, sumo_diagnostics_dir=diagnostics)
+            jobs.append((args.output_dir, scenario, arm, options))
     if args.workers == 1:
         write_comparisons(args.output_dir, map(_worker, jobs))
     else:

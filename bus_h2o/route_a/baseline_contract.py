@@ -56,6 +56,7 @@ class RouteAAudit:
         self.wait_start = {}
         self.ride_start = {}
         self.cost = Counter()
+        self.wait_seconds = Counter() if getattr(bridge, "route_a_service_v2", False) else None
         self.trip_index = {}
         self.neighbors = {}
         buses = bridge.bus_obj_dic
@@ -176,7 +177,10 @@ class RouteAAudit:
 
     def _transition(self, before, after, starts, weight, now):
         for pid in before - after:
-            self.cost[pid] += weight * (now - starts.pop(pid))
+            elapsed = now - starts.pop(pid)
+            self.cost[pid] += weight * elapsed
+            if self.wait_seconds is not None and starts is self.wait_start:
+                self.wait_seconds[pid] += elapsed
         for pid in after - before:
             starts[pid] = now
 
@@ -208,14 +212,16 @@ class RouteAAudit:
         if (active != bridge.active_passenger_ids or completed | active != departed
                 or not (self.waiting | self.onboard) <= active):
             raise RuntimeError(f"unreconciled SUMO person events at {now}")
-        walking = set()
+        walking, access = set(), set()
         other = active - self.waiting - self.onboard
         for pid in other:
             # A walk between rides is a transfer. Initial access walks are
             # other_active, even when the person will later change buses.
-            if (traci.person.getStage(pid).type == tc.STAGE_WALKING
-                    and traci.person.getStage(pid, -1).type == tc.STAGE_DRIVING):
-                walking.add(pid)
+            if traci.person.getStage(pid).type == tc.STAGE_WALKING:
+                if traci.person.getStage(pid, -1).type == tc.STAGE_DRIVING:
+                    walking.add(pid)
+                else:
+                    access.add(pid)
         groups = dict(
             completed=completed, waiting_at_stop=self.waiting, onboard_bus=self.onboard,
             transfer_walking=walking, not_yet_departed=registered - departed,
@@ -237,8 +243,26 @@ class RouteAAudit:
                 or not bridge.completed_trip_times.keys() <= bridge.departed_trip_ids):
             raise RuntimeError(f"unreconciled SUMO trip events at {now}")
         n = len(departed)
+        details = {}
+        if self.wait_seconds is not None:
+            wait = {pid: self.wait_seconds[pid] + now - self.wait_start.get(pid, now)
+                    for pid in departed_ids}
+            ride = {pid: costs[pid] - 2 * wait[pid] for pid in departed_ids}
+            if (sum(wait.values()) != ledger.accrued_wait_seconds
+                    or sum(ride.values()) != ledger.accrued_in_vehicle_seconds
+                    or any(seconds < 0 for seconds in ride.values())):
+                raise RuntimeError(f"unreconciled passenger intervals at {now}")
+            residual = groups["other_active"] - access
+            details = dict(
+                background_vehicle_teleport_count=len(bridge.background_vehicle_teleports),
+                completed_trip_times=dict(sorted(bridge.completed_trip_times.items())),
+                completed_passenger_times=dict(sorted(bridge.completed_passenger_times.items())),
+                wait_seconds_by_id=wait, in_vehicle_seconds_by_id=ride,
+                other_active_breakdown={"access_walking": len(access), "other": len(residual)},
+                access_walking_ids=sorted(access), other_ids=sorted(residual),
+            )
         return {
-            **ledger.to_dict(), "counts": counts,
+            **ledger.to_dict(), **details, "counts": counts,
             "registered_count": len(registered), "registered_ids": sorted(registered),
             "departed_count": n, "departed_ids": departed_ids,
             "completed_count": len(completed), "unfinished_count": n - len(completed),

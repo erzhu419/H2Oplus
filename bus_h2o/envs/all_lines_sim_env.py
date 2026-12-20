@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-import sys
+import copy
+import json
 import math
+import random
+import sys
 from pathlib import Path
-from typing import Any, Mapping, Tuple
+from typing import TYPE_CHECKING, Any, Mapping, Tuple
+
+import numpy as np
 
 _BUS_H2O_ROOT = Path(__file__).resolve().parents[1]
 if str(_BUS_H2O_ROOT) not in sys.path:
@@ -18,6 +23,9 @@ from mdp_contract_v4 import (
 )
 from mdp_contract_v5 import RAW_EVENT_STATE_DIM as RAW_EVENT_STATE_DIM_V5
 from passenger_time import PassengerTimeSnapshot
+
+if TYPE_CHECKING:
+    from bus_h2o.route_a.causal_prior import CausalArrivalRatePrior
 
 
 AgentKey = Tuple[str, int]
@@ -38,14 +46,39 @@ class AllLinesSimEnv(MultiLineEnv):
         observation_speed_seed: int | None = None,
         *,
         route_a_aligned: bool = False,
+        route_a_service_v2: bool = False,
         align_shared_stop_boarding: bool = True,
         align_decision_time_neighbors: bool = True,
         align_open_door_hold_clock: bool = True,
         align_alighting_clock: bool = True,
         align_keyed_runtime_rng: bool = True,
-        historical_arrival_rate_prior: Mapping[tuple[str, str, int], float] | None = None,
+        historical_arrival_rate_prior: Mapping[tuple[str, str, int], float] | CausalArrivalRatePrior | None = None,
         network_xml: str | None = None,
+        causal_prior: CausalArrivalRatePrior | None = None,
+        continuation: bool = False,
+        demand_seed: int | None = None,
+        scenario_dir: str | None = None,
+        shock_type: str = "none",
+        published_timetable: Mapping[str, float] | None = None,
+        resource_mask=None,
+        block_constraints=None,
     ):
+        if route_a_service_v2:
+            if historical_arrival_rate_prior is not None:
+                if causal_prior is not None:
+                    raise ValueError("supply only one frozen arrival-rate prior")
+                causal_prior = historical_arrival_rate_prior
+            if scenario_dir is not None:
+                manifest = json.loads((Path(scenario_dir) / "manifest.json").read_bytes())
+                demand_scale = float(manifest["demand_scale"])
+                if demand_seed is None:
+                    demand_seed = int(manifest["selection_seed"])
+            if continuation:
+                from bus_h2o.route_a.continuation import DRAIN_END, TAIL_END
+                episode_seconds = DRAIN_END
+                passenger_arrival_end_seconds = TAIL_END
+            self.resource_mask = resource_mask
+            self.block_constraints = {k: dict(v) for k, v in (block_constraints or {}).items()}
         if observation_schema not in {"v3", "v4", "v5", "v6", "v7"}:
             raise ValueError(
                 "observation_schema must be one of v3, v4, v5, v6, or v7"
@@ -68,6 +101,13 @@ class AllLinesSimEnv(MultiLineEnv):
             runtime_calibration_filename=runtime_calibration_filename,
             observation_speed_seed=observation_speed_seed,
             route_a_aligned=route_a_aligned,
+            route_a_service_v2=route_a_service_v2,
+            causal_prior=causal_prior,
+            continuation=continuation,
+            shock_type=shock_type,
+            demand_seed=demand_seed,
+            scenario_dir=scenario_dir,
+            published_timetable=published_timetable,
             align_shared_stop_boarding=align_shared_stop_boarding,
             align_decision_time_neighbors=align_decision_time_neighbors,
             align_open_door_hold_clock=align_open_door_hold_clock,
@@ -87,12 +127,12 @@ class AllLinesSimEnv(MultiLineEnv):
         self.observation_schema = observation_schema
         # Copy the prior in pax/s by (line, local stop name, service hour
         # starting at 0). Missing entries use the nominal calibrated OD table.
-        if route_a_aligned:
+        if route_a_aligned and not route_a_service_v2:
             prior = dict(historical_arrival_rate_prior or {})
             if any(not math.isfinite(rate) or rate < 0 for rate in prior.values()):
                 raise ValueError("historical arrival rates must be finite and nonnegative")
         for line_env in self.line_map.values():
-            if route_a_aligned:
+            if route_a_aligned and not route_a_service_v2:
                 line_env.arrival_rate_prior = prior
             line_env.max_time = self.episode_seconds
             line_env.passenger_arrival_end_time = self.passenger_arrival_end_seconds
@@ -119,6 +159,10 @@ class AllLinesSimEnv(MultiLineEnv):
     def _eligible_arrival_rate(line_env, station, sim_time: float) -> float:
         if sim_time >= line_env.passenger_arrival_end_time:
             return 0.0
+        if getattr(line_env, "route_a_service_v2", False):
+            return line_env.arrival_rate_prior.required_rate(
+                station.physical_stop_id, line_env.line_id, sim_time
+            )
         effective_hour = 6 + int(max(sim_time, 0.0) // 3600)
         aligned = getattr(line_env, "route_a_aligned", False)
         if aligned and line_env.arrival_rate_prior:
@@ -216,17 +260,56 @@ class AllLinesSimEnv(MultiLineEnv):
 
     def reset(self, snapshot=None):
         if snapshot is not None:
+            if self.route_a_service_v2:
+                return self.restore_state(snapshot)
             raise NotImplementedError(
                 "snapshot reset is intentionally excluded from the canonical v3 protocol"
             )
+        if self.route_a_service_v2 and self.resource_mask is not None:
+            self.resource_mask.reset()
         state, reward, done = super().reset()
         return self._sync(state, reward, done)[0]
+
+    @staticmethod
+    def _copy_simulation(state):
+        """Break long bus -> rider -> stop -> bus cycles without losing aliases."""
+        nodes = []
+        for line in state["line_map"].values():
+            nodes.extend(line.stations)
+            nodes.extend(getattr(line, "bus_all", ()))
+        memo = {id(node): copy.copy(node) for node in nodes}
+        for node in nodes:
+            memo[id(node)].__dict__ = copy.deepcopy(node.__dict__, memo)
+        return copy.deepcopy(state, memo)
+
+    def clone_state(self):
+        """Capture an independent branch, including outstanding decisions and RNGs."""
+        if not self.route_a_service_v2:
+            raise RuntimeError("exact snapshots require route_a_service_v2")
+        return self._copy_simulation(self.__dict__), random.getstate(), np.random.get_state()
+
+    def restore_state(self, snap):
+        """Restore a reusable snapshot without sharing mutable objects with it."""
+        if not self.route_a_service_v2:
+            raise RuntimeError("exact snapshots require route_a_service_v2")
+        state, python_rng, numpy_rng = snap
+        self.__dict__ = self._copy_simulation(state)
+        random.setstate(python_rng)
+        np.random.set_state(numpy_rng)
+        return self.state
 
     def _nested_actions(self, flat_actions: dict[AgentKey, Any]) -> dict[str, dict[int, Any]]:
         nested = {
             line_id: {bus_id: None for bus_id in range(line_env.max_agent_num)}
             for line_id, line_env in self.line_map.items()
         }
+        if self.route_a_service_v2 and self.resource_mask is not None:
+            # An omitted action is a zero hold. Include it in the denominator
+            # of the projection rate and compute its feasible baseline.
+            flat_actions = dict(flat_actions)
+            for key, observations in self.state.items():
+                if observations and flat_actions.get(key) is None:
+                    flat_actions[key] = 0.0
         for key, action in flat_actions.items():
             if not isinstance(key, tuple) or len(key) != 2:
                 raise ValueError("all-lines actions must use (line_id, bus_id) keys")
@@ -253,6 +336,20 @@ class AllLinesSimEnv(MultiLineEnv):
                 hold_seconds = float(command)
             if not 0.0 <= hold_seconds <= 60.0:
                 raise ValueError("additional hold must lie in [0, 60] seconds")
+            if (self.route_a_service_v2 and self.resource_mask is not None
+                    and self.state.get((line_id, int(bus_id)))):
+                from bus_h2o.route_a.baseline_contract import compute_uncompressed_h_H
+                bus = self.line_map[line_id].bus_all[int(bus_id)]
+                baseline = compute_uncompressed_h_H(
+                    bus.forward_headway, bus.target_forward_headway, bus.forward_bus_present,
+                    bus.backward_headway, bus.target_backward_headway, bus.backward_bus_present,
+                )
+                trip = f"{line_id}_{bus.trip_id + 1}"
+                limits = dict(self.block_constraints.get(trip, {}))
+                limits.setdefault("duty_start", self.departed_trip_times[trip])
+                hold_seconds = self.resource_mask.project(
+                    trip, hold_seconds, baseline, now=bus._base_completion, **limits
+                )
             nested[line_id][int(bus_id)] = [hold_seconds, 1.0]
         return nested
 
@@ -304,9 +401,22 @@ class AllLinesSimEnv(MultiLineEnv):
                 )
                 if station_index < len(line_env.routes):
                     cumulative_position += line_env.routes[station_index].distance
-        return {
+        snapshot = {
             "sim_time": float(self.current_time),
             "current_time": float(self.current_time),
             "all_buses": all_buses,
             "all_stations": all_stations,
         }
+        if self.route_a_service_v2:
+            from bus_h2o.route_a.continuation import fast_snapshot
+            snapshot.update(fast_snapshot(self))
+            snapshot.update(
+                departed_trip_times=dict(self.departed_trip_times),
+                completed_trip_times=dict(self.completed_trip_times),
+                departed_trip_ids=sorted(self.departed_trip_times),
+                completed_trip_ids=sorted(self.completed_trip_times),
+                missed_alighting_events=sum(
+                    b.missed_alightings for line in self.line_map.values() for b in line.bus_all
+                ),
+            )
+        return snapshot
