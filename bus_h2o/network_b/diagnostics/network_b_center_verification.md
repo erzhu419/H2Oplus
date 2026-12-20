@@ -53,17 +53,17 @@ Pressure 0.6 and through/local ratio 0.5 give a positive interior solution witho
 
 | B arrival | Predicted gap (s) | Analytic (s) | Best (s) | Y at 0 | Y at 15 | Y at 30 | Y at 45 | Y at 60 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| early | 97 | 0.000000 | 0 | 572.185417 | 572.490104 | 572.956250 | 573.486979 | 574.137500 |
-| late | 277 | 29.214286 | 15 | 573.232292 | 573.210417 | 573.251042 | 573.345833 | 573.563542 |
+| early | 97 | 0.000000 | 0 | 572.185417 | 572.506771 | 572.995312 | 573.525000 | 573.850000 |
+| late | 277 | 29.214286 | 15 | 573.271354 | 573.249479 | 573.290104 | 573.361458 | 573.563542 |
 
 Gains are baseline minus controller Y, averaged equally over −90, +90 and +150 s. The coupled cell has 70% flexible riders and one berth. The negative control has captive riders and four berths. The fast control keeps free travel times fixed. Focal rules control A eastbound at pre-merge throughout the episode. System-wide rules act on both lines. The MPC comparison masks only live cross-line inputs.
 
 | Comparison | Coupled | Uncoupled | Double difference |
 |---|---:|---:|---:|
-| Focal own minus analytic | 1.537674 | 3.219271 | -1.681597 |
-| Focal own minus pacing | 1.339757 | 2.973785 | -1.634028 |
-| System-wide MPC L0 minus L | 0.452951 | 0.000000 | 0.452951 |
-| System-wide own minus analytic | 14.271875 | 12.731771 | 1.540104 |
-| System-wide own minus pacing | -27.390278 | -15.374479 | -12.015799 |
+| Focal own minus analytic | 1.490972 | 3.219271 | -1.728299 |
+| Focal own minus pacing | 1.284549 | 2.973785 | -1.689236 |
+| System-wide MPC L0 minus L | 0.465972 | 0.000000 | 0.465972 |
+| System-wide own minus analytic | 14.273437 | 12.731771 | 1.541667 |
+| System-wide own minus pacing | -27.382465 | -15.374479 | -12.007986 |
 
 At pressure 0.6 the nominal forecast overestimates service times on the approach. The own-line rule can therefore command positive holds even without coupling. Only the matched MPC contrast directly isolates the value of live inputs. These deterministic checks do not establish policy superiority or statistical equivalence.

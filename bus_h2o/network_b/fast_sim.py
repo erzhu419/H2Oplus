@@ -15,7 +15,7 @@ from .manifest import NetworkBManifest, ServiceTracker, summarize
 
 # Order simultaneous events before the door clocks. Break remaining ties by
 # insertion order, including simultaneous passenger arrivals in manifest order.
-_PASSENGER, _DECIDE, _FINISH, _LAUNCH, _ARRIVE, _DOOR = range(6)
+_PASSENGER, _DECIDE, _FINISH, _LAUNCH, _MOVE, _REAR, _ARRIVE, _ADMIT, _DOOR = range(9)
 
 
 @dataclass
@@ -54,6 +54,10 @@ class FastSimulator:
         self.riders = {}
         self.visits = {}
         self.berths = defaultdict(list)
+        self.entering = set()
+        self.last_release = {}
+        self.rear = set()
+        self.waiting_to_move = {}
         self.blocked = defaultdict(deque)
         self.waiting = defaultdict(list)
         self.boarded = {}
@@ -109,14 +113,52 @@ class FastSimulator:
             phase = (self.now + 2) % cfg.signal_cycle_s
             if phase >= 2 * cfg.signal_cycle_s / 3:
                 seconds += cfg.signal_cycle_s - phase
-        self._schedule(self.now + seconds, _ARRIVE, bus)
+        if cfg.independent_lanes and index >= cfg.n_approach_stops:
+            # At 10 m/s the rear position is reached one tick earlier
+            # from the front berth. Rear to rear keeps the full spacing.
+            self._schedule(self.now + seconds - int(bus not in self.rear), _REAR, bus)
+        else:
+            self._schedule(self.now + seconds, _ARRIVE, bus)
 
     def _stop(self, bus):
         return self.trips[bus].stops[self.position[bus]]
 
+    def _platform(self, bus):
+        return self.manifest.config.platform_id(self.trips[bus].line, self._stop(bus))
+
+    def _approach(self, bus, since):
+        """Enter a cleared berth on the native one-second motion grid."""
+        stop = self._platform(bus)
+        cfg = self.manifest.config
+        if stop in self.entering or len(self.berths[stop]) >= cfg.berths_per_lane:
+            self.blocked[stop].append((bus, since))
+            return
+        delay = 0
+        if cfg.berths_per_lane <= 2 and stop in self.last_release and bus not in self.rear:
+            # With a 12 m leader and 2.5 m standstill gap the queued bus
+            # accelerates and brakes over 14.5 m before it can start service.
+            # SUMO 1.25.0, 2.5 m/s², 10 m/s: 5 s from rest. Moving arrivals
+            # inside the braking interval clear at 6 or 7 s depending on
+            # the link's free-flow clock (54 s at the merge, 53 s beyond).
+            gap = self.now - self.last_release[stop]
+            if gap <= 3:
+                delay = 5 - gap
+            elif gap < 6:
+                delay = 6 - gap
+            elif gap == 6 and self.position[bus] > cfg.n_approach_stops:
+                delay = 1
+        self.berth_wait_seconds += self.now + delay - since
+        if delay:
+            self.entering.add(stop)
+            self._schedule(self.now + delay, _ADMIT, bus)
+        else:
+            self._admit(bus)
+
     def _admit(self, bus):
         stop = self._stop(bus)
-        self.berths[stop].append(bus)
+        platform = self._platform(bus)
+        self.entering.discard(platform)
+        self.berths[platform].append(bus)
         self.tracker.arrive(self.trips[bus], self.position[bus], self.now)
         due = deque(pid for pid in self.riders[bus] if self.people[pid].dest_stop == stop)
         self.visits[bus] = _Visit(self.now, due, self.now, self.now + 4)
@@ -201,13 +243,29 @@ class FastSimulator:
         self.stop_visits += 1
         self.tracker.depart(trip, index, self.now)
         del self.visits[bus]
-        self.berths[stop].remove(bus)
-        if self.blocked[stop]:
-            following, since = self.blocked[stop].popleft()
-            self.berth_wait_seconds += self.now - since
-            self._admit(following)
-        if terminal:
-            self._schedule(self.now + 2, _FINISH, bus)
+        platform = self._platform(bus)
+        self.berths[platform].remove(bus)
+        previous = self.last_release.get(platform)
+        self.last_release[platform] = self.now
+        if self.blocked[platform]:
+            following, since = self.blocked[platform].popleft()
+            self._approach(following, since)
+        # Native end-of-service and physical departure can differ in an
+        # inline pair. A rear bus can close first but cannot pass its leader.
+        if bus in self.waiting_to_move:
+            self._schedule(self.now + 1, _MOVE, self.waiting_to_move.pop(bus))
+        if bus in self.rear and self.berths[platform]:
+            self.waiting_to_move[self.berths[platform][0]] = bus
+        elif bus in self.rear and previous == self.now:
+            self._schedule(self.now + 1, _MOVE, bus)
+        else:
+            self._move(bus)
+
+    def _move(self, bus):
+        index = self.position[bus]
+        if index == len(self.trips[bus].stops) - 1:
+            self._schedule(self.now + (3 if bus in self.rear else 2), _FINISH, bus)
+            self.rear.discard(bus)
         else:
             self._travel(bus, index + 1)
 
@@ -215,7 +273,9 @@ class FastSimulator:
         """Return the pending observation, or None after draining to the horizon."""
         end = self.manifest.config.horizon_s
         while self.pending is None:
-            if not self.events or self.events[0][0] > end:
+            # SUMO's last step ends at 'end' and emits events stamped end - 1.
+            # A vehicle retiring at 'end' is still active at the drain check.
+            if not self.events or self.events[0][0] >= end:
                 self.now = end
                 if self.retired != self.trips.keys() or self.launched or self.riders or self.visits:
                     raise RuntimeError("service did not drain by the configured horizon "
@@ -226,7 +286,8 @@ class FastSimulator:
             if event == _PASSENGER:
                 person = self.people[key]
                 self.waiting[person.origin_stop].append(key)
-                for bus in self.berths[person.origin_stop]:
+                platform = self.manifest.config.platform_id(person.eligible_lines[0], person.origin_stop)
+                for bus in self.berths[platform]:
                     if self.trips[bus].line in person.eligible_lines:
                         self._wake(bus, self.now)
             elif event == _LAUNCH:
@@ -235,12 +296,20 @@ class FastSimulator:
                 self.riders[key] = []
                 self.tracker.launch(self.trips[key], self.now)
                 self._travel(key, 0)
-            elif event == _ARRIVE:
-                stop = self._stop(key)
-                if len(self.berths[stop]) >= self.manifest.config.berth_capacity:
-                    self.blocked[stop].append((key, self.now))
+            elif event == _MOVE:
+                self._move(key)
+            elif event == _REAR:
+                if self.berths[self._platform(key)]:
+                    self.rear.add(key)
+                    self._approach(key, self.now)
                 else:
-                    self._admit(key)
+                    extra = 2 if key in self.rear else 1
+                    self.rear.discard(key)
+                    self._schedule(self.now + extra, _ARRIVE, key)
+            elif event == _ARRIVE:
+                self._approach(key, self.now)
+            elif event == _ADMIT:
+                self._admit(key)
             elif event in (_DOOR, _DECIDE):
                 # Earlier arrivals can supersede scheduled wake-ups.
                 if key in self.visits and self.visits[key].wake == (self.now, sequence):

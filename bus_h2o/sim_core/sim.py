@@ -1683,7 +1683,8 @@ class MultiLineEnv:
 
     def initialize_state(self, render=False):
         """Step until at least one line has an observation."""
-        actions = self._zero_actions()
+        # No aligned bus can be commanded before its first observation.
+        actions = {} if self.route_a_aligned else self._zero_actions()
         while True:
             state, reward, done = self.step(actions, render=render)
             if done:
@@ -1814,6 +1815,10 @@ class MultiLineEnv:
           or flat {bus_id: float} (forwarded to all lines)
         Returns nested (state, reward, done).
         """
+        return self._step_once(action_dict, debug, render, episode)
+
+    def _step_once(self, action_dict, debug, render, episode):
+        """Execute one tick with commands already prepared by the public adapter."""
         if self.route_a_aligned:
             return self._aligned_step(action_dict, debug)
         self._inject_due_journeys(self.current_time)
@@ -1900,8 +1905,8 @@ class MultiLineEnv:
         creation overhead on ~60% of ticks that produce zero decisions.
         """
         while True:
-            state, reward, done = self.step(action_dict, debug=debug,
-                                            render=render, episode=episode)
+            # Calling the public adapter again would debit projected holds twice.
+            state, reward, done = self._step_once(action_dict, debug, render, episode)
             if done:
                 return state, reward, done
             # Check if ANY line produced a decision this tick

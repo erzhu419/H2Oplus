@@ -29,7 +29,9 @@ from bus_h2o.passenger_time import aggregate_passenger_time_snapshots
 from bus_h2o.route_a import planned_comparators as pc
 from bus_h2o.route_a.baseline_contract import compute_uncompressed_h_H
 from bus_h2o.route_a.causal_prior import _digest, load_prior
-from bus_h2o.route_a.continuation import extend_launches, fast_accounting
+from bus_h2o.route_a.continuation import (
+    DEADLINE, cohort_accounting, fast_accounting, fast_snapshot, frozen_tail_launches,
+)
 from bus_h2o.route_a.fixed_table import FixedFloorTable, causal_60_active
 from bus_h2o.route_a.fleet_blocks import CausalResourceMask, fleet_metrics
 from bus_h2o.route_a.shocks import SHOCK_TYPES, speed_factor
@@ -40,6 +42,11 @@ from sim_core.timetable import Timetable
 ROOT = Path(__file__).resolve().parent
 ART = ROOT / 'artifacts'
 OUTPUT = ROOT / 'diagnostics' / 'changsha_control_screen_report'
+BASELINE_SHA256 = {
+    's_star_v2.json': '5d4f0de669bc0145db2339bc1fe5f2050e37421d8eb724111f0e1720d25e4426',
+    'F_closed_v2.json': '845615522f59231668636fba949a94feab8f90875fb3cba58237f66c7c7fa415',
+    'P_s_v2.json': '4ac259a635382504c403ead6ef4888780f0b0ef03557b6595cd5c4115a04d212',
+}
 DEMANDS = (0.75, 1., 1.25)
 SHOCKS = SHOCK_TYPES[:4]
 TRAIN = tuple(range(9801, 9807))
@@ -98,8 +105,10 @@ def overlays(plan, vote):
 
 @lru_cache(None)
 def tails():
-    return {l: extend_launches([t for t, _ in trips])[len(trips):]
-            for l, trips in pc._published().items()}
+    slots = defaultdict(list)
+    for trip, launch in frozen_tail_launches().items():
+        slots[trip.rsplit('_', 1)[0]].append(launch)
+    return dict(slots)
 
 
 def _reset_stations(stations):
@@ -122,6 +131,12 @@ class ScreenEnv(AllLinesSimEnv):
         self.episode_seconds = 28800 if continued else 24000
         self.passenger_arrival_end_seconds = 25200 if continued else 18000
         self.continuation, self.shock_type, self.demand_seed = continued, shock, seed
+        # The base class caches a continuation tape across resets of ONE day.
+        # This worker can switch days, demand, shocks and even service horizons.
+        self._scenario_journeys = None
+        self.background_seed = seed + 100000
+        self.tail_trip_ids = frozenset(frozen_tail_launches() if continued else ())
+        self.expected_trip_ids = frozenset(plan.launches) | self.tail_trip_ids
         self.prior = load_prior(continuation=continued)
         launches = defaultdict(list)
         for lid, _, t, _, _ in plan.rows:
@@ -133,7 +148,6 @@ class ScreenEnv(AllLinesSimEnv):
             line.passenger_arrival_end_time = self.passenger_arrival_end_seconds
             times = launches[lid]
             if continued:
-                # Unmodified extend_launches can shift or drop tail slots.
                 if tails()[lid][0] - times[-1] < 120:
                     raise ValueError('redesign violates the common tail gap')
                 times.extend(tails()[lid])
@@ -147,6 +161,8 @@ class ScreenEnv(AllLinesSimEnv):
         self.sensors = None
         self.observe_positions = observe
         self.reset()
+        if self.current_observation_speed_profile['demand_scale'] != 1.:
+            raise RuntimeError('v2 observations require nominal speeds')
         self.state = {}
         self.clock = 0
         if observe:
@@ -249,6 +265,10 @@ class ScreenEnv(AllLinesSimEnv):
                     pending.append((key, bus))
             if exits:
                 self._consume_completed_passengers()
+            if self.clock == DEADLINE:
+                # Capture at this exact tick, even when no decision is due.
+                self.close_ledgers()
+                self.deadline_snapshot = fast_snapshot(self)
             commands = {}
             if pending:
                 if self.observe_positions and (not self.continuation or now < 18000):
@@ -322,7 +342,12 @@ def start(cell, plan=BASE, cap=None, continued=True, observe=False):
 
 def score(env, fleet=True):
     env.close_ledgers()
-    report = fast_accounting(env)
+    if env.continuation:
+        report = fast_accounting(env)
+    else:
+        departures = {r['journey_id']: r['source_departure_time']
+                      for r in env._pending_initial_journeys}
+        report = cohort_accounting(departures, env.deadline_snapshot, env.deadline_snapshot)
     core = report['core']
     if env._generated_journey_ids != env._departed_journey_ids:
         raise RuntimeError('incomplete cohort')
@@ -331,11 +356,13 @@ def score(env, fleet=True):
                   Rfinal=100*core['R_phys_final'], N=core['N'], W=core['W'], V=core['V'],
                   unfinished=core['N'] - core['completed_count'])
     starts, ends = env.departed_trip_times, env.completed_trip_times
-    if len(starts) != sum(len(line.timetables) for line in env.line_map.values()):
+    if starts.keys() != env.expected_trip_ids:
         raise RuntimeError('unlaunched scheduled trip')
     result['censored_trips'] = len(starts) - len(ends)
     result['hours'] = sum(ends.get(k, env.clock) - t for k, t in starts.items()) / 3600
-    if fleet:
+    if fleet and env.continuation:
+        result['K'] = report['fleet_blocks']['min_fleet_lower_bound']
+    elif fleet:
         # A censored trip cannot have an outgoing edge before the end of service.
         metrics = fleet_metrics((k, k.split('_')[0], t, ends.get(k, env.clock)) for k, t in starts.items())
         result['K'] = metrics['min_fleet_lower_bound']
@@ -480,12 +507,12 @@ def frozen():
     return result
 
 
-def information(pool):
+def information(pool, cap=None):
     from .voi_probe import analyze, probe_job
     cells = [(s, d, h) for s, (_, d, h) in zip(PROBES, DESIGN)]
     for group in PANELS.values():
         cells.extend(zip(group, DEMANDS, SHOCKS[1:]))
-    jobs = [(cell, plan, table) for plan, _, table in frozen().values() for cell in cells]
+    jobs = [(cell, plan, table, cap) for plan, _, table in frozen().values() for cell in cells]
     rows = [[], []]
     for i, batch in enumerate(pool.map(probe_job, jobs)):
         rows[i // len(cells)].extend(batch)
@@ -541,6 +568,9 @@ def actor_job(job):
                     if kind == 'matched' and rule.act(z, donor.shuffle(z, x)) != actions[key]:
                         raise RuntimeError('placebo diverged under zero innovation coefficients')
                 else:
+                    if z.remaining < 1 or mpc.handover(z):
+                        actions[key] = mpc.act(z, None)
+                        continue
                     corridor = sensed.corridor(env if mpc.live else None, key, z, live=mpc.live)
                     actions[key] = mpc.act(z, corridor)
                     if collect and config.get('horizon', 900) == 900 and config.get('beam', 8) == 8:
@@ -548,7 +578,8 @@ def actor_job(job):
                                    else 'shared' if sensed.alternatives[z.line, z.stop] else 'middle')
                         if z.now >= 3600 and stratum not in audit:
                             audit[stratum] = [actions[key]] + [
-                                RollingMPC(mpc.live, h, b, mpc.price).solve(z, corridor).actions[0]
+                                RollingMPC(mpc.live, h, b, mpc.price, reserve=mpc.reserve,
+                                           reserve_s=mpc.reserve_s).solve(z, corridor).actions[0]
                                 for h, b in AUDIT]
         env.advance(actions)
     row = score(env, collect)
@@ -567,7 +598,7 @@ def actor_job(job):
     return row
 
 
-def train(pool):
+def train_linear(pool):
     from .linear_rule import Linear, search
     plan, _, table = frozen()['s_star']
     cache = {}
@@ -584,25 +615,55 @@ def train(pool):
 
     refs = evaluate({P: Linear()})[P]
     models = search(evaluate, refs)
-    result = dict(design=FIT, plan=plan.sha256, linear={}, prices={}, price_scores={})
+    result = dict(design=FIT, plan=plan.sha256, linear={})
     for (anchor, live), (rule, trace) in models.items():
         name = ('L_lin' if live else 'L0_lin') + ('_b' if anchor == 'b' else '')
         result['linear'][name] = dict(anchor=rule.anchor, coeff=rule.coeff, trace=trace)
         print(name, rule, flush=True)
-    prices = (0., 5., 15.)
-    trials = [(cell, plan, table, None, True, 'mpc', dict(live=live, price=p), False)
-              for p in prices for live in (False, True) for cell in FIT]
-    values = list(pool.map(actor_job, trials))
-    for j, name in enumerate(('L0_MPC', 'L_MPC')):
-        scores = {p: summarize(values[(2*i+j)*len(FIT):(2*i+j+1)*len(FIT)])
-                  for i, p in enumerate(prices)}
-        result['price_scores'][name] = scores
-        result['prices'][name] = min(prices, key=lambda p: scores[p]['Y'])
-    path = ART / 'P_s_v2.json'
-    write(path, dict(json.loads(path.read_text()), policies=result))
-    print('MPC prices', result['prices'], flush=True)
     return result
 
+
+MPC_GRID = (*product((0., 5., 15.), (2, 4, 6), (0,)),
+            *product((0.,), (8, 10, 12), (0,)), *product((0.,), (0,), (3600, 5400, 7200)))
+
+
+def train_mpc(pool, configs=MPC_GRID):
+    """Select on six training days only, with the same grid and masks per twin."""
+    plan, _, table = frozen()['s_star']
+    twins = ('L0_MPC', 'L_MPC')
+    cases = list(product((None, 180), FIT))
+    controls = list(pool.map(actor_job, [
+        (cell, plan, table, cap, True, P, None, False) for cap, cell in cases]))
+    result = dict(prices={}, reserves={}, reserves_s={}, mpc_search={})
+    for arm in twins:
+        scores = []
+        for price, reserve, reserve_s in configs:
+            config = dict(live=arm == 'L_MPC', price=price, reserve=reserve, reserve_s=reserve_s)
+            rows = list(pool.map(actor_job, [
+                (cell, plan, table, cap, True, 'mpc', config, False) for cap, cell in cases]))
+            guard = []
+            for cap, demand in product((None, 180), DEMANDS):
+                ids = [i for i, (c, cell) in enumerate(cases) if cap == c and cell[1] == demand]
+                delta = {k: mean(rows[i][k] - controls[i][k] for i in ids)
+                         for k in ('Y', 'interior', 'background', 'R24', 'Rfinal')}
+                guard.append(dict(cap=cap, demand=demand, **delta))
+            excess = max([0.] + [g[k] - 5 for g in guard for k in ('background', 'interior')])
+            scores.append(dict(price=price, reserve=reserve, reserve_s=reserve_s, excess=excess,
+                               guard=guard, **summarize(rows)))
+            print('MPC train', arm, price, reserve, reserve_s, scores[-1]['Y'], excess, flush=True)
+        selected = min(scores, key=lambda r: (r['excess'], r['Y']))
+        result['prices'][arm] = selected['price']
+        result['reserves'][arm] = selected['reserve']
+        result['reserves_s'][arm] = selected['reserve_s']
+        result['mpc_search'][arm] = scores
+    return result
+
+
+def train(pool):
+    result = dict(train_linear(pool), **train_mpc(pool))
+    path = ART / 'P_s_v2.json'
+    write(path, dict(json.loads(path.read_text()), policies=result))
+    return result
 
 
 DONORS = {}
@@ -669,13 +730,12 @@ def fixed_evaluation(pools):
 
 def mpc_jobs(fitted):
     for meta, (cell, plan, _, table) in regimes():
-        # Three full days per panel cover all shocks and demands with two
-        # replicates of each demand across panels and both schedules.
-        audit = (meta['continued'] and meta['cap'] is None and
-                 DEMANDS.index(cell[1]) == PANELS[meta['panel']].index(cell[0]))
+        # Replay all 72 matched crossings per schedule, budget and twin.
+        audit = meta['continued']
         for name, price in fitted['prices'].items():
             for h, b in ((900, 8), *(AUDIT if audit else ())):
-                config = dict(live=name == 'L_MPC', price=price, horizon=h, beam=b)
+                config = dict(live=name == 'L_MPC', price=price, horizon=h, beam=b,
+                              reserve=fitted['reserves'][name], reserve_s=fitted['reserves_s'][name])
                 yield dict(meta, arm=name, horizon=h, beam=b), (
                     cell, plan, table, meta['cap'], meta['continued'], 'mpc', config, True)
 
@@ -821,7 +881,7 @@ def grouped(index):
         panel = 'A' if day in PANELS['A'] else 'B'
         for suffix in ('', '_'+panel):
             subsets[label+suffix].append(key)
-        if cont and not cap:
+        if cont:
             for subgroup in (str(d), h, str(day)):
                 subsets[label+'_'+subgroup].append(key)
     return {name: summary(index, cells) for name, cells in subsets.items()}
@@ -834,20 +894,28 @@ def latency_audit(mpc):
                 ('arm', 'cap', 'continued', 'horizon', 'beam'))]
         def weighted(k):
             return sum(r['latency'][k] * r['latency']['decisions'] for r in rows) / timing['n']
+        handovers = sum(r['latency']['handovers'] for r in rows)
         result.append(dict(timing, episodes=len(rows), max_s=max(r['runtime'] for r in rows),
                            mean_s=mean(r['runtime'] for r in rows),
-                           multi=weighted('multistage_fraction'), fallback=weighted('fallback_rate')))
+                           multi=weighted('multistage_fraction'), fallback=weighted('fallback_rate'),
+                           handovers=handovers, handover_fraction=handovers / timing['n']))
     return result
 
 
 def stability_audit(index, mpc):
     results = []
-    for plan in ('s_0', 's_star'):
+    for plan, cap in product(('s_0', 's_star'), (None, 180)):
+        keys = [k for k in index if k[:3] == (plan, True, cap)]
+        if len(keys) != 72:
+            raise ValueError('incomplete continued base panel')
+        expected = set(product(keys, ('L0_MPC', 'L_MPC')))
         for i, (h, b) in enumerate(AUDIT, 1):
             sample = [r for r in mpc['rows'] if r['plan'] == plan and r['horizon'] == h
-                      and r['beam'] == b]
-            keys = {cell_key(r) for r in sample}
-            assert len(keys) == 24 and len(sample) == 48
+                      and r['beam'] == b and r['cap'] == cap]
+            if (len(sample) != len(expected) or {(cell_key(r), r['arm']) for r in sample} != expected
+                    or any(r['N'] != index[cell_key(r)][P]['N'] or r['censored_trips']
+                           or (cap and r['max_spent'] > cap) for r in sample)):
+                raise ValueError('invalid or unpaired MPC replay')
             base = {arm: mean(index[k][arm]['Y'] for k in keys) for arm in ('L0_MPC', 'L_MPC', P)}
             doubled = {arm: mean(r['Y'] for r in sample if r['arm'] == arm)
                        for arm in ('L0_MPC', 'L_MPC')}
@@ -856,36 +924,37 @@ def stability_audit(index, mpc):
             changed = sorted(base, key=base.get) != sorted(doubled, key=doubled.get)
             cases = defaultdict(list)
             for k, cell in index.items():
-                if k[0] == plan and k[1] and not k[2]:
+                if k[0] == plan and k[1] and k[2] == cap:
                     for arm in ('L0_MPC', 'L_MPC'):
                         for band, decisions in cell[arm]['audit'].items():
                             cases[arm, band].append(int(decisions[i] != decisions[0]))
             disagreement = {f'{a}_{band}': dict(n=len(v), changed=sum(v)) for (a, band), v in cases.items()}
-            results.append(dict(plan=plan, horizon=h, beam=b, n=len(keys), cost=base, doubled=doubled,
+            results.append(dict(plan=plan, cap=cap, horizon=h, beam=b, n=len(keys), cost=base, doubled=doubled,
                                 delta=shift, ranking_changed=changed, disagreement=disagreement,
                                 stable=not changed and max(map(abs, shift.values())) <= 2))
     return results
 
 
 
-def screen_gate(groups, voi, stability):
+def screen_gate(groups, voi, stability, cap=None):
     """Development point criteria. No inferential release or learned controller."""
+    regime = 'continued' if cap is None else 'continued_180'
     passes = {}
     for plan in ('s_0', 's_star'):
         probes = voi[plan]['analysis']
         check = {kind: all(probes[kind]['external'][panel]['V_fitted'] > 0 for panel in PANELS)
                  for kind in ('single', 'joint')}
-        stable = all(r['stable'] for r in stability if r['plan'] == plan)
+        stable = all(r['stable'] for r in stability if r['plan'] == plan and r['cap'] == cap)
         for family in ('lin', 'MPC'):
             arm, twin = 'L_'+family, 'L0_'+family
-            overall = groups['continued']['tables'][plan]
-            gain = next(g for g in groups['continued']['gains']
+            overall = groups[regime]['tables'][plan]
+            gain = next(g for g in groups[regime]['gains']
                         if g['family'] == family and g['plan'] == plan)
             guard = {}
             for ref in (P, twin):
                 gaps = {}
                 for demand in DEMANDS:
-                    t = groups[f'continued_{demand}']['tables'][plan]
+                    t = groups[f'{regime}_{demand}']['tables'][plan]
                     gaps[demand] = differences(t[arm], t[ref])
                 harm = max(v[k] for v in gaps.values() for k in ('Y', 'interior', 'background'))
                 loss = max(-v[k] for v in gaps.values() for k in ('R24', 'Rfinal'))
@@ -910,10 +979,11 @@ def report(data):
     stability = stability_audit(index, data['mpc'])
     latency = latency_audit(data['mpc'])
     from .voi_probe import analyze
-    for experiment in data['voi'].values():
+    for experiment in (*data['voi'].values(), *data['voi_180'].values()):
         branches = experiment['branches']
         experiment['analysis'] = analyze(branches[:60], branches[60:])
     gate = screen_gate(groups, data['voi'], stability)
+    capped_gate = screen_gate(groups, data['voi_180'], stability, 180)
     fitted = json.loads((ART / 'P_s_v2.json').read_text())['policies']
     # Retain the latency-constrained policy as evaluated. Quantify any
     # machine-dependent welfare change separately on the identical day.
@@ -924,7 +994,9 @@ def report(data):
         plan, _, table = frozen()[row['plan']]
         cell = (row['seed'], row['demand'], row['shock'])
         params = dict(price=fitted['prices'][row['arm']], live=row['arm'] == 'L_MPC',
-                      horizon=row['horizon'], beam=row['beam'], timeout_ms=math.inf)
+                      reserve=fitted['reserves'][row['arm']], reserve_s=fitted['reserves_s'][row['arm']],
+                      horizon=row['horizon'],
+                      beam=row['beam'], timeout_ms=math.inf)
         replay = actor_job((cell, plan, table, row['cap'], row['continued'], 'mpc', params, True))
         replays.append(dict({k: row[k] for k in (*KEYS, 'arm', 'horizon', 'beam')},
                             with_timeout=row['Y'], unlimited=replay['Y'],
@@ -934,11 +1006,13 @@ def report(data):
                 arms=[[cell[a][field] for field in columns] for a in ARMS])
            for k, cell in index.items()]
     output = dict(
-        gate=gate, design=dict(panels=PANELS, probe_days=PROBES, training=FIT,
+        gate=gate, gate_180=capped_gate, design=dict(panels=PANELS, probe_days=PROBES, training=FIT,
                                seeds_independent='day, all sibling demands and shocks kept together',
                                demands=DEMANDS, shocks=SHOCKS, weights='equal cells, then equal days',
                                primary='continued, s_star, uncapped', route_a_service_v2=True,
-                               clock='core [0,18000), tail [18000,25200], drain to 28800',
+                               clock='entries [0,18000) and [18000,25200), drain to 28800',
+                               deadline='departed IDs at tick 24000, intersected with each cohort',
+                               observation_speed_demand=1., tail_sha256=_digest(dict(frozen_tail_launches())),
                                continuation_control=A1, max_trip_hold_s=[None, 180],
                                boundary='no-shock finite operation through 24000',
                                score='2W+V per core entry through horizon, unresolved retained',
@@ -948,19 +1022,23 @@ def report(data):
                                placebo_unmatched=sum(r.get('unmatched', 0) for r in data['linear']['rows']),
                                placebo_donors=list(range(9811, 9817)),
                                duplicate_linear=data['linear']['aliases']),
+        baseline=dict(commit='bc1490c7', artifacts=BASELINE_SHA256),
         artifacts={path.name: sha256(path.read_bytes()).hexdigest()
                    for path in sorted(ART.glob('*_v2.json'))},
-        voi=data['voi'], groups=groups, stability=stability, latency=latency, timeout_replays=replays,
+        voi=data['voi'], voi_180=data['voi_180'], groups=groups, stability=stability, latency=latency, timeout_replays=replays,
         trial_order=ARMS, trial_columns=columns, trials=raw,
-        audit_trials=[{key: r[key] for key in (*KEYS, 'arm', 'horizon', 'beam', 'Y', 'K', 'hours')}
+        audit_trials=[{key: r[key] for key in (*KEYS, 'arm', 'horizon', 'beam', 'N',
+                                                'Y', 'interior', 'background', 'R24', 'Rfinal',
+                                                'K', 'hours', 'max_spent', 'censored_trips')}
                       for r in data['mpc']['rows'] if (r['horizon'], r['beam']) in AUDIT])
     md = markdown(output, fitted)
     OUTPUT.parent.mkdir(exist_ok=True)
     OUTPUT.with_suffix('.md').write_text(md, encoding='utf-8')
     write(OUTPUT.with_suffix('.json'), output)
-    print(gate['verdict'], flush=True)
-    for row in groups['continued']['gains']:
-        print({k: v for k, v in row.items() if k != 'live_vs_twin'})
+    for label, decision in [('continued', gate), ('continued_180', capped_gate)]:
+        print(label, decision['verdict'], flush=True)
+        for row in groups[label]['gains']:
+            print({k: v for k, v in row.items() if k != 'live_vs_twin'})
 
 
 def fmt(x):
@@ -1003,6 +1081,10 @@ def markdown(output, fitted):
     capped = groups['continued_180']['tables']['s_star']
     net = capped[P]['Y'] - capped['L_MPC']['Y']
     delta = capped['L_MPC']['vs_P']
+    high = [groups[label + '_1.25']['tables']['s_star']['L_MPC']['vs_P']
+            for label in ('continued', 'continued_180')]
+    checks = output['stability']
+    max_shift = max(abs(x) for r in checks for x in r['delta'].values())
 
     def gain_sentence(key, name):
         gain = lookup[key]
@@ -1013,7 +1095,8 @@ def markdown(output, fitted):
 
     text = [
         '# Changsha fast control opportunity screen', '',
-        f"**{gate['verdict']} for Pilot 1C optimization.** This is a fast-model development screen. "
+        f"**Pilot 1C on s_star is {gate['verdict']} uncapped and "
+        f"{output['gate_180']['verdict']} with the 180 s cap.** This is a fast-model development screen. "
         "Independent SUMO transfer and formal equivalence remain separate requirements.", '',
         f"Under s_star, the planned controller averaged {core['Y']:.3f} s/pax, "
         f"{core['hours']:.3f} active bus-hours and {core['Rfinal']:.3f}% core completion. "
@@ -1022,6 +1105,15 @@ def markdown(output, fitted):
         + ('At least one information probe passed both transfer panels.' if any(
             gate['criteria']['s_star_MPC']['information'].values()) else
            'Neither probe produced positive information value on both transfer panels.'), '',
+        f"At 1.25× demand on s_star, live MPC changed background cost by "
+        f"{high[0]['background']:+.3f} s/pax uncapped and {high[1]['background']:+.3f} capped "
+        f"relative to the respective plans. Interior changes were {high[0]['interior']:+.3f} "
+        f"and {high[1]['interior']:+.3f} s/pax. The capped net gain across all demands was "
+        f"{net:+.3f} s/pax against a 10 s/pax development threshold.", '',
+        f"Across both schedules and budgets, {sum(r['stable'] for r in checks)}/{len(checks)} "
+        f"doubled-setting checks passed. The largest absolute change in mean cost was "
+        f"{max_shift:.6f} s/pax. There were {sum(r['ranking_changed'] for r in checks)} "
+        "reversals in the ordering of mean costs.", '',
         "Primary estimates weight the three demands, four shock conditions and six days equally. "
         "Panel A uses days 9921–9923 and B uses 9931–9933. Demand and shock variants on the "
         "same day are paired observations. The unit of replication is the day.", '',
@@ -1034,13 +1126,18 @@ def markdown(output, fitted):
         "percentages for those same entries. Incomplete journeys accrue costs through the accounting "
         "horizon. They remain in the denominator. The estimates are horizon-censored wherever R is below "
         "100%. No post-horizon rescue or residual penalty is assumed.", '',
+        "The deadline uses the exact departed-ID intersection at tick 24,000 for each cohort. "
+        "Speed profiles always use the nominal demand index. Each reset clears the previous "
+        "passenger tape and rebuilds its seeded background. The shared tail comes from "
+        "`frozen_tail_launches()`. The separate [block 9101 replay](changsha_b9101_fast_counterpart.json) "
+        "uses the sentinel XML passenger tapes and the original timetable.", '',
         '## What changed with a 180-second trip budget', '',
         f"On s_star the cap changed planned cost by {capped[P]['Y'] - core['Y']:+.3f} s/pax "
         f"and live MPC cost by {capped['L_MPC']['Y'] - arm_costs['L_MPC']['Y']:+.3f} s/pax. "
         f"The capped MPC net gain was {net:+.3f} s/pax. Background cost changed by "
         f"{delta['background']:+.3f} s/pax against the capped plan. The cap changes the relative "
         "strength of the comparator. The information probes and doubled-setting stability tests "
-        "cover the uncapped design only. Below, gains favor MPC when positive. Deltas compare live "
+        "cover both budgets. Below, gains favor MPC when positive. Deltas compare live "
         "MPC with the matching capped plan.", '']
     text += cap_comparison(output)
     text += ['## Paired gains in seconds per core passenger', '',
@@ -1048,7 +1145,7 @@ def markdown(output, fitted):
         "Overlay compares A1 with P_s. Live compares the refitted twin with its live counterpart. "
         "Net compares P_s with the live policy. Learn would compare MPC with RL. It is unmeasured. "
         "lin_b changes the linear anchor to the feasible raw headway command.", '']
-    names = ['continued', 'continued_A', 'continued_B', 'continued_180', 'continued_none',
+    names = ['continued', 'continued_A', 'continued_B', 'continued_180', 'continued_180_A', 'continued_180_B', 'continued_none',
              'finite', 'finite_180']
     text += md_table(['Regime', 'Plan', 'Family', 'G_plan', 'G_overlay', 'G_live', 'G_net', 'G_learn'],
                      [[n, row['plan'], row['family'], *[fmt(row[k]) for k in (
@@ -1068,11 +1165,12 @@ def markdown(output, fitted):
              'and cannot be deployed. Transfer A and B apply both maps refit on all 12 probe blocks '
              'to three independent days each, pairing rising demands with early, late and speed shocks. '
              'These values cannot be multiplied by the number of decisions.', '']
-    text += md_table(['Plan', 'Probe', 'N', 'V fitted', 'LOO', 'Clairvoyant ceiling', 'Transfer A', 'Transfer B'],
-                     [[plan, kind, r['n'], fmt(r['V_fitted']), fmt(r['leave_one_day_out']['V_fitted']),
+    text += md_table(['Cap', 'Plan', 'Probe', 'N', 'V fitted', 'LOO', 'Clairvoyant ceiling', 'Transfer A', 'Transfer B'],
+                     [[cap, plan, kind, r['n'], fmt(r['V_fitted']), fmt(r['leave_one_day_out']['V_fitted']),
                        fmt(r['clairvoyant_ceiling']),
                        *[fmt(r['external'][p]['V_fitted']) for p in PANELS]]
-                      for plan, entry in output['voi'].items() for kind in ('single', 'joint')
+                      for cap, evidence in [('—', output['voi']), (180, output['voi_180'])]
+                      for plan, entry in evidence.items() for kind in ('single', 'joint')
                       for r in [entry['analysis'][kind]]])
     text += ['## Guardrails', '',
              'The development gate requires a positive fitted transfer estimate in both panels for '
@@ -1080,31 +1178,45 @@ def markdown(output, fitted):
              'to core, interior and background per demand with at most 0.10 percentage points of '
              'completion loss at either deadline. Both plan and twin are checked. MPC must also pass '
              'the paired stability audit. A claim of 10 from sensing specifically requires G_live ≥ 10.', '']
-    text += md_table(['Policy', 'Single positive twice', 'Joint positive twice', 'Net ≥10', 'Live ≥10',
+    text += md_table(['Cap', 'Policy', 'Single positive twice', 'Joint positive twice', 'Net ≥10', 'Live ≥10',
                       'Guardrails', 'Strict completion', 'Stable', 'Clearance', 'Eligible'],
-                     [[policy, entry['information']['single'], entry['information']['joint'],
+                     [[cap, policy, entry['information']['single'], entry['information']['joint'],
                        entry['thresholds']['net'], entry['thresholds']['live'],
                        all(g['passed'] for g in entry['protected'].values()),
                        all(g['strict_non_degradation'] for g in entry['protected'].values()),
                        entry['stable'] if entry['stable'] is not None else '—',
                        entry['full_clearance'], entry['eligible']]
-                      for policy, entry in gate['criteria'].items()])
-    text += md_table(['Policy', 'Reference', 'Demand', 'ΔY°', 'ΔInterior', 'ΔBackground', 'ΔR24 pp',
+                      for cap, decision in [('—', gate), (180, output['gate_180'])]
+                      for policy, entry in decision['criteria'].items()])
+    text += md_table(['Cap', 'Policy', 'Reference', 'Demand', 'ΔY°', 'ΔInterior', 'ΔBackground', 'ΔR24 pp',
                       'ΔRfinal pp', 'ΔK', 'Δhours'],
-                     [[policy, ref, d, *[fmt(row[k]) for k in
+                     [[cap, policy, ref, d, *[fmt(row[k]) for k in
                         ('Y', 'interior', 'background', 'R24', 'Rfinal', 'K', 'hours')]]
-                      for policy, entry in gate['criteria'].items()
+                      for cap, decision in [('—', gate), (180, output['gate_180'])]
+                      for policy, entry in decision['criteria'].items()
                       for ref, guard in entry['protected'].items() for d, row in guard['per_demand'].items()])
 
+    text += ['### Absolute results by demand', '',
+             'All three policies in a row group use the same plan, mask and 24 day–shock pairs. '
+             'Interior entries fall in [3600,10800) and background entries in [18000,25200).', '']
+    text += md_table(['Cap', 'Plan', 'Demand', 'Arm', 'Core Y°', 'Interior', 'Background',
+                      'R24 %', 'Rfinal %', 'K min', 'Hours'],
+                     [[cap, plan, d, arm, *[fmt(t[arm][k]) for k in
+                        ('Y', 'interior', 'background', 'R24', 'Rfinal', 'K', 'hours')]]
+                      for cap, group in [('—', 'continued'), (180, 'continued_180')]
+                      for plan, d in product(('s_0', 's_star'), DEMANDS)
+                      for t in [groups[f'{group}_{d}']['tables'][plan]]
+                      for arm in (P, 'L0_MPC', 'L_MPC')])
     text += ['## Operating costs and service', '',
              'The interior and background columns show changes from P_s under the same plan and '
              'mask. Positive changes mean harm. W and V are unweighted seconds of waiting and riding. '
              'K is the mean daily minimum path cover with 300 s recovery and zero deadhead on the '
              'same line or opposite directions. This retrospective lower bound does not enforce a '
-             'fixed fleet. Hours cover active trips only. A trip still active at the horizon has no '
+             'fixed fleet. Hours cover active trips only. Continued trials require every trip to '
+             'retire. In finite service a trip still active at the horizon has no '
              'possible outgoing match and contributes hours to the horizon. The optional mask debits '
              'up to 180 discretionary seconds per trip including any common tail control.', '']
-    for n in ('continued', 'continued_180', 'continued_none', 'finite', 'finite_180'):
+    for n in names:
         text += [f'### {n}', '']
         text += md_table(['Plan', 'Arm', 'Y°', 'W', 'V', 'ΔInterior', 'ΔBackground', 'R24 %',
                           'Rfinal %', 'Unfinished', 'K min', 'Hours'],
@@ -1116,31 +1228,48 @@ def markdown(output, fitted):
              'The fluid model propagates the subject, scheduled or observed neighbors and compatible '
              'services through up to three boarding stops. Eight common rate, travel and neighbor '
              'scenarios are averaged before pruning. Only the first command is executed. The terminal '
-             'value charges residual queue clearance and carried load. The doubled settings replay '
-             '24 full continued days per plan and arm, pairing one demand per seed with all shocks. '
+             'value follows the next service even beyond H, then prices residual queues using '
+             'a half-headway allowance. H limits decision readiness. Previously an ETA cutoff and '
+             'an H-dependent residual penalty repriced even unchanged service when H doubled.', '',
+             'A local controller can shorten late trips and leave longer gaps at the change of '
+             'controller. The downstream cost uses the curvature of two adjacent fluid waiting '
+             'triangles around the feasible planned release. Its weight decays exponentially with '
+             'remaining headways before a protected approach to handover. When the nominal route '
+             'finish plus the train-selected reserve reaches 18,000 s, the controller follows '
+             'the projected P_s command. This uses only the schedule, clock, mask and nominal rates. '
+             'The reserve is disabled in finite service. H and beam do not change this boundary.', '',
+             'The doubled settings replay all 72 continued cases per plan, budget and arm, '
+             'including both panels and every demand and shock combination. '
              'A change above 2 s/pax for either twin or a rank reversal among P_s and both MPC arms '
-             'fails the audit. Decision disagreement uses four strata on the original policy histories.', '']
-    text += md_table(['Plan', 'H', 'Beam', 'ΔL0', 'ΔL', 'Ranking changed', 'Changed commands', 'Stable'],
-                     [[r['plan'], r['horizon'], r['beam'], fmt(r['delta']['L0_MPC']),
+             'fails the audit. The rank check compares means over all 72 paired cases. '
+             'Decision disagreement samples up to four strata on original histories with active '
+             'optimization. It excludes exhausted budgets and planned handovers.', '']
+    text += md_table(['Cap', 'Plan', 'H', 'Beam', 'ΔL0', 'ΔL', 'Ranking changed', 'Changed commands', 'Stable'],
+                     [[r['cap'] or '—', r['plan'], r['horizon'], r['beam'], fmt(r['delta']['L0_MPC']),
                        fmt(r['delta']['L_MPC']), r['ranking_changed'],
                        f"{sum(v['changed'] for v in r['disagreement'].values())}/"
                        f"{sum(v['n'] for v in r['disagreement'].values())}", r['stable']]
                       for r in output['stability']])
     text += ['Solver times exclude observation extraction, rounded to microseconds before pooling. '
              'A 100 ms timeout returns the projected plan. Multi-stage counts require at least two '
-             'controllable stages reached under every forecast scenario. Episode runtimes include '
+             'controllable stages reached under every forecast scenario. The handover share counts '
+             'pre-18,000 decisions following P_s during the reserve window over all decisions '
+             'including exhausted budgets. The 12-headway reserve can reach four hours on a '
+             '1,200-second line. Such extensive use of the plan limits the scope of the stability '
+             'result. Episode runtimes include '
              'reset, observation, score, and decision audits where applicable.', '']
     text += md_table(['Operations', 'Trip cap', 'Arm', 'H', 'Beam', 'Decisions', 'p50 ms', 'p95 ms',
-                      'p99 ms', 'Multi-stage %', 'Fallback %', 'Mean s', 'Max s'],
+                      'p99 ms', 'Multi-stage %', 'Handovers', 'Handover %', 'Fallback %', 'Mean s', 'Max s'],
                      [['Continued' if r['continued'] else 'Finite', r['cap'] or '—', r['arm'],
                        r['horizon'], r['beam'], r['n'], *[fmt(v) for v in r['ms']],
-                       fmt(100*r['multi']), fmt(100*r['fallback']), fmt(r['mean_s']), fmt(r['max_s'])]
+                       fmt(100*r['multi']), r['handovers'], fmt(100*r['handover_fraction']),
+                       fmt(100*r['fallback']), fmt(r['mean_s']), fmt(r['max_s'])]
                       for r in output['latency']])
     if output['timeout_replays']:
         text += ['Episodes with a timeout were also replayed with unlimited solver time. '
                  'The primary results retain the observed fallback commands.', '']
-        text += md_table(['Plan', 'Day', 'Demand', 'Shock', 'Arm', 'H', 'Beam', 'Observed Y', 'Unlimited Y'],
-                         [[r[k] for k in ('plan', 'seed', 'demand', 'shock', 'arm', 'horizon', 'beam')]
+        text += md_table(['Cap', 'Plan', 'Day', 'Demand', 'Shock', 'Arm', 'H', 'Beam', 'Observed Y', 'Unlimited Y'],
+                         [[r['cap'] or '—'] + [r[k] for k in ('plan', 'seed', 'demand', 'shock', 'arm', 'horizon', 'beam')]
                           + [fmt(r['with_timeout']), fmt(r['unlimited'])] for r in output['timeout_replays']])
     text += ['## Training and reproducibility', '',
              'The Track 1 nominal-only fitter admits seeds 1201–1210. This screen uses its immutable '
@@ -1164,11 +1293,24 @@ def markdown(output, fitted):
              'on both schedules. The linear searches compare 25 candidates each with an L2 cost of '
              '0.002 per squared coefficient second and the paired 5 s/pax safeguards relative to P_s. '
              'Ablations remove the other two live coefficients. The placebo matches the same line, '
-             'trip and stop on separate nominal days 9811–9816 with nearest-trip fallback. It keeps '
-             'the true load, headway and mask. Identical maps share their evaluation by construction. '
-             'The MPC twins separately choose a bus-hour price from 0, 5 and 15 passenger-hours per '
-             f"bus-hour. The selected prices are {fitted['prices']['L0_MPC']} for L0 and "
-             f"{fitted['prices']['L_MPC']} for L.", '']
+             'trip and stop on separate nominal days 9811–9816. It keeps the true load, headway '
+             f"and mask. Across all trials, {output['design']['placebo_unmatched']:,} donor "
+             'lookups lacked an exact visit. These used the nearest trip on the same line and stop '
+             'or zero innovations when none existed. Identical maps share their evaluation.', '',
+             'Both MPC twins use the same 15 candidates on six training days under both budgets. '
+             'The initial price grid of 0, 5 and 15 passenger-hours per bus-hour crossed with '
+             '2, 4 and 6 headways left large training harms. The extended grid adds 8, 10 and 12 '
+             'headways and fixed reserves of 3600, 5400 and 7200 s at zero price. Each twin first '
+             'minimizes the positive excess above 5 s/pax of the worst interior or background '
+             'cost increase relative to P_s across demand and budget. Ties use mean core cost. '
+             'The fit excludes all evaluation days. The excess remains visible even when every '
+             'candidate misses the target.', '']
+    text += md_table(['Twin', 'Candidates', 'Meet target', 'Price', 'Reserve in headways',
+                      'Reserve in seconds', 'Excess s/pax', 'Training Y°'],
+                     [[arm, len(rows), sum(r['excess'] == 0 for r in rows), best['price'],
+                       best['reserve'], best['reserve_s'], fmt(best['excess']), fmt(best['Y'])]
+                      for arm, rows in fitted['mpc_search'].items()
+                      for best in [min(rows, key=lambda r: (r['excess'], r['Y']))]])
     text += md_table(['Linear policy', 'Anchor', 'Intercept', 'Floor', 'Seats', 'Arrivals', 'Next ETA'],
                      [[name, entry['anchor'], *entry['coeff']] for name, entry in fitted['linear'].items()])
     if not any(fitted['linear']['L_lin']['coeff'][3:]):
@@ -1182,10 +1324,24 @@ def markdown(output, fitted):
              'shared stop can have a nonzero nominal mean. Observed queues and positions assume '
              'immediate access at the decision tick. The restricted twin receives timetable-imputed '
              'neighbors and nominal queues. Speed shocks enter through observed progress only.', '',
-             'The JSON contains every named trial in trial_order and trial_columns order, paired '
+             '### Frozen artifacts', '',
+             'Regeneration against bc1490c7 retained the timetable hash and both executable P_s '
+             'floor tables. The timetable search scores and provenance changed, as did the overlay '
+             'scores and fitted policies. F_closed remained byte-identical. Full SHA-256 values '
+             'are recorded in the JSON.', '']
+    text += md_table(['File', 'bc1490c7', 'Current', 'Identical'],
+                     [[name, old[:16], output['artifacts'][name][:16], old == output['artifacts'][name]]
+                      for name, old in output['baseline']['artifacts'].items()])
+    text += ['The JSON contains every named trial in trial_order and trial_columns order, paired '
              'day, shock and demand summaries, probe branches, price and stability evidence, and '
              'artifact hashes. Use the pinned LSTM-RL Python environment from the worktree root.', '',
-             '```sh', 'python -m bus_h2o.route_a_control_screen.run_changsha_screen', '```', '']
+             '```sh', 'python -m bus_h2o.route_a_control_screen.run_changsha_screen', '```', '',
+             'The optional fused transition used for the full stability sweep can be built outside '
+             'the checkout with Cython and GCC. Disable floating-point contraction for parity '
+             'with NumPy. Runtime measurements depend on worker contention.', '',
+             '```sh', 'export CC=/usr/bin/gcc LDSHARED="/usr/bin/gcc -shared" CFLAGS="-O3 -ffp-contract=off"',
+             'python -m bus_h2o.route_a_control_screen.run_changsha_screen --compile-dir "$(mktemp -d)"',
+             '```', '']
     return '\n'.join(text)
 
 
@@ -1194,7 +1350,12 @@ def main():
     parser.add_argument('--workers', type=int, default=10)
     parser.add_argument('--resume', action='store_true',
                         help='Continue a partial JSON checkpoint from this design and frozen fit.')
+    parser.add_argument('--compile-dir', type=Path,
+                        help='Use the optional fused Cython transition built outside the source tree.')
     args = parser.parse_args()
+    if args.compile_dir:
+        from .rolling_mpc import enable_compiled_stage
+        enable_compiled_stage(args.compile_dir)
     path = OUTPUT.with_suffix('.json')
     OUTPUT.parent.mkdir(exist_ok=True)
     setup()
@@ -1214,6 +1375,8 @@ def main():
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         if 'voi' not in state:
             checkpoint(voi=information(pool))
+        if 'voi_180' not in state:
+            checkpoint(voi_180=information(pool, 180))
         if 'fixed' not in state:
             checkpoint(fixed=fixed_evaluation([pool]))
         if 'mpc' not in state:

@@ -20,20 +20,29 @@ the observation already propagate their trips to those stops. Travel shocks
 are correlated along each trajectory. We approximate dwell and passenger
 exchange with fractional flows, 1/8 of the load alighting at each new stop,
 and a single departure batch. Onboard through riders incur dwell and all
-holds. Unchanged line-haul ride times cancel. Terminal value charges half a
-published headway to residual queues and finishes any initiated onboard delay
-beyond the horizon. A passenger boarding at the last local stop also incurs
-a short residual ride-service allowance. This is a local planning proxy.
+holds. Unchanged line-haul ride times cancel. The time horizon limits
+discretionary decisions. It never
+censors a known follower. The queue integral continues through the forecast
+follower and prices residual demand at another half scheduled headway.
+
+The boundary controller inherits the trip budget, queues and headways. For
+constant-rate downstream demand lambda, moving a departure a seconds from
+balanced gaps increases 2W by 2*lambda*a^2. Use this curvature around the
+planned feasible release, with propagation decaying by one e-fold per headway.
+Reserve the final approach to the published controller change for the planned
+policy so that its budget and spacing commitments survive the handover.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
-from math import ceil, floor, isfinite
+from math import ceil, exp, floor, isfinite
 from time import perf_counter_ns
 from typing import NamedTuple
 
 import numpy as np
+
+from .features import ABSENT
 
 
 class Plan(NamedTuple):
@@ -67,7 +76,7 @@ def _expand(b, p, limits):
     return parents, actions, choices, np.asarray(parents), np.asarray(actions, dtype=float)[:, None]
 
 
-def _forecast(stop, capacity, horizon):
+def _forecast(stop, capacity):
     """Compute the no-subject queue after each exogenous service event."""
     rate = stop.rate * _RATE
     # Own-line neighboring buses have one half-capacity of forecast seats.
@@ -77,13 +86,11 @@ def _forecast(stop, capacity, horizon):
     for eta, seats in sorted(((stop.leader, .5 * capacity),
                               (stop.follower, .5 * capacity),
                               (stop.competitor, stop.seats))):
-        if seats <= 0 or eta < 0 or eta * .90 >= horizon:
+        if seats <= 0 or eta < 0 or eta >= ABSENT:
             continue
         time = eta * _NEIGHBOR
         before = stop.queue + rate * time - discharged
         boarded = np.minimum(seats, before)
-        if eta * 1.10 >= horizon:
-            boarded = np.where(time < horizon, boarded, 0.)
         discharged = discharged + boarded
         events.append((time, boarded, before - boarded))
     return rate, events
@@ -98,7 +105,7 @@ def _queue(stop, time, rate, events):
 
 def _stage(stop, capacity, horizon, terminal, price, elapsed, load, command, first, last):
     """One vectorized transition. Rows are open-loop branches, columns are tapes."""
-    rate, events = _forecast(stop, capacity, horizon)
+    rate, events = _forecast(stop, capacity)
     if first:
         # Observation is already after mandatory exchange.
         ready = dwell = 0.
@@ -112,14 +119,14 @@ def _stage(stop, capacity, horizon, terminal, price, elapsed, load, command, fir
     leave = ready + command
     # Treat an exchange started before H as binding through its release time.
     # A command triggered after H is not executed.
-    served_at = np.minimum(leave, horizon)
+    served_at = leave
     board = np.minimum(capacity - through, _queue(stop, served_at, rate, events))
     if not first:
         board *= ready < horizon
     reduction = board
-    saved = board * (terminal - served_at)
+    saved = board * np.maximum(0., terminal - served_at)
     for eta, _, residual in events:
-        after = np.where((eta > served_at) & (eta < horizon),
+        after = np.where((eta > served_at) & (eta < terminal),
                          np.minimum(reduction, residual), reduction)
         saved -= (reduction - after) * (terminal - eta)
         reduction = after
@@ -135,18 +142,36 @@ def _stage(stop, capacity, horizon, terminal, price, elapsed, load, command, fir
     return leave, through + board, cost, ready
 
 
+def enable_compiled_stage(build_dir):
+    """Compile once before forking workers. The default needs only NumPy."""
+    import pyximport
+    pyximport.install(build_dir=str(build_dir), language_level=3)
+    from ._fluid import stage
+
+    global _transition
+    def _transition(*args):
+        return stage(*args, _RATE, _TRAVEL, _NEIGHBOR, ABSENT)
+
+
+_transition = _stage
+
+
 class RollingMPC:
     """Optimize a common action sequence and return only its first command."""
 
-    def __init__(self, live=True, horizon=900, beam=8, price=0., timeout_ms=100.):
-        if horizon <= 0 or beam < 1 or price < 0 or timeout_ms < 0:
+    def __init__(self, live=True, horizon=900, beam=8, price=0., timeout_ms=100.,
+                 reserve=2., reserve_s=0.):
+        if horizon <= 0 or beam < 1 or price < 0 or timeout_ms < 0 or min(reserve, reserve_s) < 0:
             raise ValueError("invalid MPC configuration")
         self.live = bool(live)
         self.horizon = float(horizon)
         self.beam = int(beam)
         self.price = float(price)
         self.timeout_ms = float(timeout_ms)
+        self.reserve = reserve
+        self.reserve_s = reserve_s
         self.latencies = []
+        self.handovers = 0
         self.multistage = self.fallbacks = 0
 
     @staticmethod
@@ -155,11 +180,15 @@ class RollingMPC:
         limit = max(0, floor(min(60, z.remaining - spent)))
         return _grid(ceil(z.b), ceil(z.p), limit)
 
+    def handover(self, z):
+        return z.handover_slack <= self.reserve * z.headway + self.reserve_s
+
     def _search(self, z, corridor, fixed=None):
         stops = corridor.stops
         if not stops or (fixed is not None and len(fixed) != len(stops)):
             raise ValueError("expected one action per local decision stop")
-        terminal = self.horizon + .5 * max(1., z.headway)
+        headway = max(1., z.headway)
+        offset = 0.
         elapsed, load, value = 0., corridor.load, 0.
         sequences, spent, counts = [()], [0], [0]
         for j, stop in enumerate(stops):
@@ -177,9 +206,17 @@ class RollingMPC:
                 index, command = np.array([0]), np.array([[float(fixed[j])]])
             if not first:
                 elapsed, load, value = elapsed[index], load[index], value[index]
-            elapsed, load, increment, ready = _stage(
+            offset += stop.travel
+            # Keep even a late follower. If there is no following slot, use
+            # the published spacing for a residual-service approximation.
+            follower = stop.follower if 0 < stop.follower < ABSENT else offset + headway
+            terminal = max(offset + headway, 1.10 * follower) + .5 * headway
+            elapsed, load, increment, ready = _transition(
                 stop, corridor.capacity, self.horizon, terminal, self.price,
                 elapsed, load, command, first, last)
+            if first and z.downstream_rate:
+                slack = max(0., (z.handover_slack - self.reserve_s) / headway - self.reserve)
+                increment += 2 * z.downstream_rate * exp(-slack) * (command - z.p_tick)**2
             value = value + increment
             # All minimizations and pruning use the mean across scenarios.
             # Per-scenario actions would implicitly observe the innovation.
@@ -213,6 +250,10 @@ class RollingMPC:
             # No discretionary tick left, including at any later trigger.
             self.latencies.append((perf_counter_ns() - start) / 1e6)
             return 0
+        if self.handover(z):
+            self.handovers += 1
+            self.latencies.append((perf_counter_ns() - start) / 1e6)
+            return z.p_tick
         plan = self.solve(z, corridor)
         ms = (perf_counter_ns() - start) / 1e6
         self.latencies.append(ms)
@@ -225,6 +266,6 @@ class RollingMPC:
     def stats(self):
         n = len(self.latencies)
         p50, p95, p99 = np.percentile(self.latencies or [0.], (50, 95, 99))
-        return dict(decisions=n, p50_ms=float(p50), p95_ms=float(p95), p99_ms=float(p99),
+        return dict(decisions=n, handovers=self.handovers, p50_ms=float(p50), p95_ms=float(p95), p99_ms=float(p99),
                     multistage_fraction=self.multistage / max(n, 1),
                     fallback_rate=self.fallbacks / max(n, 1))

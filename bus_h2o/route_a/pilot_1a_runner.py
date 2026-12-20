@@ -196,6 +196,14 @@ def _validate_full_snapshot(snapshot, scheduled_ids):
             )
 
 
+def _effective_service_v2(options):
+    """Use the same service choice for simulation, diagnostics and result names."""
+    return (bool(options.get("service_v2") or options.get("continuation"))
+            or options.get("shock", "none") != "none"
+            or any(options.get(key) is not None for key in (
+                "trip_hold_cap", "sumo_diagnostics_dir", "timetable_launches")))
+
+
 def run_episode(
     scenario_dir, arm, *, block=9101, horizon=None, snapshots=None,
     table=DEFAULT_TABLE, sumo_root=None, service_v2=False, continuation=False,
@@ -209,9 +217,11 @@ def run_episode(
         table = FixedFloorTable.from_json(custom_table_json)
     elif isinstance(table, dict):
         table = FixedFloorTable(table)
-    if (continuation or shock != "none" or trip_hold_cap is not None
-            or sumo_diagnostics_dir is not None or timetable_launches is not None):
-        service_v2 = True
+    service_v2 = _effective_service_v2(dict(
+        service_v2=service_v2, continuation=continuation, shock=shock,
+        trip_hold_cap=trip_hold_cap, sumo_diagnostics_dir=sumo_diagnostics_dir,
+        timetable_launches=timetable_launches,
+    ))
     snapshots = _accounting_times(horizon, snapshots)
     full_continuation = continuation and horizon >= DRAIN_END
     if full_continuation:
@@ -384,10 +394,10 @@ def matched_pair(reference, candidate) -> dict:
     return row
 
 
-def _episode_stem(block, demand, arm, options):
-    """Keep the legacy stem for the default run and identify each service variant."""
-    parts = [f"{block}_d{demand:.2f}_{arm}"]
-    if options.get("service_v2"):
+def _variant_suffix(options):
+    """Identify service variants while preserving the default legacy filenames."""
+    parts = []
+    if _effective_service_v2(options):
         parts.append("service-v2")
     if options.get("continuation"):
         parts.append("continuation")
@@ -398,7 +408,11 @@ def _episode_stem(block, demand, arm, options):
         parts.append(f"trip-hold-cap-{int(cap) if cap.is_integer() else cap}")
     if options.get("diagnostic_replay"):
         parts.append("diagnostic-replay")
-    return "_".join(parts)
+    return "".join(f"_{part}" for part in parts)
+
+
+def _episode_stem(block, demand, arm, options):
+    return f"{block}_d{demand:.2f}_{arm}{_variant_suffix(options)}"
 
 
 def _worker(job):
@@ -415,8 +429,8 @@ def _worker(job):
     return result["block"], result["demand"], arm, result["snapshots"]
 
 
-def _write_csv(path, rows):
-    with path.open("w", newline="") as handle:
+def _write_csv(path, rows, *, mode="w"):
+    with path.open(mode, newline="") as handle:
         if not rows:  # A single-arm run has no matched pairs.
             return
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -445,7 +459,8 @@ def _cohort_snapshot(snapshot, *, background):
     )
 
 
-def write_comparisons(output_dir, results, *, continuation=False):
+def write_comparisons(output_dir, results, *, continuation=False, **variant_options):
+    """Write variant CSVs and preserve unsuffixed names in a fresh result directory."""
     cells = {}
     summary, pairs = [], []
     core_rows, background_rows, core_pairs = [], [], []
@@ -485,12 +500,21 @@ def write_comparisons(output_dir, results, *, continuation=False):
             pairs.append({**pair, **matched_pair(snapshots[first], snapshots[second])})
             if continuation:
                 core_pairs.append({**pair, **matched_pair(core[first], core[second])})
-    _write_csv(output_dir / "summary.csv", summary)
-    _write_csv(output_dir / "matched_pairs.csv", pairs)
+    reports = {"summary": summary, "matched_pairs": pairs}
     if continuation:
-        _write_csv(output_dir / "summary_core.csv", core_rows)
-        _write_csv(output_dir / "matched_pairs_core.csv", core_pairs)
-        _write_csv(output_dir / "summary_background.csv", background_rows)
+        reports.update(summary_core=core_rows, matched_pairs_core=core_pairs,
+                       summary_background=background_rows)
+    suffix = _variant_suffix(dict(variant_options, continuation=continuation))
+    for name, rows in reports.items():
+        _write_csv(output_dir / f"{name}{suffix}.csv", rows)
+    if suffix and not any((output_dir / f"{name}.csv").exists() for name in reports):
+        # Compatibility copies are first-run only. A variant must never truncate
+        # the legacy reports, even when two pilots finish concurrently.
+        for name, rows in reports.items():
+            try:
+                _write_csv(output_dir / f"{name}.csv", rows, mode="x")
+            except FileExistsError:
+                break
 
 
 def _values(tokens, convert):
@@ -541,28 +565,29 @@ def main(argv=None):
         parser.error("Workers must be positive")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     jobs = []
+    variant = dict(service_v2=args.service_v2, continuation=args.continuation, shock=args.shock,
+                   trip_hold_cap=args.trip_hold_cap, diagnostic_replay=args.diagnostic_replay,
+                   sumo_diagnostics_dir=args.sumo_diagnostics_dir)
     for block, demand in product(blocks, demands):
         scenario = generate_scenario(
             block, demand, scenario_root=args.scenario_root, sumo_root=args.sumo_root
         )
         for arm in arms:
             options = dict(block=block, horizon=args.horizon, snapshots=snapshots,
-                           table=table, sumo_root=args.sumo_root, service_v2=args.service_v2,
-                           continuation=args.continuation, shock=args.shock,
-                           trip_hold_cap=args.trip_hold_cap, diagnostic_replay=args.diagnostic_replay)
+                           table=table, sumo_root=args.sumo_root, **variant)
             if args.sumo_diagnostics_dir:
                 options["sumo_diagnostics_dir"] = (
                     args.sumo_diagnostics_dir / _episode_stem(block, demand, arm, options)
                 )
             jobs.append((args.output_dir, scenario, arm, options))
     if args.workers == 1:
-        write_comparisons(args.output_dir, map(_worker, jobs), continuation=args.continuation)
+        write_comparisons(args.output_dir, map(_worker, jobs), **variant)
     else:
         with ProcessPoolExecutor(
             max_workers=min(args.workers, len(jobs)),
             mp_context=multiprocessing.get_context("spawn"),
         ) as pool:
-            write_comparisons(args.output_dir, pool.map(_worker, jobs), continuation=args.continuation)
+            write_comparisons(args.output_dir, pool.map(_worker, jobs), **variant)
 
 
 if __name__ == "__main__":

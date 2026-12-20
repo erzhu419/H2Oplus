@@ -37,7 +37,23 @@ ROUTE_NAMES = ("passengers_direct.rou.xml", "passengers_transfer.rou.xml")
 def published_lines():
     """Load the original published timetable pinned by the nominal prior."""
     name = "save_obj_bus.add.xml"
-    data = (PACKAGE.parent / "sumo_env" / "initialize_obj" / name).read_bytes()
+    path = PACKAGE.parent / "sumo_env" / "initialize_obj" / name
+    if not path.exists():
+        # Nested fast-only worktrees may have the calibrated Excel inputs
+        # but no SUMO installation. Pin the entire ID -> time mapping, using
+        # the s_0 digest from the original XML. Never accept a partial fleet.
+        import pandas as pd
+        for root in PACKAGE.parents:
+            files = sorted((root / "bus_h2o/calibrated_env/data").glob("*/time_table_sumo.xlsx"))
+            if files:
+                lines = {p.parent.name: tuple((float(t), f"{p.parent.name}_{i + 1}")
+                                              for i, t in enumerate(pd.read_excel(p).launch_time))
+                         for p in files}
+                digest = _digest({k: t for trips in lines.values() for t, k in trips})
+                if digest != "51a5b6ecead197aa9d98c30041ff57c6d68577b017ed6ac914d606bd0faef255":
+                    raise ValueError("published calibration timetable has changed")
+                return MappingProxyType(lines)
+    data = path.read_bytes()
     expected = json.loads(PRIOR_PATH.read_bytes())["provenance"]["source_sha256"][name]
     if sha256(data).hexdigest() != expected:
         raise ValueError("published training timetable has changed")

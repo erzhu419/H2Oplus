@@ -68,13 +68,17 @@ def _network(manifest, routes, directory):
     limits = [15] + [speed] * (merge - 1) + [10] * (n - merge)
     x_positions = list(accumulate(lengths, initial=-sum(lengths[:merge])))
     # A berth occupies one 12 m bus and its 2.5 m standstill gap.
-    platform_length = 14.5 * cfg.berth_capacity + 0.5
+    # Parking bays on one shared lane would still compete at the merge and
+    # during reinsertion. Split four berths across parallel through lanes
+    # when no rider can transfer between the two services at the platform.
+    separate = cfg.independent_lanes
+    platform_length = 14.5 * cfg.berths_per_lane + 0.5
     # Prevent SUMO's default platform capacity spilling waiting people onto
     # the edge where the controller cannot observe their IDs under overload.
     platform_capacity = str(max(1, len(manifest.passengers)))
 
-    # Separate carriageways exclude conflicts between opposing services. Nodes
-    # in [merge, split] and the edges between them are shared by both lines.
+    # Separate carriageways exclude conflicts between opposing services. Only
+    # the coupled topology shares nodes and edges in [merge, split].
     seen_nodes, seen_edges, seen_turns = set(), set(), set()
     for line, route in routes.items():
         branch, direction = line.split("_")
@@ -82,7 +86,7 @@ def _network(manifest, routes, directory):
         offset = (1 if branch == "A" else -1) * spacing / 4
         junctions = []
         for i, x in enumerate(x_positions):
-            common = merge <= i <= split
+            common = not separate and merge <= i <= split
             node = f"{direction if common else line}_j{i}"
             junctions.append(node)
             if node in seen_nodes:
@@ -144,9 +148,9 @@ def _demand(manifest, routes, directory):
         bus = ET.SubElement(buses, "vehicle", id=trip.bus_id, type="bus", line=trip.line,
                             route=trip.line, depart=str(trip.depart_time), departPos="42.1",
                             speedFactor=str(factor))
-        for stop in trip.stops:
+        for stop in routes[trip.line]:
             ET.SubElement(bus, "stop", busStop=stop, duration="3600.0",
-                          parking="true" if cfg.generous_berth else "false")
+                          parking="true" if cfg.generous_berth and not cfg.independent_lanes else "false")
     _write(directory / "bus_routes.rou.xml", buses)
 
     passengers = ET.Element("routes")
@@ -154,8 +158,12 @@ def _demand(manifest, routes, directory):
         person = ET.SubElement(passengers, "person", id=p.pid, depart=str(p.depart_time))
         # This zero-length activity puts the ID on the actual platform at
         # entry. A ride from an edge alone is invisible to busstop.getPersonIDs.
-        ET.SubElement(person, "stop", busStop=p.origin_stop, duration="0")
-        ET.SubElement(person, "ride", busStop=p.dest_stop, lines=" ".join(p.eligible_lines))
+        if cfg.independent_lanes and len(p.eligible_lines) != 1:
+            raise ValueError("Independent lanes require captive passengers")
+        line = p.eligible_lines[0]
+        ET.SubElement(person, "stop", busStop=cfg.platform_id(line, p.origin_stop), duration="0")
+        ET.SubElement(person, "ride", busStop=cfg.platform_id(line, p.dest_stop),
+                      lines=" ".join(p.eligible_lines))
     _write(directory / "passengers.rou.xml", passengers)
 
 
@@ -167,6 +175,8 @@ def compile_scenario(manifest: NetworkBManifest, output_dir) -> Path:
     routes = {trip.line: trip.stops for trip in manifest.trips}
     for line in LINES:
         routes.setdefault(line, cfg.route(line))
+    routes = {line: tuple(cfg.platform_id(line, stop) for stop in route)
+              for line, route in routes.items()}
     _network(manifest, routes, directory)
     _demand(manifest, routes, directory)
     config = ET.Element("configuration")
