@@ -22,7 +22,7 @@ from .fast_sim import FastSimulator, run_fast
 from .manifest import (
     LINES, NetworkBConfig, NetworkBManifest, Passenger, ServiceTracker, Trip, build_manifest,
 )
-from .sumo_runner import run_sumo
+from .sumo_runner import _Episode, run_sumo
 
 
 def test_manifest_provenance_and_periodic_continuation():
@@ -80,7 +80,10 @@ def test_pressure_ratio_and_fixed_hourly_slice():
     r = run_fast(build_manifest(MECHANISM), zero_policy)
     scored = [x for x in r["log"] if 1800 <= x["time"] < 9000]
     through = mean(x["onboard"] for x in scored if x["premerge"])
-    load = mean(x["onboard"] for x in scored if x["stop_index"] == 5)
+    # Some riders board after the decision during protected exchange time.
+    # Use the full core cohort for the realized load per scheduled service.
+    assert mean(x["onboard"] for x in scored if x["stop_index"] == 5) == 23.6875
+    load = r["completed_core"] / (4 * MECHANISM.core_window_seconds / MECHANISM.headway_s)
     assert through == 8 and load == 24
     assert load / (0.8 * MECHANISM.bus_capacity) == MECHANISM.pressure_multiplier
     assert through / (load - through) == MECHANISM.rho
@@ -108,10 +111,47 @@ def test_causal_reveal_and_common_tapes():
             traces.append((before, after))
         assert traces[0][0] == traces[1][0]
         if cross:
-            assert [t[1]["competing_eta"] for t in traces] == [90, 270]
+            # Before observed progress the nominal approach forecast is
+            # 6 + 2 * (115 + 17) + 4, with a signed 90 s speed shock.
+            assert [t[1]["competing_eta"] for t in traces] == [108, 288]
         else:
             assert traces[0] == traces[1]
             assert all(traces[0][1][k] is None for k in ("competing_eta", "g_minus", "g_plus"))
+
+
+@pytest.mark.parametrize("cross", [True, False])
+@pytest.mark.parametrize("seed,index,when,pressure", [(2, 2, 276, 1.4), (139, 0, 10, 1.0)])
+def test_pre_entry_observations_ignore_evaluation_demand(tmp_path, cross, seed, index, when, pressure):
+    config = NetworkBConfig(seed=seed, headway_s=600, warmup_seconds=0,
+                            core_window_seconds=1200, tail_seconds=0)
+    if index == 2:
+        config = replace(config, rho=0, transfer_share=1)
+    traces = []
+    for i, cfg in enumerate((replace(config, pressure_multiplier=0.6),
+                             replace(config, pressure_multiplier=pressure),
+                             replace(config, fixed_hourly_demand=180, trunk_pulse_shock=5))):
+        m = build_manifest(cfg)
+        assert when < m.passengers[0].depart_time
+        if index == 2:
+            assert m.passengers[0].depart_time == 300
+        for engine in (run_fast, run_sumo):
+            prefix = []
+
+            def observe(obs):
+                if obs["time"] <= when:
+                    prefix.append(obs)
+                return 0
+
+            args = (tmp_path / str(i),) if engine is run_sumo else ()
+            engine(m, observe, *args, can_use_cross_line=cross)
+            by_visit = {(x["bus_id"], x["stop_index"]): x for x in prefix}
+            row = by_visit["A_EB_000", index]
+            assert row["time"] == when and row["backward_headway"] is not None
+            if index == 2:
+                assert row["arrival_rate"] == pytest.approx(2 * 40 * 0.7 / 600)
+                assert row["captive_rate"] == pytest.approx(40 * 0.3 / 600)
+            traces.append(by_visit)
+    assert all(trace == traces[0] for trace in traces)
 
 
 def test_analytic_calculus_and_baseline_limits():
@@ -127,6 +167,14 @@ def test_analytic_calculus_and_baseline_limits():
     assert optimal_hold(0, 20, 0, 0.1) == 10
     assert optimal_hold(180, 270, 1, 0) == optimal_hold(180, 180, 1, 0.2) == 0
     assert optimal_hold(180, 90, 8, 0.1) == 0 < optimal_hold(180, 270, 8, 0.1)
+    # Only this calculus check uses an oracle arrival rate. Dwell forecasts
+    # remain nominal and neither simulation engine enables this option.
+    m = build_manifest(MECHANISM)
+    oracle = ServiceTracker(m, oracle_rate=True)
+    obs = oracle.observe(m.trips[0], 2, 0, 8, 0)
+    assert oracle.dwell == ServiceTracker(m).dwell
+    assert obs["arrival_rate"] == pytest.approx(2 * 16 * 0.7 / 360)
+    assert analytic_optimal_hold(dict(obs, g_minus=180, g_plus=270)) == pytest.approx(90 / 7)
     obs = dict(control=True, headway_s=360, forward_headway=340, backward_headway=380)
     assert own_line_h_H(obs) == 20
     assert own_line_h_H(dict(obs, backward_headway=None)) == 10
@@ -134,6 +182,27 @@ def test_analytic_calculus_and_baseline_limits():
     for invalid in (-1, 61, float("nan"), float("inf")):
         with pytest.raises(ValueError):
             checked_hold(invalid)
+
+
+def test_snapshot_indices_are_independent_on_clone_and_restore():
+    sim = FastSimulator(build_manifest())
+    snap = sim.clone_state()
+    assert snap["trips"] is not sim.trips and snap["people"] is not sim.people
+    sim.restore_state(snap)
+    snap["trips"].clear()
+    snap["people"].clear()
+    assert len(sim.trips) == len(sim.manifest.trips) == 140
+    assert len(sim.people) == len(sim.manifest.passengers) == 5600
+
+
+@pytest.mark.parametrize("with_passenger", [True, False])
+def test_fast_rejects_incomplete_trip_at_drain(with_passenger):
+    c = NetworkBConfig(warmup_seconds=0, core_window_seconds=30, tail_seconds=0, drain_seconds=0)
+    trip = Trip("unfinished", "A_EB", 0, c.route("A_EB"))
+    rider = Passenger("p", 1, trip.stops[0], trip.stops[-1], (trip.line,), "core", "through")
+    m = NetworkBManifest(c, (trip,), (rider,) if with_passenger else ())
+    with pytest.raises(RuntimeError, match=f"0/1 retired, {int(with_passenger)} onboard"):
+        run_fast(m, zero_policy)
 
 
 def test_id_conservation_and_exact_forks():
@@ -213,6 +282,70 @@ def test_open_doors_capacity_and_protected_terminal(tmp_path):
     assert live["Y_core"] == fast["Y_core"]
 
 
+def _assert_protected_visits(result):
+    visits = result["log"] + list(result["terminal_log"].values())
+    assert len(visits) == result["stop_visits"]
+    for row in visits:
+        assert row["departure_time"] >= row["decision_time"] + row["hold"]
+        if row["last_exchange"] is not None:
+            assert row["arrival_time"] <= row["last_exchange"] <= row["departure_time"] - 3
+
+
+@pytest.mark.parametrize("hold", [0, 15])
+def test_close_tick_boardings_and_nonterminal_and_terminal_exits(tmp_path, hold):
+    c = NetworkBConfig(warmup_seconds=0, core_window_seconds=2100, tail_seconds=0)
+    trip = Trip("test", "A_EB", 1800, c.route("A_EB"))
+    # Three riders appear on the attempted close tick. Two passengers
+    # alight at the next stop and the other two at the terminal.
+    riders = tuple(Passenger(str(i), 1801 if i == 0 else 1809 + hold, trip.stops[0],
+                             trip.stops[1 if i < 2 else -1], (trip.line,), "core", "through")
+                   for i in range(4))
+    m = NetworkBManifest(c, (trip,), riders)
+
+    def policy(obs):
+        return hold if obs["stop_index"] == 0 else 0
+
+    sim = FastSimulator(m)
+    fast = sim.run(policy)
+    live = run_sumo(m, policy, tmp_path)
+    assert fast["log"] == live["log"] and fast["terminal_log"] == live["terminal_log"]
+    assert fast["Y_core"] == live["Y_core"]
+    native = ET.parse(live["stop_output"]).findall("stopinfo")
+    exits = {p.get("id"): float(p.find("ride").get("arrival"))
+             for p in ET.parse(live["tripinfo_output"]).findall("personinfo")}
+    assert sim.alighted == exits
+    assert sim.boarded["1"] == 1810 + hold
+    for result in (fast, live):
+        _assert_protected_visits(result)
+        rows = result["log"] + [result["terminal_log"][trip.bus_id]]
+        assert [v["departure_time"] for v in rows] == [float(v.get("ended")) for v in native]
+        assert rows[0]["last_exchange"] == max(sim.boarded.values()) == 1814 + hold
+        assert rows[1]["last_exchange"] == max(exits["0"], exits["1"])
+        assert rows[-1]["last_exchange"] == max(exits["2"], exits["3"])
+        for i in (0, 1, -1):
+            assert rows[i]["departure_time"] == rows[i]["last_exchange"] + 3
+
+
+@pytest.mark.parametrize("counter,field", [("teleports", "teleports"), ("missed", "missed_alightings")])
+def test_reject_contamination_after_preserving_diagnostics(monkeypatch, tmp_path, counter, field):
+    run = _Episode.run
+
+    def inject(self, horizon):
+        run(self, horizon)
+        setattr(self, counter, 1)
+
+    monkeypatch.setattr(_Episode, "run", inject)
+    m = build_manifest(NetworkBConfig(warmup_seconds=0, core_window_seconds=360, tail_seconds=0))
+    with pytest.raises(RuntimeError, match=f"{field}=1"):
+        run_sumo(m, zero_policy, tmp_path)
+    diagnostic = json.loads((tmp_path / "rejection.json").read_text())
+    assert diagnostic[field] == 1 and diagnostic["manifest_sha256"] == m.sha256
+    assert "Y_core" not in diagnostic
+    assert Path(diagnostic["error_log"]).is_file()
+    assert ET.parse(diagnostic["tripinfo_output"]).findall("tripinfo")
+    assert ET.parse(diagnostic["stop_output"]).findall("stopinfo")
+
+
 @pytest.fixture(scope="module")
 def worlds():
     return paired_world_probe()
@@ -222,10 +355,12 @@ def test_paired_world_action_flip(worlds):
     early, late = worlds["early"], worlds["late"]
     x, y = early["observation"], late["observation"]
     assert {k for k in x if x[k] != y[k]} == {"g_plus", "competing_eta"}
-    assert (x["g_minus"], x["g_plus"], y["g_plus"]) == (180, 90, 270)
-    assert x["forward_headway"] == x["backward_headway"] == 360
+    # The nominal forecast assigns 17 s to each approach stop, while
+    # the eight through riders here need only 10 s per stop.
+    assert (x["g_minus"], x["g_plus"], y["g_plus"]) == (180, 97, 277)
+    assert (x["forward_headway"], x["backward_headway"]) == (360, 374)
     assert x["onboard"] == 8 and x["arrival_rate"] > 0
-    assert own_line_h_H(x) == own_line_h_H(y) == 0
+    assert own_line_h_H(x) == own_line_h_H(y) == 7
     for result in (early, late):
         costs = result["costs"]
         assert tuple(costs) == ACTIONS
@@ -244,13 +379,16 @@ def comparison():
 
 def test_coupled_and_uncoupled_double_difference(comparison):
     gains = comparison["gains"]
-    for label in ("focal_analytic", "mpc"):
-        assert gains[label]["coupled"] > 0
-        assert gains[label]["uncoupled"] == 0
-        assert gains[label]["difference"] > 0
+    assert gains["mpc"]["coupled"] == gains["mpc"]["difference"] > 0
+    assert gains["mpc"]["uncoupled"] == 0
     for row in comparison["panel"]["uncoupled"].values():
         assert row["L0"] == row["L"]
-    assert gains["focal_pacing"]["difference"] > 0
+        assert row["focal_analytic_optimal_hold"] == row["zero"]
+    # The own-line baseline now responds to nominal ETA bias even with
+    # no flexible riders. Only matched MPC has a zero uncoupled contrast.
+    for label in ("focal_analytic", "focal_pacing"):
+        assert gains[label]["uncoupled"] > gains[label]["coupled"] > 0
+        assert gains[label]["difference"] < 0
     assert gains["analytic"]["difference"] > 0
 
 
@@ -320,7 +458,8 @@ def test_live_sumo_and_fast_agreement(live_rows, pressure, delay, policy):
     assert s["version"] == "SUMO 1.25.0"
     assert s["warnings"] == 0 and Path(s["error_log"]).read_text() == ""
     assert s["missed_alightings"] == s["teleports"] == 0
-    assert s["stop_visits"] == len(ET.parse(s["stop_output"]).findall("stopinfo")) == 1400
+    stops = ET.parse(s["stop_output"]).findall("stopinfo")
+    assert s["stop_visits"] == len(stops) == 1400
     assert s["peak_berth_occupancy"] == 1
     assert s["passenger_ids_reconciled"] == s["N_combined"] == round(5600 * pressure)
     assert len(ET.parse(s["tripinfo_output"]).findall("personinfo")) == s["N_combined"]
@@ -331,6 +470,17 @@ def test_live_sumo_and_fast_agreement(live_rows, pressure, delay, policy):
     assert all(x["time"] >= x["arrival_time"] + 4 for x in s["log"])
     assert all(x["departure_time"] >= x["time"] + x["hold"] for x in s["log"])
     assert len(f["log"]) == len(s["log"]) == 1260
+    for engine in (s, f):
+        assert len(engine["terminal_log"]) == 140
+        _assert_protected_visits(engine)
+        visits = {(v["bus_id"], v["stop_id"]): v
+                  for v in engine["log"] + list(engine["terminal_log"].values())}
+        for stop in stops:
+            visit = visits.pop((stop.get("id"), stop.get("busStop")))
+            exchanged = int(stop.get("loadedPersons")) + int(stop.get("unloadedPersons"))
+            assert (visit["last_exchange"] is not None) == bool(exchanged)
+            assert visit["departure_time"] == float(stop.get("ended"))
+        assert not visits
     # Simultaneous decisions may appear in different order.
     assert {(x["bus_id"], x["stop_index"]): x for x in f["log"]} == {
         (x["bus_id"], x["stop_index"]): x for x in s["log"]
@@ -343,4 +493,6 @@ def test_center_verification_report(live_rows, worlds, comparison, recovery, tmp
     report = path.read_text()
     assert "22400 stop visits" in report
     assert "0 missed alightings, 0 teleports" in report
+    assert "tick plus 3 s totaled 0 in SUMO and 0 in the fast simulator" in report
     assert all(name in report for name in POLICIES)
+    assert path.read_bytes() == (Path(__file__).parent / "diagnostics" / path.name).read_bytes()

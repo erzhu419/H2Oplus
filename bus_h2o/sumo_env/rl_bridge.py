@@ -924,9 +924,9 @@ class SumoRLBridge:
         }
 
     def audit_bus_service_semantics(
-        self, *, require_all_departed_trips_completed: bool = True
+        self, *, require_all_departed_trips_completed: bool = True, expected_trip_ids=None
     ) -> dict:
-        """Verify complete base-service timing for every completed bus trip."""
+        """Audit completed visits and optionally require the entire scheduled fleet."""
 
         missing_arrivals = []
         missing_service_completions = []
@@ -1003,6 +1003,13 @@ class SumoRLBridge:
             "station_capacity_observation_has_no_errors": self._station_capacity_observation_errors
             == 0,
         }
+        if expected_trip_ids is not None:
+            expected = set(expected_trip_ids)
+            checks["all_scheduled_trips_launched"] = (
+                self.bus_obj_dic.keys() == expected == self.departed_trip_ids
+                == self.departed_trip_times.keys()
+            )
+            checks["all_scheduled_trips_completed"] = self.completed_trip_times.keys() == expected
         return {
             "passed": all(checks.values()),
             "checks": checks,

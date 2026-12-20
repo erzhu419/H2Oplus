@@ -24,9 +24,15 @@ class _Visit:
     due: deque
     exchange_clock: float
     ready: float
+    last_exchange: Optional[float] = None
     release: Optional[float] = None
     wake: Optional[Tuple[float, int]] = None
     decision: Optional[dict] = None
+
+    def command(self, now, hold):
+        self.release = now + math.ceil(hold)
+        if self.last_exchange is not None:
+            self.release = max(self.release, self.last_exchange + 3)
 
 
 class FastSimulator:
@@ -44,6 +50,7 @@ class FastSimulator:
         self.sequence = 0
         self.position = {}
         self.launched = {}
+        self.retired = set()
         self.riders = {}
         self.visits = {}
         self.berths = defaultdict(list)
@@ -58,6 +65,7 @@ class FastSimulator:
         self.stop_visits = 0
         self.pending = None
         self.log = []
+        self.terminal_log = {}
         for trip in manifest.trips:
             self._schedule(trip.depart_time, _LAUNCH, trip.bus_id)
         for p in manifest.passengers:
@@ -65,10 +73,12 @@ class FastSimulator:
             self._schedule(p.depart_time + 1, _PASSENGER, p.pid)
 
     def _copy(self, state):
-        # Only share immutable inputs and their read-only indices. In particular,
-        # the tracker, heap, tie breaker, pending action and ledgers are forked.
-        static = (self.manifest, self.trips, self.people)
-        return deepcopy(state, {id(obj): obj for obj in static})
+        # The manifest and individual records are frozen. The two indices
+        # themselves must be independent on both clone and restore.
+        memo = {id(self.manifest): self.manifest}
+        for key in ("trips", "people"):
+            memo[id(state[key])] = state[key].copy()
+        return deepcopy(state, memo)
 
     def clone_state(self):
         return self._copy(vars(self))
@@ -135,8 +145,9 @@ class FastSimulator:
         if self.now >= visit.exchange_clock + 1:
             visit.exchange_clock = self.now
         visit.exchange_clock += 2.5
+        visit.last_exchange = self.now
         if visit.release is not None:
-            visit.release = max(visit.release, math.ceil(visit.exchange_clock))
+            visit.release = max(visit.release, self.now + 3)
         self._wake(bus, self.now + 1)
 
     def _service(self, bus, event):
@@ -154,7 +165,10 @@ class FastSimulator:
                 self.pending = (bus, obs)
                 return
             if not mandatory:
-                visit.release = self.now
+                visit.command(self.now, 0)
+                visit.decision = dict(bus_id=bus, stop_id=trip.stops[index], stop_index=index,
+                                      arrival_time=visit.arrival, decision_time=self.now, hold=0.0)
+                self.terminal_log[bus] = visit.decision
             self._wake(bus, self.now, physical=True)
             return
 
@@ -176,12 +190,14 @@ class FastSimulator:
         index = self.position[bus]
         stop = trip.stops[index]
         terminal = index == len(trip.stops) - 1
-        if self.visits[bus].due or (terminal and self.riders[bus]):
+        visit = self.visits[bus]
+        if visit.due or (terminal and self.riders[bus]):
             raise RuntimeError(f"Unserved exit at {stop} on {bus}")
+        if visit.last_exchange is not None and self.now < visit.last_exchange + 3:
+            raise RuntimeError(f"Unfinished exchange at {stop} on {bus}")
         if len(self.riders[bus]) == self.manifest.config.bus_capacity:
             self.denials.update(self._eligible(bus))
-        if not terminal:
-            self.visits[bus].decision["departure_time"] = self.now
+        visit.decision.update(departure_time=self.now, last_exchange=visit.last_exchange)
         self.stop_visits += 1
         self.tracker.depart(trip, index, self.now)
         del self.visits[bus]
@@ -201,6 +217,10 @@ class FastSimulator:
         while self.pending is None:
             if not self.events or self.events[0][0] > end:
                 self.now = end
+                if self.retired != self.trips.keys() or self.launched or self.riders or self.visits:
+                    raise RuntimeError("service did not drain by the configured horizon "
+                                       f"({len(self.retired)}/{len(self.trips)} retired, "
+                                       f"{sum(map(len, self.riders.values()))} onboard)")
                 return None
             self.now, event, sequence, key = heapq.heappop(self.events)
             if event == _PASSENGER:
@@ -228,6 +248,7 @@ class FastSimulator:
                     self._service(key, event)
             elif event == _FINISH:
                 self.bus_seconds += self.now - self.launched.pop(key)
+                self.retired.add(key)
                 del self.riders[key]
                 del self.position[key]
         return dict(self.pending[1])
@@ -241,7 +262,7 @@ class FastSimulator:
         visit.decision = dict(obs, hold=hold, arrival_time=visit.arrival, decision_time=self.now)
         self.log.append(visit.decision)
         self.pending = None
-        visit.release = self.now + math.ceil(hold)
+        visit.command(self.now, hold)
         self._wake(bus, self.now)
 
     def _reconcile(self):
@@ -261,11 +282,10 @@ class FastSimulator:
                 break
             self.apply_hold(policy(obs))
         self._reconcile()
-        seconds = self.bus_seconds + sum(self.now - t for t in self.launched.values())
         result = summarize(self.manifest, self.boarded, self.alighted, self.denials,
-                           self.peak, seconds, 0, 0)
-        result.update(log=self.log, berth_wait_seconds=self.berth_wait_seconds,
-                      stop_visits=self.stop_visits, passenger_ids_reconciled=len(self.people))
+                           self.peak, self.bus_seconds, 0, 0)
+        result.update(log=self.log, terminal_log=self.terminal_log, stop_visits=self.stop_visits,
+                      berth_wait_seconds=self.berth_wait_seconds, passenger_ids_reconciled=len(self.people))
         return result
 
 

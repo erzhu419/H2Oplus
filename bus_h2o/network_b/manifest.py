@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import math
@@ -222,8 +222,14 @@ def build_manifest(config=NetworkBConfig()):
     return NetworkBManifest(c, tuple(trips), tuple(sorted(riders, key=lambda p: (p.depart_time, p.pid))))
 
 
+def require_clean_service(missed, teleports):
+    if missed or teleports:
+        raise RuntimeError(f"inadmissible service: missed_alightings={missed}, teleports={teleports}")
+
+
 def summarize(manifest, boarded, alighted, denials, peak, bus_seconds, missed, teleports):
     """Integrate platform and in-vehicle time by immutable entry cohort, in seconds."""
+    require_clean_service(missed, teleports)
     ids = {p.pid for p in manifest.passengers}
     if (len(ids) != len(manifest.passengers) or not alighted.keys() <= boarded.keys() <= ids
             or not denials.keys() <= ids):
@@ -262,8 +268,12 @@ class ServiceTracker:
     downstream service uses the published OD rates, never tomorrow's passenger IDs.
     """
 
-    def __init__(self, manifest, can_use_cross_line=True):
-        self.config = c = manifest.config
+    def __init__(self, manifest, can_use_cross_line=True, *, oracle_rate: bool = False):
+        # Retain the published service and composition. Neither engine passes
+        # oracle_rate, which is solely for the isolated analytic calculus test.
+        self.config = c = replace(manifest.config, pressure_multiplier=1.0,
+                                  fixed_hourly_demand=None, trunk_pulse_shock=0,
+                                  branch_delay_shock=0)
         self.cross = can_use_cross_line
         self.by_line = {line: [] for line in LINES}
         self.eta = {}
@@ -271,13 +281,13 @@ class ServiceTracker:
         stops = c.n_trunk_stops - 1
         locals_per_stop = [c.local_load * (1 - c.transfer_share) / stops] * stops
         locals_per_stop[1] += c.local_load * c.transfer_share
-        self.local_rates = [n * 2 / c.headway_s for n in locals_per_stop]
-        self.local_rates.append(0)
+        scale = manifest.config.local_load / c.local_load if oracle_rate else 1.0
+        self.local_rates = tuple(n * 2 * scale / c.headway_s for n in locals_per_stop) + (0.0,)
         counts = ([c.through_load / 2] * 2 + [0] + locals_per_stop + [c.local_load]
                   + [c.through_load / 3] * 3)
-        # The first exchange occurs on arrival. Subsequent work accumulates
-        # on a single 2.5 s clock and releases on integer ticks.
-        self.dwell = [max(4, math.ceil(2.5 * (n - 1))) for n in counts]
+        # Exchange ticks have offsets 0, 2, 4, 7, ... on SUMO's serial
+        # clock. Forecast three ticks of service after the final exchange.
+        self.dwell = tuple(max(4, math.ceil(2.5 * (n - 1) - 1) + 3) for n in counts)
         for t in manifest.trips:
             self.by_line[t.line].append(t.bus_id)
             self._predict(t, -1, t.depart_time, 0)

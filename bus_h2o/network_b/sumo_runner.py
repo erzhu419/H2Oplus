@@ -2,11 +2,14 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import json
+from math import ceil
 from pathlib import Path
+from typing import Optional
 import xml.etree.ElementTree as ET
 
 from .baselines import checked_hold
-from .manifest import NetworkBManifest, ServiceTracker, summarize
+from .manifest import NetworkBManifest, ServiceTracker, require_clean_service, summarize
 from .sumo_compiler import compile_scenario
 
 
@@ -15,6 +18,12 @@ class _Visit:
     arrival: float
     required: set
     decision: dict = None
+    last_exchange: Optional[float] = None
+    close: Optional[float] = None
+
+    def release_time(self):
+        deadline = self.decision["decision_time"] + ceil(self.decision["hold"])
+        return deadline if self.last_exchange is None else max(deadline, self.last_exchange + 3)
 
 
 class _Episode:
@@ -40,6 +49,7 @@ class _Episode:
         self.carrier = {}
         self.denials = Counter()
         self.log = []
+        self.terminal_log = {}
         self.bus_seconds = self.peak = self.missed = self.teleports = 0
 
     def _eligible(self, trip, stop):
@@ -68,6 +78,13 @@ class _Episode:
         after = set(self.api.vehicle.getPersonIDList(bus))
         if len(after) > self.capacity or len(after) != self.api.vehicle.getPersonNumber(bus):
             raise RuntimeError(f"inconsistent load on {bus}")
+        if after != before:
+            visit = self.visits[bus]
+            visit.last_exchange = t
+            # A late boarding on the attempted close tick cancels the close.
+            if visit.close is not None:
+                self.api.vehicle.setStopParameter(bus, 0, "duration", "3600.0")
+                visit.close = None
         for p in after - before:
             person = self.people[p]
             if (p in self.boarded or person.origin_stop != stop
@@ -101,20 +118,19 @@ class _Episode:
             visit.decision = dict(obs, hold=hold, arrival_time=visit.arrival, decision_time=now)
             self.log.append(visit.decision)
         else:
-            visit.decision = dict(decision_time=now, hold=hold)
-        # SUMO 1.25 subtracts one tick before its first release test.
-        duration = hold + 1 if hold > 0 else 0
-        self.api.vehicle.setStopParameter(bus, 0, "duration", str(duration))
+            visit.decision = dict(bus_id=bus, stop_id=stop, stop_index=i,
+                                  arrival_time=visit.arrival, decision_time=now, hold=hold)
+            self.terminal_log[bus] = visit.decision
 
     def _depart(self, bus, t):
         visit = self.visits.pop(bus)
         trip, i = self.trips[bus], self.index[bus]
         stop = trip.stops[i]
         record = self.api.vehicle.getStops(bus, -1)[0]
-        if (visit.decision is None or record.stoppingPlaceID != stop or record.depart != t
-                or t < visit.decision["decision_time"] + round(visit.decision["hold"], 3)):
+        if (visit.close is None or record.stoppingPlaceID != stop or record.depart != t
+                or t < visit.release_time()):
             raise RuntimeError(f"unprotected SUMO departure for {bus} at {stop}")
-        visit.decision["departure_time"] = t
+        visit.decision.update(departure_time=t, last_exchange=visit.last_exchange)
         load = self.loads[bus]
         self.missed += sum(self.people[p].dest_stop == stop for p in load)
         if len(load) == self.capacity:
@@ -150,6 +166,9 @@ class _Episode:
                 self._depart(bus, t)
             for bus, visit in self.visits.items():
                 self._decide(bus, visit, now)
+                if visit.close is None and visit.decision is not None and now >= visit.release_time():
+                    self.api.vehicle.setStopParameter(bus, 0, "duration", "0")
+                    visit.close = now
 
         waiting = {p for stop in self.api.busstop.getIDList()
                    for p in self.api.busstop.getPersonIDs(stop)}
@@ -163,8 +182,17 @@ class _Episode:
             raise RuntimeError("service did not drain by the configured horizon")
 
     def verify_outputs(self, stops, trips):
-        loads = Counter((bus, self.people[p].origin_stop) for p, bus in self.carrier.items())
-        exits = Counter((self.carrier[p], self.people[p].dest_stop) for p in self.alighted)
+        # Reconstruct the last physical exchange independently of the door
+        # controller. SUMO ride.depart records bus movement, not boarding.
+        loads, exits = Counter(), Counter()
+        last = {}
+        for pid, bus in self.carrier.items():
+            person = self.people[pid]
+            origin, destination = (bus, person.origin_stop), (bus, person.dest_stop)
+            loads[origin] += 1
+            exits[destination] += 1
+            last[origin] = max(last.get(origin, -1), self.boarded[pid])
+            last[destination] = max(last.get(destination, -1), self.alighted[pid])
         visits = Counter((b, stop, loads[b, stop], exits[b, stop])
                          for b, trip in self.trips.items() for stop in trip.stops)
         rows = ET.parse(stops).findall("stopinfo")
@@ -180,6 +208,9 @@ class _Episode:
             start, end = float(row.get("started")), float(row.get("ended"))
             if end - start < 4:
                 raise RuntimeError(f"incomplete dwell at {stop}")
+            exchange = last.get((row.get("id"), stop))
+            if exchange is not None and end < exchange + 3:
+                raise RuntimeError(f"SUMO released {row.get('id')} before exchange completion at {stop}")
             events.extend(((start, 1, stop), (end, -1, stop)))
         occupancy = Counter()
         peak = 0
@@ -218,6 +249,15 @@ def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_li
         run.run(manifest.config.horizon_s)
     finally:
         libsumo.close()
+        # Preserve the native evidence even when a teleport disrupted the
+        # normal end-of-episode reconciliation.
+        if run.missed or run.teleports:
+            diagnostic = dict(version=version, manifest_sha256=manifest.sha256,
+                              missed_alightings=run.missed, teleports=run.teleports,
+                              stop_output=str(stops), tripinfo_output=str(trips), error_log=str(errors))
+            (cfg.parent / "rejection.json").write_text(json.dumps(diagnostic, indent=2) + "\n",
+                                                      encoding="utf-8")
+            require_clean_service(run.missed, run.teleports)
     peak_occupancy = run.verify_outputs(stops, trips)
     warnings = errors.read_text().splitlines()
     metrics = summarize(manifest, run.boarded, run.alighted, run.denials, run.peak,
@@ -225,4 +265,4 @@ def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_li
     return dict(metrics, stop_output=str(stops), tripinfo_output=str(trips), error_log=str(errors),
                 stop_visits=sum(run.index.values()), passenger_ids_reconciled=len(run.entered),
                 peak_berth_occupancy=peak_occupancy,
-                version=version, warnings=len(warnings), log=run.log)
+                version=version, warnings=len(warnings), log=run.log, terminal_log=run.terminal_log)
