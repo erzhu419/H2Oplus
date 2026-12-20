@@ -33,7 +33,10 @@ class _Episode:
         self.tracker = ServiceTracker(manifest, can_use_cross_line)
         self.capacity = manifest.config.bus_capacity
         self.berths = manifest.config.berth_capacity
+        self.berths_per_lane = manifest.config.berths_per_lane
         self.trips = {t.bus_id: t for t in manifest.trips}
+        self.platforms = {(t.line, s): manifest.config.platform_id(t.line, s)
+                          for t in manifest.trips for s in t.stops}
         self.people = {p.pid: p for p in manifest.passengers}
         if len(self.trips) != len(manifest.trips) or len(self.people) != len(manifest.passengers):
             raise ValueError("duplicate ID in Network B manifest")
@@ -53,7 +56,7 @@ class _Episode:
         self.bus_seconds = self.peak = self.missed = self.teleports = 0
 
     def _eligible(self, trip, stop):
-        return {p for p in self.api.busstop.getPersonIDs(stop)
+        return {p for p in self.api.busstop.getPersonIDs(self.platforms[trip.line, stop])
                 if trip.line in self.people[p].eligible_lines}
 
     def _arrive(self, bus, t):
@@ -61,7 +64,8 @@ class _Episode:
         stop = trip.stops[i]
         vehicle = self.api.vehicle
         record = vehicle.getStops(bus, 1)[0]
-        if record.stoppingPlaceID != stop or record.arrival != t or bus in self.visits:
+        if (record.stoppingPlaceID != self.platforms[trip.line, stop]
+                or record.arrival != t or bus in self.visits):
             raise RuntimeError(f"unexpected SUMO arrival for {bus} at {stop}")
         vehicle.setStopParameter(bus, 0, "duration", "3600.0")
         if trip.delay_s and i == 2:
@@ -127,7 +131,8 @@ class _Episode:
         trip, i = self.trips[bus], self.index[bus]
         stop = trip.stops[i]
         record = self.api.vehicle.getStops(bus, -1)[0]
-        if (visit.close is None or record.stoppingPlaceID != stop or record.depart != t
+        if (visit.close is None or record.stoppingPlaceID != self.platforms[trip.line, stop]
+                or record.depart != t
                 or t < visit.release_time()):
             raise RuntimeError(f"unprotected SUMO departure for {bus} at {stop}")
         visit.decision.update(departure_time=t, last_exchange=visit.last_exchange)
@@ -196,7 +201,8 @@ class _Episode:
         visits = Counter((b, stop, loads[b, stop], exits[b, stop])
                          for b, trip in self.trips.items() for stop in trip.stops)
         rows = ET.parse(stops).findall("stopinfo")
-        recorded = Counter((r.get("id"), r.get("busStop"), int(r.get("loadedPersons")),
+        logical = {platform: stop for (_, stop), platform in self.platforms.items()}
+        recorded = Counter((r.get("id"), logical[r.get("busStop")], int(r.get("loadedPersons")),
                             int(r.get("unloadedPersons"))) for r in rows)
         if recorded != visits:
             raise RuntimeError("SUMO stop output disagrees with observed passenger exchanges")
@@ -204,20 +210,24 @@ class _Episode:
         # replacement at the same instant, regardless of XML row order.
         events = []
         for row in rows:
-            stop = row.get("busStop")
+            stop = logical[row.get("busStop")]
             start, end = float(row.get("started")), float(row.get("ended"))
             if end - start < 4:
                 raise RuntimeError(f"incomplete dwell at {stop}")
             exchange = last.get((row.get("id"), stop))
             if exchange is not None and end < exchange + 3:
                 raise RuntimeError(f"SUMO released {row.get('id')} before exchange completion at {stop}")
-            events.extend(((start, 1, stop), (end, -1, stop)))
+            platform = row.get("busStop")
+            events.extend(((start, 1, platform), (end, -1, platform)))
         occupancy = Counter()
+        per_lane = Counter()
         peak = 0
-        for t, delta, stop in sorted(events):
+        for t, delta, platform in sorted(events):
+            stop = logical[platform]
+            per_lane[platform] += delta
             occupancy[stop] += delta
             peak = max(peak, occupancy[stop])
-            if occupancy[stop] > self.berths:
+            if occupancy[stop] > self.berths or per_lane[platform] > self.berths_per_lane:
                 raise RuntimeError(f"berth capacity exceeded at {stop} at {t}")
         tree = ET.parse(trips)
         people, fleet = tree.findall("personinfo"), tree.findall("tripinfo")
@@ -234,16 +244,25 @@ class _Episode:
         return peak
 
 
-def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_line=True):
-    """Compile, execute and audit one manifest. Keep all XML and warnings in output_dir."""
+def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_line=True,
+             policy_factory=None, include_passenger_ledger=False):
+    """Compile and audit a live run, optionally binding policy to the native tracker.
+
+    All XML and warnings stay in output_dir. The optional exchange ledger is
+    returned only after the independent native stop and trip checks pass.
+    """
     import libsumo
 
+    if (policy is None) == (policy_factory is None):
+        raise ValueError("Provide either policy or policy_factory")
     version = libsumo.getVersion()[1]
     if version != "SUMO 1.25.0":
         raise RuntimeError(f"expected SUMO 1.25.0, found {version}")
     cfg = compile_scenario(manifest, Path(output_dir).resolve())
     stops, trips, errors = (cfg.parent / n for n in ("stops.xml", "tripinfo.xml", "errors.log"))
     run = _Episode(libsumo, manifest, policy, can_use_cross_line)
+    if policy_factory is not None:
+        run.policy = policy_factory(run.tracker)
     libsumo.start(["sumo", "-c", str(cfg)])
     try:
         run.run(manifest.config.horizon_s)
@@ -262,6 +281,8 @@ def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_li
     warnings = errors.read_text().splitlines()
     metrics = summarize(manifest, run.boarded, run.alighted, run.denials, run.peak,
                         run.bus_seconds, run.missed, run.teleports)
+    if include_passenger_ledger:
+        metrics["passenger_ledger"] = (run.boarded, run.alighted, run.denials)
     return dict(metrics, stop_output=str(stops), tripinfo_output=str(trips), error_log=str(errors),
                 stop_visits=sum(run.index.values()), passenger_ids_reconciled=len(run.entered),
                 peak_berth_occupancy=peak_occupancy,

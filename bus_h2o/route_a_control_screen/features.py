@@ -39,6 +39,10 @@ class Z(NamedTuple):
     b: float
     p: float
     remaining: float
+    # Time between the estimated arrival at the route terminus and the
+    # published controller change. No handover in a finite-service episode.
+    handover_slack: float = inf
+    downstream_rate: float = 0.
 
     @property
     def floor_active(self):
@@ -185,6 +189,8 @@ class Sensors:
     def __init__(self, env):
         self.prior = env.prior
         self._loads = {}
+        self._downstream_rates = {}
+        self.handover = 18000 if getattr(env, 'continuation', False) else inf
         self.launches, self.stop_ids, self.travel, self.offsets = {}, {}, {}, {}
         origins = defaultdict(list)
         for lid, line in env.line_map.items():
@@ -237,7 +243,14 @@ class Sensors:
         remaining = inf
         if mask is not None and mask.max_trip_hold_s is not None:
             remaining = max(0, floor(mask.max_trip_hold_s - mask.spent[f"{line}_{trip + 1}"]))
-        return Z(line, trip, stop, now, times[trip], headway, b, max(b, overlay), remaining)
+        offsets = self.offsets[line]
+        slack = self.handover - now - (offsets[-1] - offsets[stop])
+        key = line, stop, int(now // 3600)
+        if key not in self._downstream_rates:
+            self._downstream_rates[key] = sum(
+                self.prior.required_rate(s, line, now) for s in self.stop_ids[line][stop+3:-1])
+        return Z(line, trip, stop, now, times[trip], headway, b, max(b, overlay), remaining,
+                 slack, self._downstream_rates[key] if self.handover < inf else 0.)
 
     def _speed(self, bus, line, j):
         """Blend measured speed on the last completed link with nominal speed."""

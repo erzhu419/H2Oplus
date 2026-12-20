@@ -238,7 +238,10 @@ def test_network_b_common_delays_and_uncoupled_null(sigma):
                                                     flexible_share=.7), sigma)
     assert tape.trips == coupled.trips
     assert tape.passengers == build_manifest(c).passengers
-    assert sum(t.delay_s != 0 for t in tape.trips) == 80
+    assert sum(1800 <= t.depart_time < 9000 for t in tape.trips) == 80
+    # One of the sigma=45 draws rounds to zero on the two-link clock.
+    assert sum(t.delay_s != 0 for t in tape.trips) == (79 if sigma == 45 else 80)
+    assert all(t.delay_s % 2 == 0 for t in tape.trips)
     assert all(-90 <= t.delay_s <= 150 if 1800 <= t.depart_time < 9000 else t.delay_s == 0
                for t in tape.trips)
     restricted, _ = network_b.run_arm(tape, "L0_MPC")
@@ -347,7 +350,10 @@ def test_linear_reference_ties_budget_and_training_guard():
 
 
 def test_immutable_training_splits_and_tail():
+    from bus_h2o.route_a.continuation import frozen_tail_launches
     from .run_changsha_screen import TRAIN, PROBES, PANELS, plans, tails
+    assert {f"{line}_{i}": t for line, tail in tails().items()
+            for i, t in enumerate(tail, 1 + sum(l == line for l, *_ in BASE.rows))} == frozen_tail_launches()
     days = (*TRAIN, *PROBES, *PANELS['A'], *PANELS['B'])
     assert len(days) == len(set(days))
     for plan in plans().values():
@@ -376,10 +382,23 @@ def test_finite_live_positions_after_core_window():
 
 def test_frozen_comparators_and_budget_provenance():
     import json
-    from .run_changsha_screen import ART, DESIGN, FIT, TRAIN, frozen
+    from .run_changsha_screen import ART, DEMANDS, DESIGN, FIT, MPC_GRID, TRAIN, frozen
 
     policies = json.loads((ART / "P_s_v2.json").read_text())["policies"]
     assert policies["design"] == [list(x) for x in FIT]
+    assert {day for day, _, _ in FIT} == set(range(9801, 9807))
+    assert set(policies["mpc_search"]) == {"L0_MPC", "L_MPC"}
+    for arm, rows in policies["mpc_search"].items():
+        fields = ("price", "reserve", "reserve_s")
+        assert [tuple(r[k] for k in fields) for r in rows] == list(MPC_GRID)
+        for row in rows:
+            assert [(x["cap"], x["demand"]) for x in row["guard"]] == list(
+                product((None, 180), DEMANDS))
+            worst = max(x[k] for x in row["guard"] for k in ("interior", "background"))
+            assert row["excess"] == max(0, worst - 5)
+        best = min(rows, key=lambda r: (r["excess"], r["Y"]))
+        assert tuple(best[k] for k in fields) == tuple(
+            policies[k][arm] for k in ("prices", "reserves", "reserves_s"))
     for arm, fit in policies["linear"].items():
         assert len(fit["trace"]) == 25
         selected = min((r for r in fit["trace"] if r["eligible"]), key=lambda r: r["penalized"])
@@ -402,7 +421,7 @@ def test_frozen_comparators_and_budget_provenance():
 def test_network_b_paired_results():
     import json
     report = json.loads(network_b.OUTPUT.with_suffix(".json").read_text())
-    assert len(report["trials"]) == 240
+    assert len(report["trials"]) == 336
     for group, r in report["summary"].items():
         assert set(map(int, r["by_day"])) == set(network_b.DAYS)
         assert np.mean(list(r["by_day"].values())) == pytest.approx(r["double_difference"])
@@ -419,14 +438,58 @@ def test_changsha_report_is_complete_and_matched():
     import json
     from hashlib import sha256
     from statistics import mean
-    from .run_changsha_screen import ART, OUTPUT, ARMS, cell_key, regimes
+    from .run_changsha_screen import ART, OUTPUT, ARMS, AUDIT, cell_key, regimes
 
     report = json.loads(OUTPUT.with_suffix(".json").read_text())
     for name, digest in report["artifacts"].items():
         assert sha256((ART / name).read_bytes()).hexdigest() == digest
     assert tuple(report["trial_order"]) == ARMS
     trials = report["trials"]
-    assert len(trials) == 360 and len(report["audit_trials"]) == 288
+    assert len(trials) == 360 and len(report["audit_trials"]) == 1728
+    assert len(report['stability']) == 12
+    assert {(r['plan'], r['cap'], (r['horizon'], r['beam'])) for r in report['stability']} == set(
+        product(('s_0', 's_star'), (None, 180), AUDIT))
+    reference = {cell_key(row): row for row in trials if row['continued']}
+    for replay in report['audit_trials']:
+        base_row = reference[cell_key(replay)]
+        assert replay['N'] == base_row['arms'][0][report['trial_columns'].index('N')]
+        assert replay['max_spent'] <= (replay['cap'] or inf)
+        assert replay['censored_trips'] == 0
+    assert {k for k, v in report['artifacts'].items()
+            if report['baseline']['artifacts'][k] == v} == {'F_closed_v2.json'}
+    for timing in report['latency']:
+        assert timing['handover_fraction'] == timing['handovers'] / timing['n']
+        assert 0 <= timing['handover_fraction'] <= 1
+        if not timing['continued']:
+            assert timing['handovers'] == 0
+    for row in report['stability']:
+        assert row['n'] == 72
+        base_keys = {key for key in reference if key[0] == row['plan'] and key[2] == row['cap']}
+        for arm in ('L0_MPC', 'L_MPC'):
+            runs = [r for r in report['audit_trials'] if r['arm'] == arm and all(
+                r[k] == row[k] for k in ('plan', 'cap', 'horizon', 'beam'))]
+            assert len(runs) == 72 and {cell_key(r) for r in runs} == base_keys
+            original = mean(reference[k]['arms'][ARMS.index(arm)][report['trial_columns'].index('Y')]
+                            for k in base_keys)
+            assert row['cost'][arm] == pytest.approx(original)
+            assert row['doubled'][arm] == pytest.approx(mean(r['Y'] for r in runs))
+            assert row['delta'][arm] == pytest.approx(row['doubled'][arm] - row['cost'][arm])
+        before, after = row['cost'], row['doubled']
+        assert row['ranking_changed'] == (sorted(after, key=after.get) != sorted(before, key=before.get))
+        assert row['stable'] == (not row['ranking_changed']
+                                  and max(map(abs, row['delta'].values())) <= 2)
+    for cap, label in [(None, 'continued'), (180, 'continued_180')]:
+        gate = report['gate' if cap is None else 'gate_180']
+        for plan in ('s_star', 's_0'):
+            entry = gate['criteria'][plan + '_MPC']
+            assert entry['stable'] == all(r['stable'] for r in report['stability']
+                                          if r['cap'] == cap and r['plan'] == plan)
+            for ref in ('P_s', 'L0_MPC'):
+                for demand in (.75, 1., 1.25):
+                    t = report['groups'][f'{label}_{demand}']['tables'][plan]
+                    delta = entry['protected'][ref]['per_demand'][str(demand)]
+                    for field in ('Y', 'interior', 'background', 'R24', 'Rfinal', 'K', 'hours'):
+                        assert delta[field] == pytest.approx(t['L_MPC'][field] - t[ref][field])
     assert {cell_key(t) for t in trials} == {cell_key(m) for m, _ in regimes()}
     for trial in trials:
         arms = trial["arms"]
@@ -444,7 +507,111 @@ def test_changsha_report_is_complete_and_matched():
         for i, arm in enumerate(ARMS):
             y = mean(t["arms"][i][j] for t in rows)
             assert report["groups"]["continued"]["tables"][plan][arm]["Y"] == pytest.approx(y)
-        probes = report["voi"][plan]
-        assert len(probes["branches"]) == 90
-        assert probes["analysis"]["single"]["n"] == 48
-        assert probes["analysis"]["joint"]["n"] == 12
+        for label in ("voi", "voi_180"):
+            probes = report[label][plan]
+            assert len(probes["branches"]) == 90
+            assert probes["analysis"]["single"]["n"] == 48
+            assert probes["analysis"]["joint"]["n"] == 12
+
+
+def test_fused_stage_reproduces_numpy_plans(tmp_path, monkeypatch):
+    """Compare whole plans including ties, terminal prices and truncated stages."""
+    import random
+    import shutil
+    from . import rolling_mpc
+
+    pytest.importorskip("Cython")
+    # The pinned conda compiler has no crypt.h in its sysroot.
+    gcc = shutil.which("/usr/bin/gcc") or shutil.which("gcc")
+    if not gcc:
+        pytest.skip("The optional fused stage needs a C compiler")
+    monkeypatch.setenv("CC", gcc)
+    monkeypatch.setenv("LDSHARED", gcc + " -shared")
+    monkeypatch.setenv("CFLAGS", "-O3 -ffp-contract=off")
+    monkeypatch.setattr(rolling_mpc, "_transition", rolling_mpc._stage)
+    rng = random.Random(9801)
+    cases = []
+    for horizon, beam, cap, price in product((900, 1800), (8, 16), (18, 60, 180, inf), (0, 5)):
+        z = Z("A", 1, 1, 5000, 4000, rng.randint(120, 1200), rng.random()*60,
+              60, cap, 5000., .05)
+        stops = tuple(Stop(0 if j == 0 else rng.uniform(10, 600), rng.random()*.05,
+                           rng.randint(0, 60), rng.randint(-500, 500), rng.randint(1, 1800),
+                           rng.choice([ABSENT, rng.randint(0, 1800)]), rng.randint(1, 50))
+                      for j in range(3))
+        cases.append((RollingMPC(horizon=horizon, beam=beam, price=price),
+                      z, Corridor(rng.randint(0, 50), 50, 1, stops)))
+    expected = [mpc.solve(z, corridor) for mpc, z, corridor in cases]
+    monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
+    rolling_mpc.enable_compiled_stage(tmp_path)
+    assert [mpc.solve(z, corridor) for mpc, z, corridor in cases] == expected
+
+
+def test_follower_beyond_horizon_defines_clearance():
+    z, local = _two_stops()
+    z = z._replace(headway=1200)
+    stop = Stop(0, .01, 0, -1200, 1200, ABSENT, 0)
+    corridor = local._replace(stops=(stop,))
+    tapes = list(product((.7, 1.3), (.85, 1.15), (.9, 1.1)))
+    # Both ETA tapes fall outside 900 s. With adequate seats, delaying the
+    # subject saves waiting exactly through the follower, irrespective of H.
+    expected = [(3 + 1)*60 - 2*.01*r*60*(1200*e - 60) + 2.5*(3 + .01*r*60)
+                for r, _, e in tapes]
+    for h, b in product((900, 1800), (8, 16)):
+        mpc = RollingMPC(price=1., horizon=h, beam=b)
+        np.testing.assert_allclose(mpc.scenario_costs(z, corridor, (60,)), expected)
+        assert mpc.solve(z, corridor).actions == (60,)
+
+
+def test_handover_carryover_and_mask():
+    from math import exp
+    z, corridor = _two_stops()
+    mpc = RollingMPC(reserve=2)
+    early = z._replace(handover_slack=3*z.headway, downstream_rate=.05)
+    fixed = (20, 30)
+    diff = mpc.scenario_costs(early, corridor, fixed) - mpc.scenario_costs(z, corridor, fixed)
+    np.testing.assert_allclose(diff, .1 * exp(-1.) * (20 - z.p_tick)**2)
+    near = early._replace(handover_slack=2*z.headway, remaining=17)
+    assert mpc.act(near, None) == near.p_tick == 17
+    assert mpc.stats()["handovers"] == 1
+    assert not mpc.handover(z)  # Finite service has no controller change.
+
+
+def test_screen_worker_resets_day_and_keeps_nominal_observations():
+    def signature(day, scale, continued):
+        env = start((day, scale, "none"), continued=continued)
+        rows = env._pending_initial_journeys
+        assert env.current_observation_speed_profile["demand_scale"] == 1.
+        assert env.background_seed == day + 100000
+        assert len(env.expected_trip_ids) == (533 if continued else 389)
+        return tuple((r["journey_id"], r["appearance_time"]) for r in rows)
+
+    first = signature(9801, .75, True)
+    second = signature(9801, 1.25, True)
+    assert len(first) < len(second)
+    assert second != signature(9802, 1.25, True)
+    assert all(not pid.startswith("bg_") for pid, _ in signature(9802, 1.25, False))
+    assert first == signature(9801, .75, True)
+
+
+def test_b9101_snapshot_denominators_and_fleet():
+    import json
+    from .run_b9101_fast_counterpart import OUTPUT, _table
+
+    report = json.loads(OUTPUT.read_bytes())
+    assert report['F_closed_sha256'] == _table().sha256
+    assert len(report['cells']) == 4
+    for cell in report['cells']:
+        cont = cell["mode"] == "continued"
+        assert len(cell["paired_deltas"]) == 6
+        assert {r['arm'] for r in cell['episodes']} == {'A0', 'A1', 'A2', 'F_closed'}
+        assert len({r['departures_sha256'] for r in cell['episodes']}) == 1
+        for episode in cell['episodes']:
+            assert episode['fleet_blocks']['n_trips'] == (533 if cont else 389)
+            cohorts = episode['cohorts']
+            deadline = episode['snapshots']['24000']
+            assert not deadline['missed_alighting_events']
+            assert cohorts['core']['N'] == cell['registered_core']
+            assert cohorts['combined']['departed_count_24000'] == deadline['departed_count']
+            assert cohorts['combined']['R_phys_24000'] == deadline['R_phys']
+            assert cohorts['combined']['Y_24000'] == deadline['Y']
+            assert (deadline['departed_count'] < deadline['registered_count']) == cont

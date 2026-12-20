@@ -64,6 +64,8 @@ class AllLinesSimEnv(MultiLineEnv):
         resource_mask=None,
         block_constraints=None,
     ):
+        # A resource mask requires the service-v2 departure and decision clocks.
+        route_a_service_v2 = route_a_service_v2 or resource_mask is not None
         if route_a_service_v2:
             if historical_arrival_rate_prior is not None:
                 if causal_prior is not None:
@@ -360,6 +362,18 @@ class AllLinesSimEnv(MultiLineEnv):
                 )
             nested[line_id][int(bus_id)] = [hold_seconds, 1.0]
         return nested
+
+    def step(self, action_dict: dict, debug=False, render=False, episode=0):
+        """Keep the nested single-tick API and synchronize pending observations."""
+        if not self.route_a_aligned:
+            return super().step(action_dict, debug, render, episode)
+        if any(not isinstance(commands, Mapping) for commands in action_dict.values()):
+            raise ValueError("aligned step requires {line_id: {bus_id: hold}} commands")
+        flat = {(line, bus): command for line, commands in action_dict.items()
+                for bus, command in commands.items()}
+        result = super().step(self._nested_actions(flat), debug, render, episode)
+        self._sync(*result)
+        return result
 
     def step_to_event(self, action_dict: dict[AgentKey, Any], **kwargs):
         state, reward, done = super().step_to_event(

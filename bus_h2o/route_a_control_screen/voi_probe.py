@@ -92,6 +92,10 @@ def _suffix(env, table, key, stop, action, second):
             bus = env.state[key]
             if bus.last_station.station_id == stop + 1 and env.clock < 18000:
                 realized = ceil(base(bus)) if second == "b" else second
+                mask = env.resource_mask
+                if mask.max_trip_hold_s is not None:
+                    trip = f"{key[0]}_{bus.trip_id + 1}"
+                    realized = min(realized, int(mask.max_trip_hold_s - mask.spent[trip]))
                 commands[key] = realized
             # Never move the intervention to a later stop.
             second = None
@@ -143,8 +147,8 @@ def probe_job(job):
     """Collect four singles and one consecutive-stop pair on one exogenous day."""
     from .run_changsha_screen import start
 
-    cell, plan, table = job
-    env = start(cell, plan, None, True, True)
+    cell, plan, table, cap = job
+    env = start(cell, plan, cap, True, True)
     env._copy_simulation = _copy_graph
     try:
         return _paired_day(env, cell, table)

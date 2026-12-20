@@ -205,6 +205,21 @@ def test_fast_rejects_incomplete_trip_at_drain(with_passenger):
         run_fast(m, zero_policy)
 
 
+@pytest.mark.parametrize("horizon,drains", [(13310, False), (13311, False), (13312, True)])
+def test_fast_and_sumo_share_strict_retirement_boundary(tmp_path, horizon, drains):
+    config = NetworkBConfig()
+    manifest = build_manifest(replace(config, drain_seconds=horizon - config.service_end_s))
+    assert manifest.config.horizon_s == horizon
+    for engine, args in ((run_fast, ()), (run_sumo, (tmp_path,))):
+        if drains:
+            result = engine(manifest, zero_policy, *args)
+            assert result["stop_visits"] == 1400
+            assert result["onboard_combined"] == 0
+        else:
+            with pytest.raises(RuntimeError, match="service did not drain"):
+                engine(manifest, zero_policy, *args)
+
+
 def test_id_conservation_and_exact_forks():
     manifest = build_manifest(NetworkBConfig(branch_delay_shock=90))
     sim = FastSimulator(manifest)
@@ -251,6 +266,71 @@ def test_physical_berth_and_first_feasible_service():
     bays = replace(m, config=replace(c, generous_berth=True))
     assert bays.config.berth_capacity == 4
     assert run_fast(bays, zero_policy)["berth_wait_seconds"] == 0
+
+
+@pytest.mark.parametrize("dedicated,offset", [(False, 20), (False, 38), (True, 27), (True, 36)])
+def test_live_berth_entry_and_clearance(tmp_path, dedicated, offset):
+    c = NetworkBConfig(warmup_seconds=0, core_window_seconds=1200, tail_seconds=0,
+                       flexible_share=0. if dedicated else .7, generous_berth=dedicated)
+    trips = tuple(Trip(bus, "A_EB", depart, c.route("A_EB"))
+                  for bus, depart in (("leader", 0), ("follower", offset)))
+    manifest = NetworkBManifest(c, trips, ())
+
+    def hold(obs):
+        if obs["stop_index"] == 3:
+            return 30 if obs["bus_id"] == "leader" else 20
+        return 0
+
+    fast = run_fast(manifest, hold)
+    live = run_sumo(manifest, hold, tmp_path)
+    assert live["warnings"] == 0
+    assert live["log"] == fast["log"] and live["terminal_log"] == fast["terminal_log"]
+    assert live["bus_hours"] == fast["bus_hours"]
+    assert live["peak_berth_occupancy"] == (2 if dedicated and offset == 27 else 1)
+
+
+def test_live_uncoupled_uses_independent_carrier_platforms(tmp_path):
+    c = NetworkBConfig(warmup_seconds=0, core_window_seconds=1200, tail_seconds=0,
+                       generous_berth=True, flexible_share=0)
+    trips = tuple(Trip(line, line, 0, c.route(line)) for line in LINES[:2])
+    passengers = tuple(Passenger(line, 150, "EB_trunk0", "EB_trunk3", (line,), "core", "local")
+                       for line in LINES[:2])
+    manifest = NetworkBManifest(c, trips, passengers)
+    simulator = FastSimulator(manifest)
+    fast = simulator.run(zero_policy)
+    live = run_sumo(manifest, None, tmp_path, policy_factory=lambda tracker: zero_policy,
+                    include_passenger_ledger=True)
+    assert live["passenger_ledger"] == (simulator.boarded, simulator.alighted, simulator.denials)
+    assert live["warnings"] == 0 and live["peak_berth_occupancy"] == 2
+    assert live["Y_core"] == fast["Y_core"] and live["completed_core"] == 2
+    assert {x["stop_id"] for x in live["log"] if x["stop_index"] == 3} == {"EB_trunk0"}
+    assert {s.get("busStop") for s in ET.parse(live["stop_output"]).findall("stopinfo")
+            if int(s.get("loadedPersons"))} == {"A_EB_trunk0", "B_EB_trunk0"}
+
+
+@pytest.mark.parametrize("gap", [-5, 0, 4])
+def test_inline_rear_departure_waits_for_the_front_bus(tmp_path, gap):
+    c = NetworkBConfig(warmup_seconds=0, core_window_seconds=1200, tail_seconds=0,
+                       generous_berth=True, flexible_share=0)
+    trips = tuple(Trip(bus, "A_EB", depart, c.route("A_EB"))
+                  for bus, depart in (("leader", 0), ("follower", 20)))
+    manifest = NetworkBManifest(c, trips, ())
+
+    def hold(obs):
+        if obs["stop_index"] == 6:
+            return 30 if obs["bus_id"] == "leader" else 11 + gap
+        if obs["stop_index"] == 7:
+            return 8 if obs["bus_id"] == "leader" else 2
+        return 0
+
+    fast = run_fast(manifest, hold)
+    live = run_sumo(manifest, hold, tmp_path)
+    assert live["bus_hours"] == fast["bus_hours"]
+    for result in (fast, live):
+        v = {(r["bus_id"], r["stop_index"]): r for r in result["log"]}
+        assert v["follower", 6]["departure_time"] - v["leader", 6]["departure_time"] == gap
+        assert v["follower", 7]["arrival_time"] - v["leader", 7]["arrival_time"] == max(1, gap)
+    assert fast["terminal_log"] == live["terminal_log"]
 
 
 def test_open_doors_capacity_and_protected_terminal(tmp_path):

@@ -489,9 +489,11 @@ def test_pilot_cli_custom_table_and_mask(tmp_path):
     assert any(row["resource_mask"]["requested_hold"] == 21 for row in rows)
     assert all(row["resource_mask"]["cumulative_trip_hold"] <= 10 for row in rows)
     assert result["resource_mask"]["projection_rate"] > 0
+    suffix = "_service-v2_continuation_shock-pulse_early_trip-hold-cap-10"
     for stem in ("summary", "matched_pairs", "summary_core", "matched_pairs_core",
                  "summary_background"):
-        assert (tmp_path / f"{stem}.csv").is_file()
+        legacy = (tmp_path / f"{stem}.csv").read_bytes()
+        assert legacy == (tmp_path / f"{stem}{suffix}.csv").read_bytes()
 
 
 @pytest.mark.parametrize("offset", [-150, 0, 75, 150, 225, 300, "frequency"])
@@ -608,6 +610,43 @@ def test_nonpending_command_is_rejected_before_mask_projection():
         aligned.step_to_event({("122S", 0): 0})
 
 
+@pytest.mark.parametrize("cap,service_v2", [(None, True), (0, True), (5, False)])
+def test_step_rejects_nonpending_hold_before_advancing_or_spending(cap, service_v2):
+    mask = CausalResourceMask(cap) if cap is not None else None
+    env = _fast(None, demand_seed=1201, resource_mask=mask, route_a_service_v2=service_v2)
+    while env.current_time < 1204:
+        env.step_to_event({})
+    assert env.current_time == 1204 and list(env.state) == [("7X", 2)]
+    bus = env.line_map["122S"].bus_all[0]
+    # This bus has completed mandatory service but has no policy observation.
+    assert bus._base_completion == env.current_time and not bus.obs
+
+    def hold_state():
+        return (bus.state, bus.holding_time, bus.dwelling_time,
+                getattr(bus, "_release_time", None), getattr(bus, "_requested_release", None))
+
+    before = hold_state()
+    if mask:
+        log, spent = list(mask.log), mask.spent.copy()
+    with pytest.raises(ValueError, match="pending observation"):
+        env.step({"122S": {0: 60}})
+    with pytest.raises(ValueError, match="pending observation"):
+        env.step({"7X": {2: 30}, "122S": {0: 60}})
+    assert env.current_time == 1204
+    assert hold_state() == before
+    if mask:
+        assert mask.log == log and mask.spent == spent
+
+    state, _, _ = env.step({"7X": {2: 30}})
+    assert env.current_time == 1205 and "7X" in state
+    assert ("7X", 2) not in env.state
+    assert env.line_map["7X"].bus_all[2]._requested_release == 1204 + (30 if cap is None else cap)
+    if mask:
+        assert len(mask.log) == len(log) + 1 and mask.log[-1]["projected_hold"] == cap
+    with pytest.raises(ValueError, match="pending observation"):
+        env.step_to_event({("7X", 2): 30})
+
+
 def test_backward_headway_is_label_blind_with_fixed_tape_and_runtimes(scenario):
     from bus_h2o.mdp_contract_v7 import RAW_EVENT_STATE_INDEX as idx
 
@@ -678,3 +717,44 @@ def test_continuation_csv_distinguishes_opposing_cohort_effects(tmp_path):
                {"shock": "pulse_early"}, {"trip_hold_cap": 0}, {"trip_hold_cap": 10}]
     stems = {pilot._episode_stem(9101, 1.0, A0, opts) for opts in options}
     assert "9101_d1.00_A0_zero" in stems and len(stems) == len(options)
+
+
+@pytest.mark.parametrize("options,suffix", [
+    ({"service_v2": True}, "_service-v2"),
+    ({"sumo_diagnostics_dir": "logs"}, "_service-v2"),
+    ({"timetable_launches": {}}, "_service-v2"),
+    ({"continuation": True}, "_service-v2_continuation"),
+    ({"shock": "pulse_late"}, "_service-v2_shock-pulse_late"),
+    ({"trip_hold_cap": 0}, "_service-v2_trip-hold-cap-0"),
+])
+def test_effective_service_stem_and_shared_csv_outputs(tmp_path, options, suffix):
+    base = pilot._episode_stem(9101, 1.0, A0, {})
+    assert pilot._episode_stem(9101, 1.0, A0, options) == base + suffix
+    names = ["summary", "matched_pairs"]
+    if options.get("continuation"):
+        names += ["summary_core", "matched_pairs_core", "summary_background"]
+    for name in names:
+        (tmp_path / f"{name}.csv").write_text("original\n")
+    pilot.write_comparisons(tmp_path, [], **options)
+    for name in names:
+        assert (tmp_path / f"{name}.csv").read_text() == "original\n"
+        assert (tmp_path / f"{name}{suffix}.csv").is_file()
+
+
+def test_pilot_cli_diagnostics_only_uses_same_stem_everywhere(tmp_path, monkeypatch):
+    stem = "9101_d1.00_A0_zero_service-v2"
+    diagnostics = tmp_path / "xml"
+
+    def episode(scenario, arm, **options):
+        assert options["sumo_diagnostics_dir"] == diagnostics / stem
+        return {"block": 9101, "demand": 1.0, "snapshots": {}}
+
+    monkeypatch.setattr(pilot, "generate_scenario", lambda *args, **kwargs: tmp_path)
+    monkeypatch.setattr(pilot, "run_episode", episode)
+    (tmp_path / "summary.csv").write_text("default\n")
+    pilot.main(["--demands", "1", "--arms", A0, "--output-dir", str(tmp_path),
+                "--sumo-diagnostics-dir", str(diagnostics)])
+    assert (tmp_path / f"{stem}.json").is_file()
+    assert (tmp_path / "summary.csv").read_text() == "default\n"
+    assert (tmp_path / "summary_service-v2.csv").is_file()
+    assert (tmp_path / "matched_pairs_service-v2.csv").is_file()

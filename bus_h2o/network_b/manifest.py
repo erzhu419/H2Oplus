@@ -90,6 +90,21 @@ class NetworkBConfig(Provenance):
         return self.service_end_s + self.drain_seconds
 
     @property
+    def independent_lanes(self):
+        """The captive four-berth control splits the trunk by carrier."""
+        return self.generous_berth and self.flexible_share == 0
+
+    @property
+    def berths_per_lane(self):
+        return self.berth_capacity // 2 if self.independent_lanes else self.berth_capacity
+
+    def platform_id(self, line, stop):
+        """Resolve shared logical stop names to the physical boarding platform."""
+        if self.independent_lanes and stop.startswith(("EB_trunk", "WB_trunk")):
+            return f"{line[0]}_{stop}"
+        return stop
+
+    @property
     def nominal_load(self):
         if self.fixed_hourly_demand is not None:
             return self.fixed_hourly_demand * self.headway_s / 7200
