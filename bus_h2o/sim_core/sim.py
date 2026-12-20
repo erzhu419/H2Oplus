@@ -108,6 +108,7 @@ class PhysicalCoLineContext:
 
 
 class env_bus(object):
+    route_a_aligned = False
 
     # ── Class-level static data cache ─────────────────────────────────────
     # Keyed by absolute data-dir path → {od, station_set, routes_set,
@@ -443,6 +444,8 @@ class env_bus(object):
             getattr(self, "empirical_runtime_calibrated", False)
         )
         bus.completed_passenger_sink = self.completed_passengers
+        if self.route_a_aligned:
+            bus.configure_alignment(self)
         bus.state = BusState.HOLDING
         bus.in_station = True
         bus._stop_start_time = self.current_time
@@ -462,16 +465,17 @@ class env_bus(object):
         bus.trajectory_dict.setdefault(bus.last_station.station_name, []).append(
             [
                 bus.last_station.station_name,
-                self.current_time + bus.holding_time + 0.01,
+                self.current_time if bus.align_decision_time_neighbors else self.current_time + bus.holding_time + 0.01,
                 bus.absolute_distance,
                 bus.direction,
                 bus.trip_id,
             ]
         )
-        bus.service_completion_history.setdefault(
-            bus.last_station.station_name, []
-        ).append(self.current_time + bus.holding_time)
-        bus.initialize_origin_headways(self.current_time, self.bus_all)
+        if not bus.align_decision_time_neighbors:
+            bus.service_completion_history.setdefault(
+                bus.last_station.station_name, []
+            ).append(self.current_time + bus.holding_time)
+            bus.initialize_origin_headways(self.current_time, self.bus_all)
 
 
     def restore_full_system_snapshot(self, snapshot: dict) -> None:
@@ -772,6 +776,8 @@ class MultiLineEnv:
     REQUIRED_FILES = {'stop_news.xlsx', 'route_news.xlsx',
                       'time_table.xlsx', 'passenger_OD.xlsx'}
     JOURNEY_SCHEMA = "transit-simulator-journeys-v1"
+    route_a_aligned = False
+    align_shared_stop_boarding = False
 
     @classmethod
     def _load_causal_journeys(cls, path: str):
@@ -797,11 +803,29 @@ class MultiLineEnv:
         render: bool = False,
         runtime_calibration_filename: str = "segment_runtime_calibration_v4.json",
         observation_speed_seed: int | None = None,
+        *,
+        route_a_aligned: bool = False,
+        align_shared_stop_boarding: bool = True,
+        align_decision_time_neighbors: bool = True,
+        align_open_door_hold_clock: bool = True,
+        align_alighting_clock: bool = True,
+        align_keyed_runtime_rng: bool = True,
+        network_xml: str | None = None,
     ):
         self.path   = path
         self.debug  = debug
         self.render = render
         self.journey_demand = self._load_causal_journeys(path)
+        self.route_a_aligned = route_a_aligned
+        self.network_xml = network_xml
+        if route_a_aligned:
+            self.align_shared_stop_boarding = align_shared_stop_boarding
+            self.align_decision_time_neighbors = align_decision_time_neighbors
+            self.align_open_door_hold_clock = align_open_door_hold_clock
+            self.align_alighting_clock = align_open_door_hold_clock and align_alighting_clock
+            self.align_keyed_runtime_rng = align_keyed_runtime_rng
+            if self.journey_demand is None:
+                raise ValueError("Route A requires calibrated journey templates")
 
         data_dir = os.path.join(path, 'data')
         self.line_map: dict[str, 'env_bus'] = {}
@@ -880,6 +904,14 @@ class MultiLineEnv:
                     )
                     le.empirical_runtime_calibrated = True
                 le.central_journey_demand = self.journey_demand is not None
+                if route_a_aligned:
+                    le.route_a_aligned = True
+                    le.align_decision_time_neighbors = self.align_decision_time_neighbors
+                    le.align_open_door_hold_clock = self.align_open_door_hold_clock
+                    le.align_alighting_clock = self.align_alighting_clock
+                    le.align_keyed_runtime_rng = self.align_keyed_runtime_rng
+                    if not (le.one_directional and le.time_step == 1 and self.runtime_calibration):
+                        raise ValueError("Route A requires one-way calibrated lines and 1 s steps")
                 # Patch line_idx into every bus launched
                 self.line_map[name] = le
                 print(f"  Loaded line {name}: {le.state_dim}-dim obs, "
@@ -926,7 +958,7 @@ class MultiLineEnv:
     def _install_physical_stop_ids(self):
         """Map line-local stop names back to shared SUMO stopping places."""
 
-        network_xml = os.path.abspath(
+        network_xml = self.network_xml or os.path.abspath(
             os.path.join(
                 os.path.dirname(__file__),
                 os.pardir,
@@ -1297,7 +1329,13 @@ class MultiLineEnv:
     ):
         if not legs:
             raise ValueError("cannot inject a journey without an active leg")
-        candidate = self._select_leg_candidate(legs[0])
+        if self.align_shared_stop_boarding:
+            candidates = legs[0]["candidates"]
+            if not candidates:
+                raise ValueError("journey leg has no eligible line")
+            candidate = candidates[0]
+        else:
+            candidate = self._select_leg_candidate(legs[0])
         line_id = str(candidate["line_id"])
         if line_id not in self._stations_by_line:
             raise ValueError(f"causal journey references unknown line {line_id}")
@@ -1319,8 +1357,22 @@ class MultiLineEnv:
             remaining_legs=tuple(legs[1:]),
             source_departure_time=source_departure_time,
         )
-        origin.waiting_passengers.append(passenger)
-        origin.total_passenger.append(passenger)
+        if self.align_shared_stop_boarding:
+            destinations = {origin: destination}
+            for option in candidates[1:]:
+                stops = self._stations_by_line[option["line_id"]]
+                start = stops[option["origin_stop"]]
+                end = stops[option["destination_stop"]]
+                if (start.physical_stop_id != origin.physical_stop_id
+                        or end.physical_stop_id != destination.physical_stop_id):
+                    raise ValueError("eligible lines disagree on physical stops")
+                destinations[start] = end
+            origin.enqueue_leg(passenger, destinations)
+        else:
+            origin.waiting_passengers.append(passenger)
+            origin.total_passenger.append(passenger)
+        if self.route_a_aligned and leg_index == 0:
+            self._departed_journey_ids.add(journey_id)
         self._created_ride_legs += 1
         if leg_index > 0:
             self._transfer_ride_legs += 1
@@ -1401,6 +1453,33 @@ class MultiLineEnv:
             for row in self._pending_initial_journeys[self._pending_initial_index :]
         }
         pending_transfer_ids = {row["journey_id"] for row in self._pending_transfers}
+        if self.route_a_aligned:
+            departed = self._departed_journey_ids
+            completed = self._completed_journey_ids
+            active = set(active_ids) | pending_transfer_ids
+            counts = {
+                "completed": len(completed), "waiting": len(waiting_ids),
+                "onboard": len(in_vehicle_ids), "transfer_walking": len(self._pending_transfers),
+            }
+            if (completed | active != departed or sum(counts.values()) != len(departed)
+                    or not departed <= self._generated_journey_ids
+                    or len(waiting_ids) != self.passenger_time_snapshot.waiting_passengers
+                    or len(in_vehicle_ids) != self.passenger_time_snapshot.in_vehicle_passengers):
+                raise RuntimeError("departed journeys do not partition into passenger states")
+            return {
+                "unit": "initiated source-person journeys",
+                "generated_journeys": len(self._generated_journey_ids),
+                "departed_journeys": len(departed),
+                "not_yet_departed": len(self._generated_journey_ids - departed),
+                "completed_journeys": len(completed),
+                "unfinished_journeys": len(active),
+                "completion_rate": len(completed) / len(departed) if departed else None,
+                "created_ride_legs": self._created_ride_legs,
+                "completed_ride_legs": self._completed_ride_legs,
+                "created_transfer_ride_legs": self._transfer_ride_legs,
+                "state_counts_at_horizon": counts,
+                "journey_state_balance_error": 0,
+            }
         classified = (
             self._completed_journey_ids
             | set(active_ids)
@@ -1470,6 +1549,14 @@ class MultiLineEnv:
         self._install_backward_headway_observation_speeds()
         self._stations_by_line = self._station_lookup()
         self._sample_causal_journeys()
+        if self.route_a_aligned:
+            self._departed_journey_ids = set()
+            for line in self.line_map.values():
+                line.runtime_seed = (self._observation_speed_seed or 0) + self._journey_episode_index
+                line.active_buses = []
+                line.next_launch = 0
+                for station in line.stations:
+                    station.enable_shared_queue()
         self._event_passenger_time = {}
         self._completed_agent_passenger_time = {}
         self.passenger_time_snapshot = aggregate_passenger_time_snapshots(
@@ -1490,12 +1577,100 @@ class MultiLineEnv:
                 break
         return state, reward, done
 
+    def _aligned_step(self, actions, debug):
+        """Advance the fleet, then take a single post-exchange snapshot.
+
+        Closing a line ledger while later lines can still claim its passengers
+        would charge shared waiters twice. Only active buses require ticking.
+        """
+        now = self.current_time
+        self._inject_due_journeys(now)
+        pending, retired = [], []
+        for lid, line in self.line_map.items():
+            if not self.align_keyed_runtime_rng and now % line.args["route_state_update_freq"] == 0:
+                for route in line.routes:
+                    route.route_update(now, line.effective_period)
+            while line.next_launch < len(line.timetables):
+                trip = line.timetables[line.next_launch]
+                if trip.launch_time > now:
+                    break
+                line.launch_bus(trip)
+                trip.launched = True
+                line.active_buses.append(line.bus_all[-1])
+                line.next_launch += 1
+            commands = actions.get(lid, actions)
+            line.state, line.reward = {}, {}
+            for bus in line.active_buses:
+                bus.obs, bus.reward = [], None
+                bus.drive(now, commands.get(bus.bus_id), line.bus_all, debug)
+                if not bus.on_route:
+                    retired.append((lid, bus.bus_id))
+                elif bus.decision_pending:
+                    pending.append((line, bus))
+                elif bus.obs:
+                    line.state[bus.bus_id] = [bus.obs]
+                    line.reward[bus.bus_id] = bus.reward
+            line.active_buses = [b for b in line.active_buses if b.on_route]
+
+        self._consume_completed_passengers()
+        if pending:
+            context = PhysicalCoLineContext(self._physical_stop_positions, {
+                lid: tuple(b.travel_distance for b in line.active_buses)
+                for lid, line in self.line_map.items()
+            })
+            for line, bus in pending:
+                bus._prepare_for_action(now, line.bus_all, debug, context)
+                if bus.obs:
+                    line.state[bus.bus_id] = [bus.obs]
+                    line.reward[bus.bus_id] = bus.reward
+
+        for line in self.line_map.values():
+            ledger = line.passenger_time_ledger
+            ledger.set_counts(
+                now,
+                waiting_passengers=sum(
+                    len(s.waiting_passengers) - s.additional_references for s in line.stations
+                ),
+                in_vehicle_passengers=sum(len(b.passengers) for b in line.active_buses),
+            )
+            line.last_step_passenger_time = ledger.snapshot()
+            line.current_time = now + 1
+            ledger.advance_to(line.current_time)
+            line.done = line.current_time >= line.max_time
+        snapshot = aggregate_passenger_time_snapshots(
+            line.last_step_passenger_time for line in self.line_map.values()
+        )
+        self._event_passenger_time = {
+            (lid, bid): snapshot for lid, line in self.line_map.items() for bid in line.state
+        }
+        self._completed_agent_passenger_time.update(dict.fromkeys(retired, snapshot))
+        self.passenger_time_snapshot = snapshot
+        self.done = all(line.done for line in self.line_map.values())
+        if self.done:
+            for line in self.line_map.values():
+                line.last_episode_passengers = tuple(
+                    p for s in line.stations for p in s.total_passenger
+                )
+                line.last_episode_bus_summaries = tuple(
+                    dict(bus_id=int(b.bus_id), trip_id=int(b.trip_id),
+                         launch_time_seconds=float(b.launch_time), completed=not b.on_route,
+                         terminal_arrival_seconds=b.terminal_arrival_time, stop_visits=len(b.stop_records))
+                    for b in line.bus_all
+                )
+            self.passenger_time_snapshot = aggregate_passenger_time_snapshots(
+                line.passenger_time_ledger.snapshot() for line in self.line_map.values()
+            )
+            self.last_episode_journey_summary = self._journey_summary()
+        return self._aggregate_state(), self._aggregate_reward(), self.done
+
     def step(self, action_dict: dict, debug=False, render=False, episode=0):
         """
         action_dict: {line_id: {bus_id: float}}
           or flat {bus_id: float} (forwarded to all lines)
         Returns nested (state, reward, done).
         """
+        if self.route_a_aligned:
+            return self._aligned_step(action_dict, debug)
         self._inject_due_journeys(self.current_time)
         state  = {}
         reward = {}
