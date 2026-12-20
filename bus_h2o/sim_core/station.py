@@ -6,6 +6,37 @@ import numpy as np
 
 
 class Station(object):
+    def enable_shared_queue(self):
+        self.shared_destinations = {}
+        self.additional_references = 0
+
+    def enqueue_leg(self, passenger, destinations):
+        """Index one FIFO entry by each eligible line, with a single ledger owner."""
+        if not destinations or self not in destinations:
+            raise ValueError("a ride needs an eligible origin")
+        self.total_passenger.append(passenger)
+        for station in destinations:
+            station.waiting_passengers.append(passenger)
+            if len(destinations) > 1:
+                station.shared_destinations[passenger] = destinations
+                if station is not self:
+                    station.additional_references += 1
+
+    def take_first(self):
+        """Claim a seat atomically, including the chosen line's alighting stop."""
+        passenger = self.waiting_passengers.pop(0)
+        destinations = self.shared_destinations.get(passenger)
+        if destinations:
+            for station in destinations:
+                del station.shared_destinations[passenger]
+                if station is not self:
+                    station.waiting_passengers.remove(passenger)
+                if station is not passenger.appear_station:
+                    station.additional_references -= 1
+            passenger.appear_station = self
+            passenger.destination_station = destinations[self]
+        return passenger
+
     def __init__(self, station_type, station_id, station_name, direction, od):
         # if the station is terminal or not terminal,
         self.station_type = station_type

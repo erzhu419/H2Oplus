@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sys
+import math
 from pathlib import Path
-from typing import Any, Tuple
+from typing import Any, Mapping, Tuple
 
 _BUS_H2O_ROOT = Path(__file__).resolve().parents[1]
 if str(_BUS_H2O_ROOT) not in sys.path:
@@ -35,6 +36,15 @@ class AllLinesSimEnv(MultiLineEnv):
         demand_scale: float = 1.0,
         observation_schema: str = "v3",
         observation_speed_seed: int | None = None,
+        *,
+        route_a_aligned: bool = False,
+        align_shared_stop_boarding: bool = True,
+        align_decision_time_neighbors: bool = True,
+        align_open_door_hold_clock: bool = True,
+        align_alighting_clock: bool = True,
+        align_keyed_runtime_rng: bool = True,
+        historical_arrival_rate_prior: Mapping[tuple[str, str, int], float] | None = None,
+        network_xml: str | None = None,
     ):
         if observation_schema not in {"v3", "v4", "v5", "v6", "v7"}:
             raise ValueError(
@@ -57,6 +67,13 @@ class AllLinesSimEnv(MultiLineEnv):
             render=render,
             runtime_calibration_filename=runtime_calibration_filename,
             observation_speed_seed=observation_speed_seed,
+            route_a_aligned=route_a_aligned,
+            align_shared_stop_boarding=align_shared_stop_boarding,
+            align_decision_time_neighbors=align_decision_time_neighbors,
+            align_open_door_hold_clock=align_open_door_hold_clock,
+            align_alighting_clock=align_alighting_clock,
+            align_keyed_runtime_rng=align_keyed_runtime_rng,
+            network_xml=network_xml,
         )
         if episode_seconds <= 0:
             raise ValueError("episode_seconds must be positive")
@@ -68,7 +85,15 @@ class AllLinesSimEnv(MultiLineEnv):
         self.passenger_arrival_end_seconds = float(passenger_arrival_end_seconds)
         self.demand_scale = float(demand_scale)
         self.observation_schema = observation_schema
+        # Copy the prior in pax/s by (line, local stop name, service hour
+        # starting at 0). Missing entries use the nominal calibrated OD table.
+        if route_a_aligned:
+            prior = dict(historical_arrival_rate_prior or {})
+            if any(not math.isfinite(rate) or rate < 0 for rate in prior.values()):
+                raise ValueError("historical arrival rates must be finite and nonnegative")
         for line_env in self.line_map.values():
+            if route_a_aligned:
+                line_env.arrival_rate_prior = prior
             line_env.max_time = self.episode_seconds
             line_env.passenger_arrival_end_time = self.passenger_arrival_end_seconds
             line_env.demand_scale = self.demand_scale
@@ -92,12 +117,19 @@ class AllLinesSimEnv(MultiLineEnv):
 
     @staticmethod
     def _eligible_arrival_rate(line_env, station, sim_time: float) -> float:
-        if sim_time >= line_env.passenger_arrival_end_time or station.od is None:
+        if sim_time >= line_env.passenger_arrival_end_time:
             return 0.0
         effective_hour = 6 + int(max(sim_time, 0.0) // 3600)
+        aligned = getattr(line_env, "route_a_aligned", False)
+        if aligned and line_env.arrival_rate_prior:
+            key = (line_env.line_id, station.station_name, effective_hour - 6)
+            if key in line_env.arrival_rate_prior:
+                return float(line_env.arrival_rate_prior[key])
+        if station.od is None:
+            return 0.0
         period = station.od.get(f"{effective_hour:02d}:00:00", {})
         return float(
-            line_env.demand_scale
+            (1.0 if aligned else line_env.demand_scale)
             * sum(max(float(value), 0.0) for value in period.values())
             / 3600.0
         )
@@ -170,6 +202,15 @@ class AllLinesSimEnv(MultiLineEnv):
     def _sync(self, state: dict[str, dict[int, Any]], reward: dict[str, dict[int, float]], done: bool):
         self.state = self._flatten(self._selected_schema(state))
         self.reward = self._flatten(reward)
+        if self.route_a_aligned:
+            def tie_order(item):
+                line, bus_id = item[0]
+                buses = self.line_map[line].bus_all
+                trip = buses[bus_id].sumo_trip_index if bus_id < len(buses) else bus_id
+                return line, int(trip), bus_id
+
+            self.state = dict(sorted(self.state.items(), key=tie_order))
+            self.reward = dict(sorted(self.reward.items(), key=tie_order))
         self.done = bool(done)
         return self.state, self.reward, self.done
 

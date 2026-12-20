@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import Enum, auto
 import numbers
+import math
 import numpy as np
 import random
 
@@ -35,6 +36,23 @@ class BusState(Enum):
 
 
 class Bus(object):
+    route_a_aligned = False
+    align_open_door_hold_clock = False
+    align_decision_time_neighbors = False
+    align_keyed_runtime_rng = False
+    align_alighting_clock = False
+
+    def configure_alignment(self, line):
+        self.route_a_aligned = True
+        self.align_decision_time_neighbors = line.align_decision_time_neighbors
+        self.align_open_door_hold_clock = line.align_open_door_hold_clock
+        self.align_keyed_runtime_rng = line.align_keyed_runtime_rng
+        self.align_alighting_clock = line.align_alighting_clock
+        self.runtime_seed = line.runtime_seed
+        self.hold_boardings = self.capacity_denials = self.missed_alightings = 0
+        self.late_release_seconds = 0
+        self.decision_pending = False
+
     def __init__(self, bus_id, trip_id, launch_time, direction, routes, stations, one_directional=False):
         self.bus_id = bus_id
         self.trip_id = trip_id
@@ -198,6 +216,9 @@ class Bus(object):
         self.passengers on the bus is a plain list too.
         """
         station = self.next_station if station is None else station
+        if self.align_open_door_hold_clock:
+            self._open_doors(station, current_time)
+            return
 
         # ── Alight ───────────────────────────────────────────────────────────
         keep_on_bus = []
@@ -234,6 +255,12 @@ class Bus(object):
     def _board_waiting_passengers(self, current_time, station):
         """Board all waiting passengers up to the vehicle capacity."""
 
+        if self.route_a_aligned:
+            count = min(self.capacity - len(self.passengers), len(station.waiting_passengers))
+            for _ in range(count):
+                self._board_one(station, current_time)
+            return count
+
         remaining = []
         boarded = 0
         for pax in station.waiting_passengers:
@@ -250,12 +277,83 @@ class Bus(object):
         station.waiting_passengers = remaining
         return boarded
 
+    def _board_one(self, station, now):
+        pax = station.take_first()
+        pax.boarded = True
+        pax.boarding_time = now
+        pax.travel_bus = self
+        self.passengers.append(pax)
+
+    def _alight_one(self, now):
+        pax = self._alighting.pop(0)
+        self.passengers.remove(pax)
+        pax.arrived = True
+        pax.arrive_time = now
+        self.stop_alight_l[-1] += 1
+        if self.completed_passenger_sink is not None:
+            self.completed_passenger_sink.append(pax)
+
+    def _open_doors(self, station, now):
+        """Observe the arrival *after* the first microscopic service step.
+
+        SUMO 1.25 uses one 2.5 s clock for getting on and off. The bridge
+        independently predicts mandatory dwell from the remaining demand.
+        """
+        self.stop_board_l.append(0)
+        self.stop_alight_l.append(0)
+        self.stop_strand_l.append(0)
+        self.stop_load_l.append(0)
+        self._next_exchange = float(now)
+        self._alighting = [
+            p for p in self.passengers if p.destination_station is station
+        ]
+        terminal = station is self.effective_station[-1]
+        if terminal:
+            # SUMO ends outstanding rides at vehicle removal, including riders
+            # carried past their stop. Keep these distinct in missed_alightings.
+            self._alighting = self.passengers.copy()
+        alight = len(self._alighting)
+        if terminal or not self.align_alighting_clock:
+            while self._alighting:
+                self._alight_one(now)
+        self._exchange_tick(station, now)
+        if self.align_alighting_clock:
+            alight = len(self._alighting)
+        board = min(len(station.waiting_passengers),
+                    self.capacity - len(self.passengers) + len(self._alighting))
+        self.holding_time = self._base_stop_duration = 4 + max(1.5 * alight, 2.5 * board)
+        self._base_completion = now + self.holding_time
+
+    def _exchange_tick(self, station, now, after_command=False):
+        # One-second SUMO steps can start service in the next second. Keep
+        # fractional work across steps (a backlog starts at 0,2,4,7,9,...).
+        if now + 1 >= self._next_exchange:
+            boarding = station.waiting_passengers and len(self.passengers) < self.capacity
+            # A waiting rider may board through the release tick. Alighting
+            # must start before that tick to keep the vehicle stopped.
+            if boarding or (self._alighting and (not after_command or now < self._release_time)):
+                self._next_exchange = max(self._next_exchange, now) + 2.5
+                if after_command:
+                    self._release_time = max(self._release_time, now + 3)
+                if boarding:
+                    self._board_one(station, now)
+                    self.stop_board_l[-1] += 1
+                    if after_command and self.dwelling_time:
+                        self.hold_boardings += 1
+                else:
+                    self._alight_one(now)
+        self.stop_strand_l[-1] = len(station.waiting_passengers)
+        self.stop_load_l[-1] = len(self.passengers)
+
     def _board_during_open_stop(self, current_time):
         """Mirror SUMO boarding while a stopped bus keeps its doors open."""
 
         if not self.in_station or not self.stop_board_l:
             return 0
         station = self.last_station
+        if self.align_open_door_hold_clock:
+            self._exchange_tick(station, current_time, self.state == BusState.DWELLING)
+            return
         boarded = self._board_waiting_passengers(current_time, station)
         self.stop_board_l[-1] += int(boarded)
         self.stop_strand_l[-1] = len(station.waiting_passengers)
@@ -281,20 +379,24 @@ class Bus(object):
             return
 
         if self.state == BusState.TRAVEL:
-            if self.next_station_dis <= self.current_speed:
+            arrived = self.next_station_dis <= self.current_speed
+            if self.align_open_door_hold_clock and self._empirical_runtime_calibrated:
+                arrived = self._calibrated_travel_steps_remaining == 0
+            if arrived:
                 self.exchange_passengers(current_time, debug)  # self.holding_time is set in this function
 
                 self.trajectory.append([self.next_station.station_name, current_time, self.absolute_distance, self.direction, self.trip_id])
                 self.trajectory_dict.setdefault(self.next_station.station_name, []).append([
                     self.next_station.station_name,
-                    current_time + self.holding_time + 0.01,
+                    current_time if self.align_decision_time_neighbors else current_time + self.holding_time + 0.01,
                     self.absolute_distance,
                     self.direction,
                     self.trip_id
                 ])
-                self.service_completion_history.setdefault(
-                    self.next_station.station_name, []
-                ).append(current_time + self.holding_time)
+                if not self.align_decision_time_neighbors:
+                    self.service_completion_history.setdefault(
+                        self.next_station.station_name, []
+                    ).append(current_time + self.holding_time)
 
                 self.arrive_station(current_time, bus_all, debug)
                 self.state = BusState.HOLDING
@@ -311,6 +413,12 @@ class Bus(object):
             self._board_during_open_stop(current_time)
             hold_time, speed_ratio = self._normalize_action(action)
             self._start_dwelling(hold_time, speed_ratio)
+            if self.align_open_door_hold_clock:
+                # One action tick, then one departure tick in the controlled
+                # zero baseline. Preserve the entire requested increment.
+                self._release_time = self._requested_release = (
+                    current_time + 1 + math.ceil(hold_time or 0)
+                )
         elif self.state == BusState.DWELLING:
             self._process_dwelling(current_time)
         else:
@@ -318,6 +426,20 @@ class Bus(object):
             self.state = BusState.TRAVEL
             self._advance_on_route()
 
+
+    def _keyed_runtime_seconds(self, route):
+        """Use the Route calibration strata with a trip/segment-specific draw."""
+        data = route.runtime_calibration
+        scale = route._demand_scale_key(self.runtime_demand_scale)
+        data = data.get("by_demand_scale", {}).get(scale, data)
+        hour = str(int(self._segment_start_time // 3600))
+        period = data.get("by_service_hour", {}).get(hour)
+        if not period or period["n"] < 20:
+            period = data["all_periods"]
+        key = f"{self.runtime_seed}:{self.line_id_str}:{self.trip_id}:{self.last_station.station_id}"
+        # Identical quantile even when a delay crosses a service-hour boundary.
+        samples = period["samples_seconds"]
+        return float(samples[int(random.Random(key).random() * len(samples))])
 
     def _advance_on_route(self):
         """Advance bus along the route, with signal delay model."""
@@ -327,10 +449,13 @@ class Bus(object):
                 self._segment_start_time = getattr(
                     self, "_current_sim_time", self.launch_time
                 )
-                calibrated_runtime = route.sample_runtime_seconds(
-                    self._segment_start_time,
-                    demand_scale=getattr(self, "runtime_demand_scale", None),
-                )
+                if self.align_keyed_runtime_rng:
+                    calibrated_runtime = self._keyed_runtime_seconds(route)
+                else:
+                    calibrated_runtime = route.sample_runtime_seconds(
+                        self._segment_start_time,
+                        demand_scale=getattr(self, "runtime_demand_scale", None),
+                    )
                 self._calibrated_travel_steps_remaining = max(
                     int(round(calibrated_runtime))
                     - route.runtime_fixed_overhead_seconds,
@@ -408,10 +533,22 @@ class Bus(object):
         )
 
     def _process_holding(self, current_time, bus_all, debug, co_line_buses=None):
+        if (self.align_open_door_hold_clock or self.align_decision_time_neighbors) and current_time == self._stop_start_time:
+            return  # launch and drive can happen on the same tick
         self._board_during_open_stop(current_time)
-        if self.holding_time <= 1:
+        complete = self.holding_time <= 1
+        if self.align_open_door_hold_clock:
+            complete = current_time >= self._base_completion
+        if complete:
             self.holding_time = 0
-            self._prepare_for_action(current_time, bus_all, debug, co_line_buses)
+            if self.align_decision_time_neighbors:
+                # Finish the entire fleet tick before reading follower positions.
+                self.service_completion_history[self.last_station.station_name].append(
+                    self._stop_start_time + self._base_stop_duration
+                )
+                self.decision_pending = True
+            else:
+                self._prepare_for_action(current_time, bus_all, debug, co_line_buses)
         else:
             self.holding_time -= 1
 
@@ -538,7 +675,15 @@ class Bus(object):
         return reward
 
     def _prepare_for_action(self, current_time, bus_all, debug, co_line_buses=None):
-        # Neighbors and headways are already computed in arrive_station().
+        if self.align_decision_time_neighbors:
+            self.decision_pending = False
+            self._update_headways_at_station(
+                current_time, bus_all, self.last_station,
+                self.service_completion_history[self.last_station.station_name][-1],
+            )
+            self.headway_dif.append([
+                self.forward_headway - self.backward_headway, self.last_station.station_id
+            ])
         # Emit at every non-terminal physical stop when a scheduled neighbour
         # is observable. This includes the route origin, matching SUMO stop_idx 0.
         if (
@@ -599,6 +744,14 @@ class Bus(object):
 
     def _process_dwelling(self, current_time):
         self._board_during_open_stop(current_time)
+        if self.align_open_door_hold_clock:
+            if current_time < self._release_time:
+                return
+            self.dwelling_time = 0
+            self.late_release_seconds += current_time - self._requested_release
+            self.missed_alightings += len(self._alighting)
+            if len(self.passengers) == self.capacity:
+                self.capacity_denials += len(self.last_station.waiting_passengers)
         if self.dwelling_time is None or self.dwelling_time <= 1:
             self.in_station = False
             if self._stop_start_time is not None:
@@ -690,7 +843,8 @@ class Bus(object):
         self.forward_bus_present = bool(forward_records)
         if self.forward_bus_present:
             headway = service_completion_time - forward_records[-1]
-            self.forward_headway = max(0.0, min(headway, forward_cap))
+            self.forward_headway = max(0.0, headway if self.align_decision_time_neighbors
+                                        else min(headway, forward_cap))
         else:
             self.forward_headway = self.target_forward_headway
         self.last_forward_headway = self.forward_headway
@@ -740,9 +894,10 @@ class Bus(object):
 
         # time when passenger exchange finishes (matches SUMO service_completion_time)
         service_completion_time = current_time + self.holding_time
-        self._update_headways_at_station(
-            current_time, bus_all, self.next_station, service_completion_time
-        )
+        if not self.align_decision_time_neighbors:
+            self._update_headways_at_station(
+                current_time, bus_all, self.next_station, service_completion_time
+            )
 
         # ── Update position ────────────────────────────────────────────────────
         self.absolute_distance += self.next_station_dis * self.direction_int
@@ -764,7 +919,8 @@ class Bus(object):
                 self.next_station = self.next_station_func()
         else:
             station_id = self.last_station.station_id + 1 if self.direction else self.last_station.station_id - 1
-            self.headway_dif.append([self.forward_headway - self.backward_headway, station_id])
+            if not self.align_decision_time_neighbors:
+                self.headway_dif.append([self.forward_headway - self.backward_headway, station_id])
             self.bus_update()
 
     # When a bus is re-launched from terminal, we have to reset the bus like a new bus we created, which means
