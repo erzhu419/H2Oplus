@@ -49,6 +49,7 @@ class RouteAAudit:
         self.snapshots = {}
         self.open_visits = {}
         self.denied = Counter()
+        self.missed_alightings = Counter()
         self.bus_seconds = self.peak_buses = 0
         self.waiting = set()
         self.onboard = set()
@@ -110,6 +111,8 @@ class RouteAAudit:
             onboard_at_decision=len(ids), capacity=event.bus_capacity,
             waiting_at_decision=event.waiting_passengers, boarded_during_hold=0,
             boarded_during_hold_ids=[], capacity_denied_ids=[],
+            missed_alighting_events=0, distinct_missed_alighting_passengers=0,
+            missed_alighting_ids=[],
             capacity_denied_count=0, I_f=int(event.forward_bus_present),
             I_b=int(event.backward_bus_present), I_b_subreason=meta["I_b_subreason"],
             causal_lambda=meta["causal_lambda"],
@@ -120,13 +123,13 @@ class RouteAAudit:
         self.log.append(row)
         self.open_visits[event.bus_id] = (row, ids)
 
-    def departed(self, bus, stop_id, traci):
-        """Count riders eligible and still waiting across a full departure."""
+    def departed(self, bus, stop_id, traci, onboard, missed_ids):
+        """Record boarding denials and missed alightings, including uncontrolled stops."""
         bus_id = bus.bus_id_s
-        onboard = set(traci.vehicle.getPersonIDList(bus_id))
         load, capacity = vehicle_load(traci.vehicle, bus_id)
-        if len(onboard) != load:
+        if len(onboard) != load or not missed_ids <= onboard:
             raise RuntimeError(f"inconsistent departure load on {bus_id}")
+        self.missed_alightings.update(missed_ids)
         denied = []
         if load >= capacity:
             for pid in self.waiting.intersection(traci.busstop.getPersonIDs(stop_id)):
@@ -145,6 +148,9 @@ class RouteAAudit:
             boarded_during_hold=len(onboard - initial),
             boarded_during_hold_ids=sorted(onboard - initial),
             capacity_denied_count=len(denied), capacity_denied_ids=sorted(denied),
+            missed_alighting_events=len(missed_ids),
+            distinct_missed_alighting_passengers=len(missed_ids),
+            missed_alighting_ids=sorted(missed_ids),
         )
 
     def passenger_counts(self, stops, bus_ids, traci, tc):
@@ -196,9 +202,11 @@ class RouteAAudit:
 
     def snapshot(self, bridge, traci, tc, now):
         registered = set(bridge.passenger_obj_dic)
+        departed = set(bridge.departed_passenger_ids)
         completed = set(bridge.completed_passenger_times)
         active = set(traci.person.getIDList())
-        if active != bridge.active_passenger_ids or completed | active != bridge.departed_passenger_ids:
+        if (active != bridge.active_passenger_ids or completed | active != departed
+                or not (self.waiting | self.onboard) <= active):
             raise RuntimeError(f"unreconciled SUMO person events at {now}")
         walking = set()
         other = active - self.waiting - self.onboard
@@ -210,13 +218,14 @@ class RouteAAudit:
                 walking.add(pid)
         groups = dict(
             completed=completed, waiting_at_stop=self.waiting, onboard_bus=self.onboard,
-            transfer_walking=walking, not_yet_departed=registered - bridge.departed_passenger_ids,
+            transfer_walking=walking, not_yet_departed=registered - departed,
             other_active=other - walking,
         )
         counts = {k: len(v) for k, v in groups.items()}
         if set().union(*groups.values()) != registered or sum(counts.values()) != len(registered):
             raise RuntimeError(f"non-disjoint or missing passenger IDs at {now}")
-        costs = {pid: self.cost[pid] for pid in sorted(registered)}
+        departed_ids = sorted(departed)
+        costs = {pid: self.cost[pid] for pid in departed_ids}
         for starts, weight in ((self.wait_start, 2), (self.ride_start, 1)):
             for pid, t in starts.items():
                 costs[pid] += weight * (now - t)
@@ -224,16 +233,30 @@ class RouteAAudit:
         total = 2 * ledger.accrued_wait_seconds + ledger.accrued_in_vehicle_seconds
         if sum(costs.values()) != total:
             raise RuntimeError(f"per-ID welfare differs from aggregate ledger at {now}")
-        n = len(registered)
+        if (bridge.departed_trip_times.keys() != bridge.departed_trip_ids
+                or not bridge.completed_trip_times.keys() <= bridge.departed_trip_ids):
+            raise RuntimeError(f"unreconciled SUMO trip events at {now}")
+        n = len(departed)
         return {
-            **ledger.to_dict(), "registered_count": n, "counts": counts,
+            **ledger.to_dict(), "counts": counts,
+            "registered_count": len(registered), "registered_ids": sorted(registered),
+            "departed_count": n, "departed_ids": departed_ids,
+            "completed_count": len(completed), "unfinished_count": n - len(completed),
             **{name + "_ids": sorted(ids) for name, ids in groups.items()},
-            "unfinished_ids": sorted(registered - completed),
+            "unfinished_ids": sorted(departed - completed),
+            "departed_trip_ids": sorted(bridge.departed_trip_ids),
+            "departed_trip_times": dict(sorted(bridge.departed_trip_times.items())),
+            "completed_trip_ids": sorted(bridge.completed_trip_times),
             "capacity_denied_count": sum(self.denied.values()),
             "distinct_denied_passengers": len(self.denied),
             "denials_by_id": dict(sorted(self.denied.items())),
+            "missed_alighting_events": sum(self.missed_alightings.values()),
+            "distinct_missed_alighting_passengers": len(self.missed_alightings),
+            "missed_alightings_by_id": dict(sorted(self.missed_alightings.items())),
             "completion_rate": len(completed) / n if n else None,
             "welfare_seconds_per_passenger": total / n if n else None,
+            "wait_seconds_per_passenger": ledger.accrued_wait_seconds / n if n else None,
+            "in_vehicle_seconds_per_passenger": ledger.accrued_in_vehicle_seconds / n if n else None,
             "passenger_seconds_by_id": costs,
             "fleet_metrics": self.fleet_metrics(),
         }

@@ -95,6 +95,7 @@ class SumoRLBridge:
             self.causal_arrival_rate_prior = load_prior(causal_arrival_rate_prior)
             self.published_launches = published_launches
             self.snapshot_times = frozenset(snapshot_times)
+            self.departed_trip_times: Dict[str, float] = {}
         self.root_dir = os.path.abspath(root_dir)
         self.sumo_cfg = sumo_cfg if os.path.isabs(sumo_cfg) else os.path.join(self.root_dir, sumo_cfg)
         self.gui = gui
@@ -270,6 +271,8 @@ class SumoRLBridge:
         self.departed_passenger_times.clear()
         self.completed_passenger_times.clear()
         self.departed_trip_ids.clear()
+        if self.route_a_strict:
+            self.departed_trip_times.clear()
         self.completed_trip_times.clear()
         self._completed_trip_passenger_times.clear()
         self._passenger_time_count_syncs = 0
@@ -672,6 +675,25 @@ class SumoRLBridge:
             ]
         passenger.last_appearance_n = simulation_current_time
 
+    def _missed_alightings(self, stop_id: str, onboard: Set[str]) -> Set[str]:
+        """Identify riders still aboard at their current ride's destination."""
+        missed = set()
+        for pid in onboard:
+            passenger = self.passenger_obj_dic[pid]
+            destination = passenger.end_stop_id_s
+            if passenger.transfer_stop_id_s:
+                # Legacy records assume alighting on arrival. Only SUMO's
+                # current ride stage tells us if the transfer really happened.
+                stage = traci.person.getStage(pid)
+                if stage.type != tc.STAGE_DRIVING or stage.destStop not in (
+                    passenger.transfer_stop_id_s, destination
+                ):
+                    raise RuntimeError(f"unexpected ride stage for {pid} at {stop_id}")
+                destination = stage.destStop
+            if destination == stop_id:
+                missed.add(pid)
+        return missed
+
     def _synchronize_bus_passenger_transition(
         self,
         bus_id: str,
@@ -703,9 +725,11 @@ class SumoRLBridge:
             return
 
         if previous_state == "Stop" and current_state != "Stop":
-            if self.route_a_strict:
-                self._audit.departed(bus_obj, next(iter(bus_obj.just_server_stop_data_d)), traci)
             current_onboard = set(traci.vehicle.getPersonIDList(bus_id))
+            if self.route_a_strict:
+                stop_id = next(iter(bus_obj.just_server_stop_data_d))
+                missed = self._missed_alightings(stop_id, current_onboard)
+                self._audit.departed(bus_obj, stop_id, traci, current_onboard, missed)
             for passenger_id in current_onboard:
                 passenger = self.passenger_obj_dic.get(passenger_id)
                 if passenger is None:
@@ -1101,6 +1125,12 @@ class SumoRLBridge:
         departed_ids = traci.simulation.getDepartedIDList()
         for veh_id in departed_ids:
             if veh_id in self.bus_obj_dic:
+                if self.route_a_strict:
+                    # SUMO reports insertion on the following observation tick.
+                    launch = float(traci.vehicle.getDeparture(veh_id))
+                    if not 0 <= launch <= simulation_current_time or veh_id in self.departed_trip_times:
+                        raise RuntimeError(f"invalid or duplicate launch for {veh_id} at {launch}")
+                    self.departed_trip_times[veh_id] = launch
                 self.active_bus_ids.add(veh_id)
                 self.departed_trip_ids.add(veh_id)
                 self._subscribe_bus_passenger_count(veh_id)

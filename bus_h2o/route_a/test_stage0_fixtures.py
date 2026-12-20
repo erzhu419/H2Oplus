@@ -6,6 +6,7 @@ import csv
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ import pytest
 # The pytest console script does not add the namespace package root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from bus_h2o import mdp_contract_v7 as mdp
+from bus_h2o.passenger_time import PassengerTimeLedger
 from bus_h2o.route_a import pilot_1a_runner as pilot
 from bus_h2o.route_a.baseline_contract import (
     RouteAAudit, backward_subreason, compute_uncompressed_h_H,
@@ -64,6 +66,89 @@ def test_uncompressed_identity():
     assert compute_uncompressed_h_H(0, 180, 1, 60, 180, 1) == 30
     assert compute_uncompressed_h_H(181, 180, 1, 180, 180, 1) == 0
     assert compute_uncompressed_h_H(0, 180, 1, 900, 180, 1, max_hold=12) == 12
+
+
+def test_strict_packed_operating_clock():
+    events = np.zeros((1, mdp.RAW_EVENT_STATE_DIM))
+    for field, value in {
+        "sim_time_seconds": 3600, "bus_capacity": 50,
+        "target_forward_headway_seconds": 180, "target_backward_headway_seconds": 180,
+    }.items():
+        events[0, mdp.RAW_EVENT_STATE_INDEX[field]] = value
+    progress = mdp.CANONICAL_STATE_INDEX["horizon_progress"]
+    strict = []
+    for horizon in (24000, 27000):
+        config = mdp.TransitMDPConfigV7(horizon_seconds=horizon)
+        packed = mdp.pack_event_batch_v7(events, 0, config=config)
+        strict.append(mdp.raw_state_to_canonical_v7(packed, [25], config, route_a_strict=True))
+        legacy = mdp.raw_state_to_canonical_v7(packed, [25], config)
+        assert legacy[progress] == np.float32(3600 / horizon)
+    np.testing.assert_array_equal(*strict)
+    assert strict[0][progress] == np.float32(0.15)
+
+
+def _one_departure(pid, wait):
+    ledger = PassengerTimeLedger()
+    ledger.reset(0, waiting_passengers=1)
+    ledger.set_counts(wait, waiting_passengers=0, in_vehicle_passengers=0)
+    ledger.advance_to(1200)
+    bridge = SimpleNamespace(
+        bus_obj_dic={}, passenger_obj_dic={"p1": None, "p2": None},
+        departed_passenger_ids={pid}, completed_passenger_times={pid: wait},
+        active_passenger_ids=set(), passenger_time_ledger=ledger,
+        departed_trip_ids=set(), departed_trip_times={}, completed_trip_times={},
+    )
+    audit = RouteAAudit(bridge, None)
+    audit._transition({pid}, set(), {pid: 0}, 2, wait)
+    api = SimpleNamespace(person=SimpleNamespace(getIDList=lambda: ()))
+    return audit.snapshot(bridge, api, None, 1200)
+
+
+def test_departed_cohort_and_exact_matched_welfare():
+    reference = _one_departure("p1", 10)
+    assert reference["registered_count"] == 2
+    assert reference["departed_ids"] == ["p1"] and reference["departed_count"] == 1
+    assert reference["not_yet_departed_ids"] == ["p2"]
+    assert reference["unfinished_ids"] == [] and reference["unfinished_count"] == 0
+    assert reference["passenger_seconds_by_id"] == {"p1": 20}
+    assert reference["welfare_seconds_per_passenger"] == 20.0
+    assert reference["wait_seconds_per_passenger"] == 10.0
+    assert reference["in_vehicle_seconds_per_passenger"] == 0.0
+    assert reference["completion_rate"] == 1.0
+    candidate = _one_departure("p1", 5)
+    pair = pilot.matched_pair(reference, candidate)
+    assert pair["both_complete"] == 1 and pair["neither_complete"] == 0
+    assert pair["both_complete_delta_seconds_per_passenger"] == -10.0
+    assert pair["delta_welfare_seconds_per_passenger"] == -10.0
+    with pytest.raises(ValueError, match="departed cohort"):
+        pilot.matched_pair(reference, _one_departure("p2", 5))
+    with pytest.raises(ValueError, match="passenger-seconds"):
+        pilot.matched_pair(reference, dict(candidate, accrued_wait_seconds=5 + 1e-12))
+    with pytest.raises(ValueError, match="Reported welfare"):
+        pilot.matched_pair(reference, dict(candidate, welfare_seconds_per_passenger=5.0))
+
+
+@pytest.mark.parametrize("now", [24000, 27000])
+def test_full_snapshot_requires_every_person_and_trip(now):
+    trips = {f"bus_{i}" for i in range(389)}
+    snapshot = dict(time_seconds=now, registered_ids=["p1", "p2"], departed_ids=["p1"],
+                    departed_trip_ids=sorted(trips), completed_trip_ids=sorted(trips))
+    with pytest.raises(RuntimeError, match="passenger IDs"):
+        pilot._validate_full_snapshot(snapshot, trips)
+    snapshot["departed_ids"] = snapshot["registered_ids"]
+    pilot._validate_full_snapshot(snapshot, trips)
+    for field in ("departed_trip_ids", "completed_trip_ids"):
+        with pytest.raises(RuntimeError, match=field):
+            pilot._validate_full_snapshot({**snapshot, field: ["unknown", *sorted(trips)[1:]]}, trips)
+
+
+@pytest.mark.parametrize("name", ["save_obj_bus.add.xml", "save_obj_line.add.xml"])
+def test_host_schedule_provenance(name, monkeypatch, scenario):
+    original = pilot.sha256
+    monkeypatch.setattr(pilot, "sha256",
+                        lambda path: "changed" if path.name == name else original(path))
+    with pytest.raises(RuntimeError, match=name):
+        pilot.run_episode(scenario, "A4_depot_p150_h_H", horizon=1)
 
 
 def test_reasons_and_integer_order():
@@ -214,6 +299,15 @@ def test_zero_future_prefix_dependence(scenario, tmp_path):
     assert _prefix_trace(full) == _prefix_trace(truncated)
 
 
+def _assert_closed_hold(row):
+    actual, requested = row["realized_additional_hold"], row["commanded_hold"]
+    assert actual == row["realized_departure_time"] - row["decision_time"]
+    assert actual >= requested, row
+    # Fractional commands release on whole ticks. Check longer overruns for service.
+    if actual > math.ceil(requested):
+        assert row["boarded_during_hold"] > 0, row
+
+
 def test_fail_closed_and_exact_release(scenario, monkeypatch):
     bridge = _bridge(scenario, 1200, (1200,))
     try:
@@ -244,12 +338,24 @@ def test_fail_closed_and_exact_release(scenario, monkeypatch):
                 bridge.apply_action(first, 5)
         assert first.assigned_action is None and not bridge.decision_log
         commands = (0.0, 1.0, 5.0, 60.0)
+        issued = 0
         while not bridge.done:
             for e in events:
-                bridge.apply_action(e, commands[len(bridge.decision_log) % len(commands)])
+                bridge.apply_action(e, commands[issued % len(commands)])
+                issued += 1
             events, _, _ = bridge.fetch_events()
-        exact = {row["commanded_hold"] for row in bridge.decision_log
-                 if row["realized_additional_hold"] == row["commanded_hold"]}
+        assert len(bridge.decision_log) == issued
+        exact = set()
+        for index, row in enumerate(bridge.decision_log):
+            assert row["commanded_hold"] == commands[index % len(commands)]
+            if row["realized_departure_time"] is None:
+                assert bridge._audit.open_visits[row["bus_id"]][0] is row
+                assert traci.vehicle.isAtBusStop(row["bus_id"])
+                assert row["realized_additional_hold"] is None
+                continue
+            _assert_closed_hold(row)
+            if row["realized_additional_hold"] == row["commanded_hold"]:
+                exact.add(row["commanded_hold"])
         assert exact == set(commands)
         assert bridge.snapshots[1200]["registered_count"] == 15079
     finally:
@@ -275,10 +381,53 @@ def test_repeated_capacity_denials_and_hold_boarding():
         row = {"decision_time": 3600, "stop_id": "s"}
         audit.open_visits[bid] = row, {"rider"}
         bus = SimpleNamespace(bus_id_s=bid, belong_line_id_s=bid.split("_")[0])
-        audit.departed(bus, "s", api)
+        audit.departed(bus, "s", api, set(api.vehicle.getPersonIDList(bid)), set())
         assert row["boarded_during_hold_ids"] == ["boarder"]
         assert row["capacity_denied_ids"] == ["eligible"]
     assert audit.denied == {"eligible": 2}
+
+
+def test_missed_alightings_use_current_ride_and_actual_departure(monkeypatch):
+    pilot.configure_runtime()
+    from bus_h2o.sumo_env import rl_bridge
+
+    bridge = rl_bridge.SumoRLBridge.__new__(rl_bridge.SumoRLBridge)
+    bridge.route_a_strict = True
+    bridge.bus_obj_dic = {}
+    bridge._audit = audit = RouteAAudit(bridge, None)
+    bus = SimpleNamespace(bus_id_s="b", just_server_stop_data_d={"s": []})
+    destinations = {
+        "direct": ("", "s"), "alighted": ("", "s"), "through": ("", "later"),
+        "first_leg": ("s", "later"), "second_leg": ("earlier", "s"),
+        "already_transferred": ("s", "later"),
+    }
+    bridge.passenger_obj_dic = {
+        pid: SimpleNamespace(transfer_stop_id_s=transfer, end_stop_id_s=end, passenger_state_s="Bus")
+        for pid, (transfer, end) in destinations.items()
+    }
+    bridge._bus_onboard_passenger_ids = {"b": set(destinations)}
+    onboard = set(destinations) - {"alighted"}
+    api = SimpleNamespace(
+        vehicle=SimpleNamespace(
+            getPersonIDList=lambda _: tuple(onboard), getPersonNumber=lambda _: len(onboard),
+            getPersonCapacity=lambda _: 50,
+            getStops=lambda *_: [SimpleNamespace(stoppingPlaceID="s", depart=10)],
+        ),
+        person=SimpleNamespace(getStage=lambda pid: SimpleNamespace(
+            type=rl_bridge.tc.STAGE_DRIVING, destStop="later" if pid == "already_transferred" else "s"
+        )),
+    )
+    monkeypatch.setattr(rl_bridge, "traci", api)
+    row = {"decision_time": 10, "stop_id": "s"}
+    audit.open_visits["b"] = row, set(destinations)
+    bridge._synchronize_bus_passenger_transition("b", "Stop", "Running", bus, 11)
+    assert row["missed_alighting_ids"] == ["direct", "first_leg", "second_leg"]
+    assert row["missed_alighting_events"] == row["distinct_missed_alighting_passengers"] == 3
+    # A further miss without a decision still contributes to the episode.
+    onboard.intersection_update({"first_leg"})
+    bridge._synchronize_bus_passenger_transition("b", "Stop", "Running", bus, 20)
+    assert sum(audit.missed_alightings.values()) == 4
+    assert len(audit.missed_alightings) == 3
 
 
 def test_real_libsumo_arms_and_reconciliation(tmp_path):
@@ -293,14 +442,16 @@ def test_real_libsumo_arms_and_reconciliation(tmp_path):
         "--scenario-root", str(tmp_path / "scenarios"), "--output-dir", str(output),
     ])
     with (output / "summary.csv").open() as f:
-        assert len(list(csv.DictReader(f))) == 12
+        summaries = {(row["arm"], row["time_seconds"]): row for row in csv.DictReader(f)}
+    assert len(summaries) == 12
     with (output / "matched_pairs.csv").open() as f:
         pairs = list(csv.DictReader(f))
     assert len(pairs) == 30
     for row in pairs:
+        reference = summaries[row["reference"], row["time_seconds"]]
         assert sum(int(row[group]) for group in (
             "both_complete", "newly_complete", "newly_incomplete", "neither_complete"
-        )) == 15079
+        )) == int(row["departed_count"]) == int(reference["departed_count"])
     for arm in pilot.CORE_ARMS:
         result = json.loads(next(output.glob(f"*_{arm}.json")).read_text())
         assert result["sumo_version"] == "1.25.0"
@@ -337,8 +488,10 @@ def test_real_libsumo_arms_and_reconciliation(tmp_path):
                         and row["causal_lambda"] > 0 and row["onboard_at_decision"] <= row["capacity"]/4):
                     expected = 60
             assert row["commanded_hold"] == expected
+            assert row["missed_alighting_events"] == len(row["missed_alighting_ids"])
+            assert row["distinct_missed_alighting_passengers"] == len(set(row["missed_alighting_ids"]))
             if row["realized_departure_time"] is not None:
-                assert row["realized_additional_hold"] == row["realized_departure_time"] - row["decision_time"]
+                _assert_closed_hold(row)
                 assert row["boarded_during_hold"] == len(row["boarded_during_hold_ids"])
                 assert row["capacity_denied_count"] == len(row["capacity_denied_ids"])
         if arm in pilot.CORE_ARMS[4:]:
@@ -346,13 +499,36 @@ def test_real_libsumo_arms_and_reconciliation(tmp_path):
         assert set(result["snapshots"]) == {"3600", "4500"}
         for t, snapshot in result["snapshots"].items():
             assert snapshot["time_seconds"] == int(t)
+            summary = summaries[arm, t]
+            for field in ("departed_count", "unfinished_count", "missed_alighting_events",
+                          "distinct_missed_alighting_passengers"):
+                assert int(summary[field]) == snapshot[field]
+            launches = snapshot["departed_trip_times"]
+            assert set(snapshot["completed_trip_ids"]) <= launches.keys()
+            assert launches.keys() == set(snapshot["departed_trip_ids"])
+            assert launches and all(0 <= launch < int(t) for launch in launches.values())
+            assert int(summary["departed_trip_count"]) == len(launches)
+            assert int(summary["completed_trip_count"]) == len(snapshot["completed_trip_ids"])
             counts = snapshot["counts"]
             assert set(counts) == {"completed", "waiting_at_stop", "onboard_bus",
                                    "transfer_walking", "not_yet_departed", "other_active"}
             ids = [pid for name in counts for pid in snapshot[name + "_ids"]]
             assert len(ids) == len(set(ids)) == sum(counts.values()) == 15079
-            assert set(snapshot["unfinished_ids"]) == set(ids) - set(snapshot["completed_ids"])
-            assert set(ids) == snapshot["passenger_seconds_by_id"].keys()
+            departed = set(snapshot["departed_ids"])
+            assert departed == set(ids) - set(snapshot["not_yet_departed_ids"])
+            assert set(snapshot["unfinished_ids"]) == departed - set(snapshot["completed_ids"])
+            assert departed == snapshot["passenger_seconds_by_id"].keys()
+            n = snapshot["departed_count"]
+            assert 0 < n == len(departed) < 15079
+            assert snapshot["unfinished_count"] == n - counts["completed"]
+            assert snapshot["completion_rate"] == counts["completed"] / n
+            total = sum(snapshot["passenger_seconds_by_id"].values())
+            assert snapshot["welfare_seconds_per_passenger"] == total / n
+            assert snapshot["wait_seconds_per_passenger"] == snapshot["accrued_wait_seconds"] / n
+            assert snapshot["in_vehicle_seconds_per_passenger"] == snapshot["accrued_in_vehicle_seconds"] / n
+            misses = snapshot["missed_alightings_by_id"]
+            assert snapshot["missed_alighting_events"] == sum(misses.values())
+            assert snapshot["distinct_missed_alighting_passengers"] == len(misses)
             assert counts["completed"] > 0 and counts["onboard_bus"] > 0
             assert snapshot["capacity_denied_count"] == sum(snapshot["denials_by_id"].values())
             assert snapshot["distinct_denied_passengers"] == len(snapshot["denials_by_id"])

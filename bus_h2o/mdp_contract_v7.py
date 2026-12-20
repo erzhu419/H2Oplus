@@ -472,14 +472,17 @@ def raw_state_to_canonical_v7(
     raw_states: np.ndarray,
     station_max_by_line: Iterable[float],
     config: TransitMDPConfigV7 = DEFAULT_CONFIG_V7,
+    *,
+    route_a_strict: bool = False,
 ) -> np.ndarray:
-    """Normalize deduplicated batch states while masking inactive slots."""
+    """Normalize packed states, keeping Route A's clock fixed through clearance."""
 
     states, was_vector = _as_raw_batch(raw_states)
     canonical = np.zeros((len(states), CANONICAL_STATE_DIM), dtype=np.float32)
+    operating_clock_seconds = 24_000.0 if route_a_strict else config.horizon_seconds
     canonical[:, 0] = np.clip(
         states[:, RAW_STATE_INDEX["decision_time_seconds"]]
-        / config.horizon_seconds,
+        / operating_clock_seconds,
         0.0,
         1.0,
     )

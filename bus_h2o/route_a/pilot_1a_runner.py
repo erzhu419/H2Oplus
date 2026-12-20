@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 import multiprocessing
 import os
 import sys
@@ -22,6 +21,7 @@ from pathlib import Path
 if not __package__:  # Also support direct invocation by file path.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from bus_h2o.route_a.causal_prior import PRIOR_PATH
 from bus_h2o.route_a.depot_shift import shifted_scenario
 from bus_h2o.route_a.fixed_table import (
     TABLE_PATH,
@@ -149,6 +149,30 @@ def _accounting_times(horizon, snapshots):
     return times
 
 
+def _verify_host_schedule(online):
+    """Check the published inputs before any private depot retiming or SUMO start."""
+    sources = json.loads(PRIOR_PATH.read_bytes())["provenance"]["source_sha256"]
+    for name in ("save_obj_bus.add.xml", "save_obj_line.add.xml"):
+        path = online / "initialize_obj" / name
+        if not path.is_file() or sha256(path) != sources.get(name):
+            raise RuntimeError(f"Host schedule SHA-256 differs from frozen prior for {path}")
+
+
+def _validate_full_snapshot(snapshot, scheduled_ids):
+    now = snapshot["time_seconds"]
+    if now < 24000:
+        return
+    if set(snapshot["departed_ids"]) != set(snapshot["registered_ids"]):
+        raise RuntimeError(f"Departed and registered passenger IDs differ at {now}")
+    for field in ("departed_trip_ids", "completed_trip_ids"):
+        ids = set(snapshot[field])
+        if len(snapshot[field]) != 389 or len(ids) != 389 or ids != scheduled_ids:
+            raise RuntimeError(
+                f"Expected all 389 scheduled trips in {field} at {now}, "
+                f"missing={sorted(scheduled_ids - ids)}, unexpected={sorted(ids - scheduled_ids)}"
+            )
+
+
 def run_episode(
     scenario_dir, arm, *, block=9101, horizon=27000, snapshots=None,
     table=DEFAULT_TABLE, sumo_root=None
@@ -166,6 +190,7 @@ def run_episode(
     ):
         raise ValueError("Scenario does not match the Pilot 1A block design")
     online = configure_runtime(sumo_root)
+    _verify_host_schedule(online)
     from bus_h2o.sumo_env.rl_bridge import SumoRLBridge
 
     retimed = arm in ("A4_depot_p150_h_H", "A5_depot_p150_causal_h_H_60")
@@ -189,9 +214,10 @@ def run_episode(
                     bridge.apply_action(event, choose_hold(arm, event, table=table))
             if bridge.current_time != horizon or set(bridge.snapshots) != set(snapshots):
                 raise RuntimeError("Incomplete Pilot 1A episode or missing accounting snapshot")
-            if any(s["registered_count"] != scenario["scaled_total_persons"]
-                   for s in bridge.snapshots.values()):
-                raise RuntimeError("SUMO cohort size differs from the passenger manifest")
+            for snapshot in bridge.snapshots.values():
+                if snapshot["registered_count"] != scenario["scaled_total_persons"]:
+                    raise RuntimeError("SUMO cohort size differs from the passenger manifest")
+                _validate_full_snapshot(snapshot, bridge.bus_obj_dic.keys())
             return {
                 "arm": arm,
                 "block": block,
@@ -216,40 +242,50 @@ def run_episode(
 
 
 def matched_pair(reference, candidate) -> dict:
-    """Report candidate minus reference and each group's contribution divided by N."""
+    """Reconcile candidate minus reference in passenger-seconds before averaging."""
+    departed = set(reference["departed_ids"])
+    if not departed or departed != set(candidate["departed_ids"]):
+        raise ValueError("Paired arms require the same nonempty departed cohort")
+    n = len(departed)
     left, right = reference["passenger_seconds_by_id"], candidate["passenger_seconds_by_id"]
     a, b = set(reference["completed_ids"]), set(candidate["completed_ids"])
-    if left.keys() != right.keys() or not left:
-        raise ValueError("Paired arms require the same nonempty cohort")
-    for snapshot, complete in ((reference, a), (candidate, b)):
+    totals = []
+    for snapshot, complete, costs in ((reference, a, left), (candidate, b, right)):
         if (
-            len(left) != snapshot["registered_count"]
-            or complete - left.keys()
-            or left.keys() - complete != set(snapshot["unfinished_ids"])
+            n != snapshot["departed_count"] or n != len(snapshot["departed_ids"])
+            or costs.keys() != departed or not complete <= departed
+            or departed - complete != set(snapshot["unfinished_ids"])
         ):
             raise ValueError("Unreconciled matched cohort")
+        total = 2 * snapshot["accrued_wait_seconds"] + snapshot["accrued_in_vehicle_seconds"]
+        # Strict SUMO uses one-second ticks. Never round a fractional discrepancy away.
+        if any(value != int(value) for value in costs.values()) or sum(costs.values()) != total:
+            raise ValueError("Per-ID passenger-seconds do not reconcile with the ledger")
+        totals.append(int(total))
     groups = {
         "both_complete": a & b,
         "newly_complete": b - a,
         "newly_incomplete": a - b,
-        "neither_complete": left.keys() - (a | b),
+        "neither_complete": departed - (a | b),
     }
+    contributions = {
+        name: sum(int(right[i]) - int(left[i]) for i in ids)
+        for name, ids in groups.items()
+    }
+    delta = totals[1] - totals[0]
+    if sum(contributions.values()) != delta:
+        raise ValueError("Matched cohort contributions do not sum to the welfare difference")
+    for snapshot, total in zip((reference, candidate), totals):
+        if snapshot["welfare_seconds_per_passenger"] != total / n:
+            raise ValueError("Reported welfare differs from departed passenger-seconds")
     row = {
-        "delta_welfare_seconds_per_passenger": (
-            candidate["welfare_seconds_per_passenger"]
-            - reference["welfare_seconds_per_passenger"]
-        ),
-        "delta_completion_pp": 100 * (
-            candidate["completion_rate"] - reference["completion_rate"]
-        ),
+        "departed_count": n,
+        "delta_welfare_seconds_per_passenger": delta / n,
+        "delta_completion_pp": 100 * (len(b) - len(a)) / n,
     }
     for name, ids in groups.items():
         row[name] = len(ids)
-        group_delta = math.fsum(right[i] - left[i] for i in ids)
-        row[name + "_delta_seconds_per_passenger"] = group_delta / len(left)
-    delta = math.fsum(row[name + "_delta_seconds_per_passenger"] for name in groups)
-    if not math.isclose(delta, row["delta_welfare_seconds_per_passenger"], abs_tol=1e-9):
-        raise ValueError("Matched cohort contributions do not sum to the welfare difference")
+        row[name + "_delta_seconds_per_passenger"] = contributions[name] / n
     return row
 
 
@@ -288,13 +324,17 @@ def write_comparisons(output_dir, results):
         for arm in arms:
             snapshot = snapshots[arm]
             summary.append({
-                **key, "arm": arm, "registered_count": snapshot["registered_count"],
-                "welfare_seconds_per_passenger": snapshot["welfare_seconds_per_passenger"],
-                "completion_rate": snapshot["completion_rate"],
-                "accrued_wait_seconds": snapshot["accrued_wait_seconds"],
-                "accrued_in_vehicle_seconds": snapshot["accrued_in_vehicle_seconds"],
-                "capacity_denied_count": snapshot["capacity_denied_count"],
-                "distinct_denied_passengers": snapshot["distinct_denied_passengers"],
+                **key, "arm": arm,
+                **{field: snapshot[field] for field in (
+                    "registered_count", "departed_count", "completed_count", "unfinished_count",
+                    "welfare_seconds_per_passenger", "wait_seconds_per_passenger",
+                    "in_vehicle_seconds_per_passenger", "completion_rate",
+                    "accrued_wait_seconds", "accrued_in_vehicle_seconds",
+                    "capacity_denied_count", "distinct_denied_passengers",
+                    "missed_alighting_events", "distinct_missed_alighting_passengers",
+                )},
+                "departed_trip_count": len(snapshot["departed_trip_ids"]),
+                "completed_trip_count": len(snapshot["completed_trip_ids"]),
                 **snapshot["fleet_metrics"],
                 **snapshot["counts"],
             })
