@@ -7,7 +7,9 @@ import numpy as np
 from .protocol import feeder_action, feeder_phase, menu, own_skip6
 
 
-K = 8
+K_OWN = 4
+K_RIVAL = 4
+K = K_OWN + K_RIVAL
 A = 7
 ACTOR_LOCAL = LOCAL = 19
 
@@ -52,17 +54,16 @@ class Encoder:
                             obs["captive_rate"] * h / cap,
                             obs["arrival_rate"] * h / cap], dtype=np.float32)
 
-        tokens = []
-
-        def add(dt, rival, update_age, load):
+        def token(dt, rival, update_age, load):
             conflict = (dt - 4) / h if single else 0.
-            tokens.append((dt/h, update_age/h, rival, not rival or c.flexible_share > 0,
-                           load, conflict, dt >= 0))
+            return (dt/h, update_age/h, rival, not rival or c.flexible_share > 0,
+                    load, conflict, dt >= 0)
 
         def observed(route, rival):
+            tokens = []
             last = tr.last.get((route, i))
             if last is not None:
-                add(last - now, rival, now - last, -1.)
+                tokens.append(token(last - now, rival, now - last, -1.))
             back = None
             for vehicle in tr.by_line[route]:
                 if vehicle == bus:
@@ -73,24 +74,32 @@ class Encoder:
                 dt = max(0., eta - now)
                 back = dt if back is None else min(back, dt)
                 sensed = vehicle in tr.last_load
-                add(dt, rival, now - tr.last_event_time.get(vehicle, now),
-                    tr.last_load[vehicle] / cap if sensed else -1.)
-            return h if last is None else now - last, h if back is None else back
+                tokens.append(token(dt, rival, now - tr.last_event_time.get(vehicle, now),
+                                    tr.last_load[vehicle] / cap if sensed else -1.))
+            return tokens, h if last is None else now - last, h if back is None else back
 
-        observed(line, False)
+        # Fixed quotas keep rival observations from admitting or evicting own vehicles.
+        own_tokens, _, _ = observed(line, False)
+        own_tokens.sort(key=lambda row: (abs(row[0]), row))
+        own_selected = own_tokens[:K_OWN]
         if live:
-            left, right = observed(other, True)
+            rival_tokens, left, right = observed(other, True)
         else:
             right = (self.published[bus][i] + h/2 - now) % h
             left = h - right
-            for j in range(-1, K):
-                add(right + j*h, True, 0., -1.)
-        # No bus ID enters ordering, padding or features. Missing loads use -1.
-        tokens.sort(key=lambda row: (abs(row[0]), row))
-        valid = np.arange(K) < len(tokens)
+            rival_tokens = [token(right + j*h, True, 0., -1.) for j in range(-1, K_RIVAL + 1)]
+        rival_tokens.sort(key=lambda row: (abs(row[0]), row))
+        rival_selected = rival_tokens[:K_RIVAL]
+
+        # Leave unused slots masked in their own half, including near the service tail.
         vehicles = np.zeros((K, 7), np.float32)
-        if tokens:
-            vehicles[valid] = tokens[:K]
+        valid = np.zeros(K, dtype=bool)
+        if own_selected:
+            vehicles[:len(own_selected)] = own_selected
+            valid[:len(own_selected)] = True
+        if rival_selected:
+            vehicles[K_OWN:K_OWN+len(rival_selected)] = rival_selected
+            valid[K_OWN:K_OWN+len(rival_selected)] = True
 
         options = menu(obs)
         r = own_skip6(obs)

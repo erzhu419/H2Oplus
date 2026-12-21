@@ -212,10 +212,10 @@ def _aggregate_scorecard(lines, report):
             for name, (_, live) in TWINS.items()])
     lines += [f"Matched MPC shuffle loss was {_spread(result['placebo_minus_live'][M1])} s/pax. "
               f"Residual gain was {_spread(result['residual_gain'][M1])} s/pax.", "",
-              "To check whether a weak restricted twin inflates retention, the sensitivity below "
-              "uses the lower of the learned and matched MPC restricted costs in each stratum. "
-              "This comparison retains the original denominator. The prospective numerical gate "
-              "above uses the actual learned twins."]
+              "Anchored retention below caps the restricted learner’s mean cost at the matched "
+              "restricted MPC mean in each stratum. This prevents a weak restricted twin from "
+              "inflating the gain. Both raw and anchored retention must reach 80% in the pooled "
+              "stressed sample, H360 and H600. A nonpositive matched MPC gain fails the gate."]
     _table(lines, ["Pair", *STRATA],
            [[name] + [_spread(result["anchored_retention"][name][k], True) for k in STRATA]
             for name in TWINS])
@@ -230,7 +230,7 @@ def _aggregate_scorecard(lines, report):
     lines += ["Round 3B reported −27.74 s/pax on reference actions. "
               "The selected offline RL1 checkpoints now have a mean post-fit residual of "
               f"{_spread(residuals['reference_mean'])} s/pax on reference actions and "
-              f"{_spread(residuals['other_mean'])} on other actions. At the same Round 3D weights, "
+              f"{_spread(residuals['other_mean'])} on other actions. At the same Round 3E weights, "
               f"the previous subtraction gives {_spread(residuals['reference_mismatched_mean'])} "
               "s/pax on reference actions. Matching the continuation "
               "and subtraction removes the algebraic expectile–mean shift. Finite samples, "
@@ -264,7 +264,7 @@ def _aggregate_scorecard(lines, report):
     thresholds = {
         "Matched MPC information": "Matched MPC gain > 0 in both panels",
         "Learned live gain": "Learned live gain > 0 in both panels",
-        "Numerical 80% retention": "Retention ≥ 80% pooled and in each stressed cell",
+        "Numerical 80% retention": "Raw and anchored retention ≥ 80% pooled, H360 and H600",
         "Point superiority": "G_learn ≥ 0 vs full MPC",
         "Best low-compute rival": "Gain ≥ 0 vs best low-compute rival",
         "Engineering margin": "Loss ≤ 1 s/pax and lower p99 vs full MPC",
@@ -285,10 +285,25 @@ def _aggregate_scorecard(lines, report):
         rows.append(row)
     _table(lines, ["Roadmap gate or diagnostic", "RL", "BC", "ArchB"], rows)
 
+    checked = sum(row["own_token_checks"][live] for trial in report["trials"]
+                  for row in trial["fast"] if row["condition"] == "shuffle"
+                  for _, live in TWINS.values())
+    pairs = [trial["summary"][prefix+"checks"] for trial in report["trials"] for prefix in PREFIX.values()]
+    guarded = sum(check["restricted_donor_guard"] for check in pairs)
+    lines += ["### Round 3E verification", "",
+              f"- **P0-01** All {checked:,} learned placebo decisions preserved the recipient's "
+              "local vector, four own-line slots and their validity bits byte for byte across "
+              "live, shuffled and restricted views.",
+              f"- **P1-01** Each of the {len(pairs)} retention decisions requires positive matched "
+              "MPC gains and six nonnegative margins. Each seed's scorecard shows the raw and "
+              "anchored margins for the pooled stressed cells, H360 and H600.",
+              f"- **P2-02** In {guarded}/{len(pairs)} learned pairs, both checkpoints ran with "
+              "the restricted mask and a trap donor on 32 training observations without calling it.", ""]
+
 
 def _compare_rounds(lines, comparison):
-    previous, current = comparison["round3c"], comparison["round3d"]
-    lines += ["### Round 3C → Round 3D", "",
+    previous, current = comparison["round3c"], comparison["round3e"]
+    lines += ["### Round 3C → Round 3E", "",
               "Each entry compares three-seed means on the same eight evaluation days. "
               "Lower costs, errors and latencies are better. Higher gains, retention and sign accuracy "
               "are better. Changes combine the effects of all revisions. The same panels were used "
@@ -320,7 +335,7 @@ def _compare_rounds(lines, comparison):
 
 
 def render_markdown(report):
-    lines = ["# Network B Pilot 1C falsification study, Round 3D", "",
+    lines = ["# Network B Pilot 1C falsification study, Round 3E", "",
              f"**Expansion decision — {report['decision']}**", "",
              *[f"- **{name}** — {description}" for name, description in report["methods"].items()], "",
              f"Base commit `{report['commit']}` with working-tree source hashes in the JSON. "
@@ -329,6 +344,12 @@ def render_markdown(report):
              "All choices used training and validation days. Panel A (12001–12004) "
              "and Panel B (12101–12104) entered the evaluation only after freezing the policies. "
              "No closed development or sealed confirmation days entered this pilot.", "",
+             "Round 3E reserves the first four vehicle slots for the own line and the last four "
+             "for the rival line (P0-01). Each line selects its nearest tokens independently. "
+             "At a fixed recipient state, masking or shuffling rival events preserves every "
+             "own-line token and validity bit. Restricted actors never call placebo donors "
+             "(P2-02). The numerical retention gate now requires both raw and anchored margins "
+             "to be nonnegative in all three strata (P1-01).", "",
              "The primary cost is 2W + V in seconds per core passenger. Positive differences favor "
              "the second policy. Each of the 16 recurring cells has weight 1/16 within a day. "
              "Intervals use two-sided Student t limits on whole-day paired means, with eight days "
@@ -399,7 +420,9 @@ def render_markdown(report):
               "Earlier trajectories receive fresh one-step targets with mean continuation for "
               "the mean head and lower expectile continuation for the other heads. Warm starts carry no "
               "offline transitions into replay. Only days 11201–11208 select the regularizer "
-              "and the best checkpoint, including batch zero. The two cold arms validate own_skip6 "
+              "and the best checkpoint, including batch zero. RL1_online24 and RL1_scratch72 "
+              "use cold-initialized weights with shared offline return normalization (`mu`, `sd`) "
+              "from the behavior archive (P2-01). Both arms validate own_skip6 "
               "before fitting and explore around it on the first batch. They deploy own_skip6 if "
               "no later batch improves its validation cost. Dropout validation "
               "averages both masks.", "",
@@ -448,23 +471,25 @@ def render_markdown(report):
                [[name, key, value["status"], value["evidence"]]
                 for name, prefix in PREFIX.items() for key, value in s[prefix+"gates"].items()])
         broad = groups["Broad"]["arms"]
-        lines += ["Retention divides each stressed live gain by the matched MPC live gain. "
-                  "A weak restricted twin can inflate retention. The restricted loss column "
+        lines += ["Each retention cell shows raw / anchored retention relative to the matched MPC "
+                  "live gain. The anchor uses the lower of the two restricted mean costs "
+                  "(learned and matched MPC) in that stratum. The restricted loss column "
                   "compares each restricted learner to restricted MPC on the broad panel. "
                   "Waiting, riding and total changes compare each live learner with full MPC "
                   "on that same panel in seconds per passenger."]
         rows = []
         for name, (restricted, live) in TWINS.items():
             ratios = s["retention"][name]
-            rows.append([name] + ["undefined" if ratios[k] is None else f"{ratios[k]:.3%}" for k in STRATA]
+            anchored = s["anchored_retention"][name]
+            rows.append([name] + [f"{_percent(ratios[k])} / {_percent(anchored[k])}" for k in STRATA]
                         + [f"{broad[restricted]['Y_core']-broad[M0]['Y_core']:+.5f}"]
                         + [f"{broad[live][m]-broad[M1][m]:+.5f}" for m in ("W_core", "V_core", "Y_core")])
         _table(lines, ["Pair", *STRATA, "Restricted loss", "ΔW", "ΔV", "ΔY"], rows)
         lines += ["The point and engineering claims are separate. The engineering check allows "
                   "1 s/pax loss against full MPC and requires a lower CPU p99. The 0.1 ms p99 "
-                  "aspiration is descriptive. The retention margin subtracts 80% of matched MPC "
-                  "live gain from learned live gain. Both highlighted strata and their average "
-                  "are shown. The low-compute rivals are one_move_MPC, the live student and own_skip6. "
+                  "aspiration is descriptive. The gate subtracts 80% of matched MPC live gain "
+                  "from each of the raw and anchored gains. The paired differences table reports "
+                  "raw margins. The low-compute rivals are one_move_MPC, the live student and own_skip6. "
                   "When assessing the student, we exclude self-comparisons.", "",
                   "### Validation and interaction budget", "",
                   f"The trajectory and student training pool had run for {fit['wall_s']:.2f} s "
@@ -595,7 +620,7 @@ def render_markdown(report):
                   "Generated archives and checkpoints are under `diagnostics/artifacts/`. "
                   "The JSON includes seed partition hashes, source hashes, training schedules, "
                   "checkpoint digests, per-day results, comparisons, forks and gate decisions.", ""])
-    _aggregate_scorecard(lines, report)
     if "round_comparison" in report:
         _compare_rounds(lines, report["round_comparison"])
+    _aggregate_scorecard(lines, report)
     return "\n".join(lines)

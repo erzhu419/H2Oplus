@@ -92,7 +92,7 @@ class Actor:
         if not 2 <= obs["stop_index"] <= 5:
             return 0
         tracker = self.encoder.tracker
-        if self.donor is not None:
+        if self.live and self.donor is not None:
             obs, tracker = self.donor(obs, tracker)
         row = self.encoder(obs, self.live, tracker=tracker)
         direction = obs["line"][-2:]

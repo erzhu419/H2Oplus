@@ -1,4 +1,4 @@
-"""Control authority, planner matching and negative controls on training days."""
+"""Control authority, planner matching and matched-day negative controls."""
 
 from collections import Counter
 from copy import deepcopy
@@ -12,7 +12,7 @@ from bus_h2o.route_a_control_screen import run_network_b_screen as screen
 
 from . import opponents as op
 from . import protocol as p
-from .features import Encoder
+from .features import Encoder, K_OWN, K_RIVAL
 from .model import Actor, ResidualQ
 
 
@@ -154,3 +154,52 @@ def test_day_shuffle_replaces_only_rival_channel_strictly_before_aligned_time():
     assert after.last[key] == departure + offset
     assert sum(2 in at.eta[b] for b in tr.by_line[rival]) == 1 + sum(
         2 in after.eta[b] for b in tr.by_line[rival])
+
+
+@pytest.mark.parametrize("day, donor_day, cell", (
+    (12001, 12901, p.HIGHLIGHTS[0]),
+    (12101, 12905, p.HIGHLIGHTS[1]),
+))
+def test_own_tokens_are_byte_identical_across_live_shuffle_and_restricted(day, donor_day, cell):
+    assert (K_OWN, K_RIVAL) == (4, 4)
+    sim = FastSimulator(p.make_tape(day, cell), forecast_mode="link_one")
+    encode = Encoder(sim.tracker)
+    donor = op.record_donor(donor_day, cell)
+    occupancy = set()
+    rival_changed = False
+
+    def own_signature(row):
+        vehicles, valid = row[1:3]
+        # Find own tokens by their line flag across all slots, including duplicates.
+        own = Counter(v.tobytes() for v in vehicles[valid & (vehicles[:, 2] == 0)])
+        assert not vehicles[:K_OWN, 2].any()
+        assert np.array_equal(vehicles[K_OWN:, 2], valid[K_OWN:])
+        return vehicles[:K_OWN].tobytes(), valid[:K_OWN].tobytes(), own
+
+    # Freeze the recipient trajectory under own_skip6 for all three views.
+    while True:
+        obs = sim.next_decision()
+        if obs is None:
+            break
+        if obs["stop_index"] in p.CONTROL_STOPS:
+            altered, view = donor(obs, sim.tracker)
+            live = encode(obs, True)
+            placebo = encode(altered, True, tracker=view)
+            restricted = encode(obs, False)
+            assert own_signature(live) == own_signature(placebo) == own_signature(restricted)
+            occupancy.add(live[2][:K_OWN].sum())
+            rival_changed |= not np.array_equal(live[1][K_OWN:], placebo[1][K_OWN:])
+        sim.apply_hold(p.own_skip6(obs))
+    assert occupancy == {1, 2, 3, 4}
+    assert rival_changed
+
+
+def test_restricted_actor_never_calls_donor():
+    def trap(obs, tracker):
+        pytest.fail("Restricted actor invoked a rival-day donor")
+
+    sim = _sim()
+    actor = Actor(sim.tracker, ResidualQ(), live=False, donor=trap)
+    obs = _decision(sim, after=3000)
+    assert actor(obs) in p.menu(obs)
+    assert obs["line"][-2:] in actor.first

@@ -39,6 +39,14 @@ def verify_archives(archives):
                 raise AssertionError(f"Invalid local state for {filename}")
             if local[:, 0].tobytes() != local[:, 1].tobytes():
                 raise AssertionError(f"Mismatched local state for {filename}")
+            vehicles, valid = data["vehicles"], data["valid"]
+            if (vehicles.shape != (len(local), 2, 8, 7) or valid.shape != vehicles.shape[:-1]
+                    or valid.dtype != bool or vehicles[:, :, :4, 2].any()
+                    or not np.array_equal(vehicles[:, :, 4:, 2], valid[:, :, 4:])):
+                raise AssertionError(f"Invalid 4+4 vehicle slots for {filename}")
+            for field in (vehicles, valid):
+                if field[:, 0, :4].tobytes() != field[:, 1, :4].tobytes():
+                    raise AssertionError(f"Mismatched own-line slots or mask for {filename}")
 
 
 def _check_day(tape, data, day, cold_start):
@@ -285,7 +293,7 @@ def verify(training):
 if __name__ == "__main__":
     records = json.loads((ARTIFACTS / "training.json").read_text())
     verify_archives(records["archives"])
-    print("Three training archives, SHA-256 digests and identical 19-feature local states PASS")
+    print("Three training archives, SHA-256 digests, identical local states and own-line slots PASS")
     audits = [verify(training) for training in records["training"]]
     (ROOT / "online_audit.json").write_text(json.dumps(audits, allow_nan=False, indent=2) + "\n")
     for audit in audits:
