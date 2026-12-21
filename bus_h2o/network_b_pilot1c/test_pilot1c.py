@@ -1,5 +1,6 @@
 """Tests for the learned controller, direction returns and the locked study contract."""
 
+import json
 from collections import Counter
 from dataclasses import replace
 from itertools import product
@@ -9,11 +10,99 @@ import pytest
 import torch
 
 from bus_h2o.network_b.fast_sim import FastSimulator
+from . import checks
 from . import protocol as p
 from .checks import invariants
 from .features import ACTOR_LOCAL, Encoder, K, K_OWN, LOCAL
 from .model import ResidualQ, predict, tensor_batch
 from .trainer import _targets, behavior_targets, conservative, expectile_loss, exploratory, returns
+
+
+@pytest.fixture
+def bound_manifest():
+    return checks.bind_training(dict(training=[dict(seed=42, normalization=[[0.] * 4, [1.] * 4])]))
+
+
+def _reject_rehashed(tmp_path, manifest):
+    """An internally consistent old fingerprint is still incompatible with the running code."""
+    manifest["contract_sha256"] = checks._digest(manifest["encoder_contract"])
+    del manifest["training_sha256"]
+    manifest["training_sha256"] = checks._digest(manifest)
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="incompatible encoder contract"):
+        checks.verify_training(path)
+
+
+def test_encoder_contract_valid_round_trip(tmp_path, bound_manifest):
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps(bound_manifest, indent=2))
+    assert checks.verify_training(path) == bound_manifest
+    contract = checks.canonical_encoder_contract()["encoder_contract"]
+    assert len(contract["local_fields"]) == 19 and len(contract["token_fields"]) == 7
+    assert contract["fixture"]["day"] == 11001
+    assert contract["fixture"]["masks"] == ["restricted", "live"]
+    assert contract["slots"]["own"] == [0, 4] and contract["slots"]["rival"] == [4, 8]
+    assert checks._digest(contract) == bound_manifest["contract_sha256"]
+
+
+def test_encoder_contract_rejects_historical_mixed_slots(tmp_path, bound_manifest):
+    bound_manifest["encoder_contract"]["slots"] = dict(K=8, order="joint top-k by absolute ETA")
+    _reject_rehashed(tmp_path, bound_manifest)
+
+
+def test_encoder_contract_rejects_same_shape_field_reordering(tmp_path, bound_manifest):
+    fields = bound_manifest["encoder_contract"]["local_fields"]
+    fields[0], fields[1] = fields[1], fields[0]
+    _reject_rehashed(tmp_path, bound_manifest)
+
+
+def test_encoder_contract_rejects_changed_normalization(tmp_path, bound_manifest):
+    bound_manifest["encoder_contract"]["normalization"]["sd_floor"] = 1e-4
+    _reject_rehashed(tmp_path, bound_manifest)
+
+
+def test_encoder_contract_rejects_changed_menu(tmp_path, bound_manifest):
+    bound_manifest["encoder_contract"]["menu"]["grid"][1] = 10
+    _reject_rehashed(tmp_path, bound_manifest)
+
+
+def test_encoder_contract_rejects_missing_fingerprint_before_loading(tmp_path, bound_manifest, monkeypatch):
+    from . import run_pilot1c
+
+    del bound_manifest["contract_sha256"]
+    (tmp_path / "training.json").write_text(json.dumps(bound_manifest))
+    monkeypatch.setattr(run_pilot1c, "ARTIFACTS", tmp_path)
+    monkeypatch.setattr("sys.argv", ["run_pilot1c", "--evaluate-only"])
+    monkeypatch.setattr(torch, "load", lambda *a, **k: pytest.fail("read weights before verification"))
+    monkeypatch.setattr(p, "make_tape", lambda *a, **k: pytest.fail("opened evaluation tape"))
+    with pytest.raises(ValueError, match="missing or incompatible encoder contract"):
+        run_pilot1c.main()
+
+
+def test_encoder_contract_rejects_modified_digest(tmp_path, bound_manifest):
+    bound_manifest["contract_sha256"] = "0" * 64
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps(bound_manifest))
+    with pytest.raises(ValueError, match="incompatible encoder contract"):
+        checks.verify_training(path)
+
+
+def test_encoder_contract_rejects_changed_fitted_scales(tmp_path, bound_manifest):
+    bound_manifest["training"][0]["normalization"][1][0] *= 2
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps(bound_manifest))
+    with pytest.raises(ValueError, match="binding"):
+        checks.verify_training(path)
+
+
+@pytest.mark.parametrize("bad", ["{", "null", '{"training":[{}],"encoder_contract":[]}',
+                                 '{"training":[{}],"training":[{}]}'])
+def test_encoder_contract_rejects_malformed_manifest(tmp_path, bad):
+    path = tmp_path / "training.json"
+    path.write_text(bad)
+    with pytest.raises(ValueError, match="encoder contract"):
+        checks.verify_training(path)
 
 
 def test_locked_partitions_and_rotation():
@@ -52,6 +141,37 @@ def _state(layout="coupled"):
         if obs["stop_index"] == 3 and obs["time"] > 2300:
             return sim, encoder, obs
         sim.apply_hold(0)
+
+
+def test_absolute_selection_then_signed_pooling_with_ties_and_padding():
+    sim, encoder, obs = _state()
+    tr = sim.tracker
+    i, now = obs["stop_index"], obs["time"]
+    line = obs["line"]
+    other = ("A" if line[0] == "B" else "B") + line[1:]
+    for route, offsets in ((line, [5, 10, 10, 15, 20]), (other, [1])):
+        tr.last[route, i] = now - 10
+        buses = [b for b in tr.by_line[route] if b != obs["bus_id"]]
+        for b in buses:
+            tr.eta[b].pop(i, None)
+        for b, offset in zip(buses, offsets):
+            tr.eta[b][i] = now + offset
+    row = encoder(obs, True)
+    np.testing.assert_allclose(row[1][:, 0] * obs["headway_s"], [5, -10, 10, 10, 1, -10, 0, 0])
+    np.testing.assert_array_equal(row[2], [True] * 6 + [False] * 2)
+    np.testing.assert_array_equal(row[1][6:], 0.)
+    model = ResidualQ().eval()
+    x = tensor_batch([row])
+    x[1][0, 6:, 0] = -1.  # A more negative invalid offset cannot enter either statistic.
+    captured = []
+    model.trunk.register_forward_pre_hook(lambda module, args: captured.append(args[0]))
+    with torch.no_grad():
+        model.advantages(*x[:4], x[-1])
+        embeds = model.vehicle(x[1]).double()
+        total = embeds[:, :6].sum(1).float()
+        signed_min = embeds[:, [1, 5]].mean(1).float()
+    expected = torch.cat([x[0], total, signed_min], dim=1)
+    torch.testing.assert_close(captured[0], expected, rtol=0., atol=0.)
 
 
 @pytest.mark.parametrize("layout", ["fixed", "split", "coupled"])
