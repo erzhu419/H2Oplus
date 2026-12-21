@@ -22,10 +22,11 @@ from bus_h2o.sumo_provenance import sha256
 
 
 @pytest.fixture(scope="module")
-def clean():
-    offline.build_clean_210_sidecar()
-    manifest = json.loads((offline.OUTPUT_DIR / "manifest.json").read_bytes())
-    path = offline.OUTPUT_DIR / offline.SIDECAR
+def clean(tmp_path_factory):
+    out_dir = tmp_path_factory.mktemp("route_a_clean_210")
+    offline.build_clean_210_sidecar(output_dir=out_dir)
+    manifest = json.loads((out_dir / "manifest.json").read_bytes())
+    path = out_dir / offline.SIDECAR
     assert sha256(path) == manifest["sidecar_sha256"]
     assert sha256(offline.H5_PATH) == manifest["source_h5_sha256"]
     assert load_prior().sha256 == manifest["causal_prior_sha256"]
