@@ -27,10 +27,10 @@ class _Visit:
 
 
 class _Episode:
-    def __init__(self, api, manifest, policy, can_use_cross_line):
+    def __init__(self, api, manifest, policy, can_use_cross_line, forecast_mode: str = "launch"):
         self.api = api
         self.policy = policy
-        self.tracker = ServiceTracker(manifest, can_use_cross_line)
+        self.tracker = ServiceTracker(manifest, can_use_cross_line, forecast_mode=forecast_mode)
         self.capacity = manifest.config.bus_capacity
         self.berths = manifest.config.berth_capacity
         self.berths_per_lane = manifest.config.berths_per_lane
@@ -70,7 +70,8 @@ class _Episode:
         vehicle.setStopParameter(bus, 0, "duration", "3600.0")
         if trip.delay_s and i == 2:
             vehicle.setSpeedFactor(bus, 1.0)
-        self.tracker.arrive(trip, i, t)
+        # Read the previous load before SUMO's arrival-tick exchanges.
+        self.tracker.arrive(trip, i, t, len(self.loads[bus]))
         self.visits[bus] = _Visit(t, self._eligible(trip, stop))
 
     def _exchange(self, bus, t):
@@ -142,7 +143,7 @@ class _Episode:
             # Same-tick insertions first become boardable on the next step.
             self.denials.update(p for p in self._eligible(trip, stop)
                                 if self.people[p].depart_time < t)
-        self.tracker.depart(trip, i, t)
+        self.tracker.depart(trip, i, t, len(load))
         self.index[bus] += 1
 
     def run(self, horizon):
@@ -244,8 +245,8 @@ class _Episode:
         return peak
 
 
-def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_line=True,
-             policy_factory=None, include_passenger_ledger=False):
+def run_sumo_episode(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_line=True,
+                     policy_factory=None, include_passenger_ledger=False, forecast_mode: str = "launch"):
     """Compile and audit a live run, optionally binding policy to the native tracker.
 
     All XML and warnings stay in output_dir. The optional exchange ledger is
@@ -260,7 +261,7 @@ def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_li
         raise RuntimeError(f"expected SUMO 1.25.0, found {version}")
     cfg = compile_scenario(manifest, Path(output_dir).resolve())
     stops, trips, errors = (cfg.parent / n for n in ("stops.xml", "tripinfo.xml", "errors.log"))
-    run = _Episode(libsumo, manifest, policy, can_use_cross_line)
+    run = _Episode(libsumo, manifest, policy, can_use_cross_line, forecast_mode=forecast_mode)
     if policy_factory is not None:
         run.policy = policy_factory(run.tracker)
     libsumo.start(["sumo", "-c", str(cfg)])
@@ -283,7 +284,12 @@ def run_sumo(manifest: NetworkBManifest, policy, output_dir, *, can_use_cross_li
                         run.bus_seconds, run.missed, run.teleports)
     if include_passenger_ledger:
         metrics["passenger_ledger"] = (run.boarded, run.alighted, run.denials)
+        metrics["passenger_carrier"] = run.carrier
     return dict(metrics, stop_output=str(stops), tripinfo_output=str(trips), error_log=str(errors),
                 stop_visits=sum(run.index.values()), passenger_ids_reconciled=len(run.entered),
                 peak_berth_occupancy=peak_occupancy,
                 version=version, warnings=len(warnings), log=run.log, terminal_log=run.terminal_log)
+
+
+# Keep the established screen and live-test entry point.
+run_sumo = run_sumo_episode

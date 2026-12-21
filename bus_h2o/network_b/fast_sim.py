@@ -15,7 +15,7 @@ from .manifest import NetworkBManifest, ServiceTracker, summarize
 
 # Order simultaneous events before the door clocks. Break remaining ties by
 # insertion order, including simultaneous passenger arrivals in manifest order.
-_PASSENGER, _DECIDE, _FINISH, _LAUNCH, _MOVE, _REAR, _ARRIVE, _ADMIT, _DOOR = range(9)
+_PASSENGER, _DECIDE, _FINISH, _LAUNCH, _MOVE, _REAR, _ARRIVE, _YIELD, _ADMIT, _DOOR = range(10)
 
 
 @dataclass
@@ -38,13 +38,14 @@ class _Visit:
 class FastSimulator:
     """Pause at service completion with doors open, before choosing the hold."""
 
-    def __init__(self, manifest: NetworkBManifest, can_use_cross_line: bool = True):
+    def __init__(self, manifest: NetworkBManifest, can_use_cross_line: bool = True,
+                 forecast_mode: str = "launch"):
         self.manifest = manifest
         self.trips = {t.bus_id: t for t in manifest.trips}
         self.people = {p.pid: p for p in manifest.passengers}
         if len(self.people) != len(manifest.passengers) or len(self.trips) != len(manifest.trips):
             raise ValueError("Duplicate ID in Network B manifest")
-        self.tracker = ServiceTracker(manifest, can_use_cross_line)
+        self.tracker = ServiceTracker(manifest, can_use_cross_line, forecast_mode=forecast_mode)
         self.now = 0.0
         self.events = []
         self.sequence = 0
@@ -54,6 +55,7 @@ class FastSimulator:
         self.riders = {}
         self.visits = {}
         self.berths = defaultdict(list)
+        self.priority_arrivals = set()
         self.entering = set()
         self.last_release = {}
         self.rear = set()
@@ -61,6 +63,7 @@ class FastSimulator:
         self.blocked = defaultdict(deque)
         self.waiting = defaultdict(list)
         self.boarded = {}
+        self.carrier = {}
         self.alighted = {}
         self.denials = Counter()
         self.peak = 0
@@ -117,6 +120,14 @@ class FastSimulator:
             # At 10 m/s the rear position is reached one tick earlier
             # from the front berth. Rear to rear keeps the full spacing.
             self._schedule(self.now + seconds - int(bus not in self.rear), _REAR, bus)
+        elif cfg.native_merge_priority and cfg.berth_capacity == 1 and index == cfg.n_approach_stops:
+            # netconvert marks these two incoming movements as major (M).
+            # Register a crossing only after the bus has actually departed.
+            if self.trips[bus].line in ("B_EB", "A_WB"):
+                self.priority_arrivals.add((self._platform(bus), self.now + seconds))
+                self._schedule(self.now + seconds, _ARRIVE, bus)
+            else:
+                self._schedule(self.now + seconds, _YIELD, bus)
         else:
             self._schedule(self.now + seconds, _ARRIVE, bus)
 
@@ -159,7 +170,7 @@ class FastSimulator:
         platform = self._platform(bus)
         self.entering.discard(platform)
         self.berths[platform].append(bus)
-        self.tracker.arrive(self.trips[bus], self.position[bus], self.now)
+        self.tracker.arrive(self.trips[bus], self.position[bus], self.now, len(self.riders[bus]))
         due = deque(pid for pid in self.riders[bus] if self.people[pid].dest_stop == stop)
         self.visits[bus] = _Visit(self.now, due, self.now, self.now + 4)
         self._wake(bus, self.now)
@@ -181,6 +192,7 @@ class FastSimulator:
             self.waiting[self._stop(bus)].remove(pid)
             self.riders[bus].append(pid)
             self.boarded[pid] = self.now
+            self.carrier[pid] = bus
         # One serial clock for both directions of flow. A SUMO step can
         # start work due in the next second (offsets 0, 2, 4, 7, 9, ...).
         # Preserve fractional work until a whole idle step has elapsed.
@@ -241,7 +253,7 @@ class FastSimulator:
             self.denials.update(self._eligible(bus))
         visit.decision.update(departure_time=self.now, last_exchange=visit.last_exchange)
         self.stop_visits += 1
-        self.tracker.depart(trip, index, self.now)
+        self.tracker.depart(trip, index, self.now, len(self.riders[bus]))
         del self.visits[bus]
         platform = self._platform(bus)
         self.berths[platform].remove(bus)
@@ -308,6 +320,16 @@ class FastSimulator:
                     self._schedule(self.now + extra, _ARRIVE, key)
             elif event == _ARRIVE:
                 self._approach(key, self.now)
+            elif event == _YIELD:
+                # At a shared junction SUMO 1.25 gives the major movement
+                # priority on ties and when the minor bus leads by one tick.
+                # _ARRIVE precedes _YIELD on the tie, then normal berth
+                # clearance determines when service can actually start.
+                if (self._platform(key), self.now + 1) in self.priority_arrivals:
+                    self.berth_wait_seconds += 1
+                    self._schedule(self.now + 1, _YIELD, key)
+                else:
+                    self._approach(key, self.now)
             elif event == _ADMIT:
                 self._admit(key)
             elif event in (_DOOR, _DECIDE):
@@ -358,5 +380,5 @@ class FastSimulator:
         return result
 
 
-def run_fast(manifest, policy, *, can_use_cross_line=True):
-    return FastSimulator(manifest, can_use_cross_line).run(policy)
+def run_fast(manifest, policy, *, can_use_cross_line=True, forecast_mode: str = "launch"):
+    return FastSimulator(manifest, can_use_cross_line, forecast_mode=forecast_mode).run(policy)

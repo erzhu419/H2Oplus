@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import random
-from typing import Optional, Tuple
+from typing import ClassVar, Optional, Tuple
 
 
 LINES = ("A_EB", "B_EB", "A_WB", "B_WB")
@@ -24,6 +24,8 @@ class Provenance:
 
 @dataclass(frozen=True)
 class NetworkBConfig(Provenance):
+    # Legacy fast scenarios use insertion order for tied berth arrivals.
+    native_merge_priority: ClassVar[bool] = False
     seed: int = 42
     n_approach_stops: int = 3
     n_trunk_stops: int = 4
@@ -278,12 +280,22 @@ def summarize(manifest, boarded, alighted, denials, peak, bus_seconds, missed, t
 class ServiceTracker:
     """Predict departures from scheduled launches and observed progress only.
 
-    The speed cap is observable at launch. Unlaunched trips use neutral speeds.
-    Each arrival or departure replaces the forecast up to that point. Nominal
-    downstream service uses the published OD rates, never tomorrow's passenger IDs.
+    Launch mode observes each speed cap at launch. Link-one mode estimates
+    its effect after the first measured traversal. Event-only mode never
+    extrapolates a running-time deviation. Unlaunched trips use neutral speeds.
     """
 
-    def __init__(self, manifest, can_use_cross_line=True, *, oracle_rate: bool = False):
+    def __init__(self, manifest, can_use_cross_line=True, *, forecast_mode: str = "launch",
+                 oracle_rate: bool = False):
+        if forecast_mode not in ("launch", "link_one", "event_only"):
+            raise ValueError(f"unknown forecast_mode {forecast_mode!r}")
+        self.forecast_mode = forecast_mode
+        self.origin = min((trip.depart_time for trip in manifest.trips), default=0.0)
+        self.depart0 = {}
+        self.est_delay = {}
+        self.last_event_time = {}
+        self.last_stop_index = {}
+        self.last_load = {}
         # Retain the published service and composition. Neither engine passes
         # oracle_rate, which is solely for the isolated analytic calculus test.
         self.config = c = replace(manifest.config, pressure_multiplier=1.0,
@@ -313,18 +325,39 @@ class ServiceTracker:
             when += self.config.travel_s(i, delay) + self.dwell[i]
             prediction[i] = when
 
+    def _delay(self, trip, index):
+        if self.forecast_mode == "launch":
+            return trip.delay_s
+        if self.forecast_mode == "link_one" and index == 1:
+            return self.est_delay.get(trip.bus_id, 0.0)
+        return 0.0
+
+    def _record_stop(self, bus, index, now, onboard_count):
+        self.last_event_time[bus] = now
+        self.last_stop_index[bus] = index
+        self.last_load[bus] = onboard_count
+
     def launch(self, trip, now):
-        self._predict(trip, -1, now, trip.delay_s)
+        self._predict(trip, -1, now, self._delay(trip, -1))
 
-    def arrive(self, trip, index, now):
+    def arrive(self, trip, index, now, onboard_count=0):
+        bus = trip.bus_id
+        self._record_stop(bus, index, now, onboard_count)
+        if self.forecast_mode == "link_one" and index == 1 and bus in self.depart0:
+            observed = now - self.depart0[bus]
+            estimate = 2.0 * (observed - self.config.travel_s(1, 0.0))
+            self.est_delay[bus] = max(-90.0, min(250.0, estimate))
         expected = now + self.dwell[index]
-        self.eta[trip.bus_id][index] = expected
-        self._predict(trip, index, expected, trip.delay_s)
+        self.eta[bus][index] = expected
+        self._predict(trip, index, expected, self._delay(trip, index))
 
-    def depart(self, trip, index, now):
+    def depart(self, trip, index, now, onboard_count=0):
+        self._record_stop(trip.bus_id, index, now, onboard_count)
+        if self.forecast_mode == "link_one" and index == 0:
+            self.depart0[trip.bus_id] = now
         self.last[trip.line, index] = now
         self.eta[trip.bus_id].pop(index)
-        self._predict(trip, index, now, trip.delay_s)
+        self._predict(trip, index, now, self._delay(trip, index))
 
     def _next(self, line, index, now, exclude):
         predictions = (self.eta[b][index] for b in self.by_line[line]

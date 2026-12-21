@@ -576,3 +576,119 @@ def test_center_verification_report(live_rows, worlds, comparison, recovery, tmp
     assert "tick plus 3 s totaled 0 in SUMO and 0 in the fast simulator" in report
     assert all(name in report for name in POLICIES)
     assert path.read_bytes() == (Path(__file__).parent / "diagnostics" / path.name).read_bytes()
+
+
+def test_link_one_future_prefix_byte_identity():
+    c = NetworkBConfig(warmup_seconds=0, core_window_seconds=720, tail_seconds=0)
+    focal = Trip("focal", "A_EB", 0, c.route("A_EB"))
+    prefixes = []
+    for delay in (-90, 150):
+        rival = Trip("rival", "B_EB", 180, c.route("B_EB"), delay)
+        sim = FastSimulator(NetworkBManifest(c, (focal, rival), ()), forecast_mode="link_one")
+        rows = []
+        # Even the faster rival cannot reach stop 1 until t = 190 + 70.
+        while True:
+            obs = sim.next_decision()
+            if obs["time"] >= 260:
+                break
+            rows.append(json.dumps((obs, sim.tracker.eta, sim.tracker.last_event_time,
+                                    sim.tracker.last_stop_index, sim.tracker.last_load),
+                                   sort_keys=True).encode())
+            if obs["bus_id"] == "focal" and obs["stop_index"] == 2:
+                assert sim.tracker.depart0["rival"] == 190
+                assert obs["competing_eta"] is not None
+            sim.apply_hold(0)
+        assert len(rows) == 4
+        prefixes.append(rows)
+    assert prefixes[0] == prefixes[1]
+
+
+@pytest.mark.parametrize("mode", ["link_one", "event_only"])
+@pytest.mark.parametrize("elapsed,estimate", [(60, -90), (163, 96), (300, 250)])
+def test_deployable_modes_never_query_trip_delay(mode, elapsed, estimate):
+    class OpaqueTrip:
+        bus_id, line, depart_time = "opaque", "B_EB", 0
+        stops = NetworkBConfig().route(line)
+
+        @property
+        def delay_s(self):
+            raise AssertionError("The forecast queried a hidden speed cap")
+
+    t = OpaqueTrip()
+    c = NetworkBConfig()
+    m = NetworkBManifest(c, (t,), ())
+    with pytest.raises(ValueError, match="forecast_mode"):
+        ServiceTracker(m, forecast_mode="unrecognized")
+    tracker = ServiceTracker(m, forecast_mode=mode)
+    tracker.launch(t, 0)
+    assert t.bus_id not in tracker.last_event_time
+    tracker.arrive(t, 0, 6)
+    tracker.depart(t, 0, 10, 1)
+    eta = tracker.eta[t.bus_id]
+    assert eta[1] == 10 + c.travel_s(1) + tracker.dwell[1]
+    assert eta[2] == eta[1] + c.travel_s(2) + tracker.dwell[2]
+    tracker.arrive(t, 1, 10 + elapsed, 1)
+    remaining = c.travel_s(2, estimate if mode == "link_one" else 0) + tracker.dwell[2]
+    assert eta[2] == eta[1] + remaining
+    tracker.depart(t, 1, 30 + elapsed, 4)
+    assert eta[2] == 30 + elapsed + remaining
+    assert tracker.last_load[t.bus_id] == 4 and tracker.last_stop_index[t.bus_id] == 1
+    assert tracker.last_event_time[t.bus_id] == 30 + elapsed
+
+
+def test_link_one_native_telemetry_and_passenger_parity(tmp_path):
+    m = build_manifest(NetworkBConfig(seed=47, rho=0.5, branch_delay_shock=90,
+                                      warmup_seconds=0, core_window_seconds=1800, tail_seconds=0))
+    snapshots = []
+
+    def policy_factory(tracker):
+        state = {}
+        snapshots.append(state)
+
+        def policy(obs):
+            state[obs["bus_id"], obs["stop_index"]] = (
+                dict(tracker.last_event_time), dict(tracker.last_stop_index), dict(tracker.last_load))
+            return corridor_merge_pacing(obs)
+
+        return policy
+
+    sim = FastSimulator(m, forecast_mode="link_one")
+    fast = sim.run(policy_factory(sim.tracker))
+    native = run_sumo(m, None, tmp_path, policy_factory=policy_factory, forecast_mode="link_one",
+                      include_passenger_ledger=True)
+    assert snapshots[0] == snapshots[1]
+    assert native["version"] == "SUMO 1.25.0"
+    assert native["warnings"] == native["missed_alightings"] == native["teleports"] == 0
+    assert native["passenger_ledger"] == (sim.boarded, sim.alighted, sim.denials)
+    assert native["passenger_carrier"] == sim.carrier
+    assert native["Y_core"] == fast["Y_core"]
+    for result in (native, fast):
+        _assert_protected_visits(result)
+    assert native["terminal_log"] == fast["terminal_log"]
+    assert {(v["bus_id"], v["stop_index"]): v for v in native["log"]} == {
+        (v["bus_id"], v["stop_index"]): v for v in fast["log"]}
+
+
+@pytest.mark.parametrize("major,minor", [("B_EB", "A_EB"), ("A_WB", "B_WB")])
+@pytest.mark.parametrize("gap", range(-6, 7))
+def test_native_merge_right_of_way(tmp_path, major, minor, gap):
+    """Resolve crossing priority before FIFO admission at the first shared berth."""
+    class PriorityConfig(NetworkBConfig):
+        native_merge_priority = True
+
+    c = PriorityConfig(warmup_seconds=0, core_window_seconds=1200, tail_seconds=0)
+    # On ties, deliberately schedule the minor departure first.
+    trips = (Trip(minor, minor, 40, c.route(minor)), Trip(major, major, 40 + gap, c.route(major)))
+    tape = NetworkBManifest(c, tuple(sorted(trips, key=lambda t: t.depart_time)), ())
+    fast = run_fast(tape, zero_policy, forecast_mode="link_one")
+    live = run_sumo(tape, zero_policy, tmp_path, forecast_mode="link_one")
+    assert live["warnings"] == live["teleports"] == 0
+
+    def visits(result):
+        return {(v["line"], v["stop_index"]): v for v in result["log"]}
+
+    native = visits(live)
+    assert native[major, 2]["departure_time"] - native[minor, 2]["departure_time"] == gap
+    assert (native[major, 3]["arrival_time"] < native[minor, 3]["arrival_time"]) == (gap <= 1)
+    assert visits(fast) == native
+    assert fast["terminal_log"] == live["terminal_log"]
