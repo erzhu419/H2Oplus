@@ -5,10 +5,12 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .provenance import ART, DIAG, MANIFEST, PIN, canonical, file_sha, require, strict
+from .provenance import (ART, DIAG, MANIFEST, MANIFEST_PIN, PACKAGE, PIN, canonical, digest,
+                         file_sha, require, runtime, sources, strict)
 
 OPENSSL = "/usr/bin/openssl"
 RECEIPT = DIAG / "preparation.json"
+EXECUTION_ANNEX_PIN = "9f8bc3af1f823b62fdbc1b7bb746e17d089bff723d284efe5a884d1584b79e8d"
 
 
 def attest(path, payload):
@@ -39,5 +41,11 @@ def verify(path):
 
 
 def preparation():
-    return dict(purpose="preparation only", contract_sha256=PIN, manifest_sha256=file_sha(MANIFEST),
+    """Bind the executing code and environment separately from the frozen training record."""
+    require(file_sha(MANIFEST) == MANIFEST_PIN, "frozen manifest lineage")
+    runner, environment = sources(PACKAGE), runtime()
+    return dict(purpose="preparation only", contract_sha256=PIN, manifest_sha256=MANIFEST_PIN,
+                execution_annex_sha256=EXECUTION_ANNEX_PIN,
+                runner_sources=runner, runner_sha256=digest(runner),
+                runtime=environment, runtime_sha256=digest(environment),
                 report_sha256=file_sha(DIAG / "prospective_training_report.md"))

@@ -1,6 +1,6 @@
 # Phase 5 permitted-day verification
 
-Scientific JSON SHA-256 `f6639a00fdc3b02bdb1f4fe6e03b55533c0b3237f90c32b96e8ef77ba9144c08`
+Scientific JSON SHA-256 `e63c6f6a7bf43b6fc960842306822c9f551fd3bd4090d5ce46d50aaca8b46209`
 
 Development only. The two days and four arms support a parity check. No formal claim or safety clearance follows.
 

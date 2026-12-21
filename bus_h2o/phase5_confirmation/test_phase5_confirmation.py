@@ -1,9 +1,11 @@
-"""No fixtures call a protected generator, outcome cache or historical planning ledger."""
+"""Only development traffic. Direct denial fixtures trap all generation and storage calls."""
 
+import multiprocessing
+from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,6 +15,7 @@ from bus_h2o.network_b.fast_sim import FastSimulator
 from bus_h2o.network_b.manifest import NetworkBManifest, Passenger, ServiceTracker, Trip
 from bus_h2o.network_b_pilot1c import protocol as pilot, trainer
 from bus_h2o.network_b_pilot1c.features import Encoder
+from bus_h2o.network_b_pilot1c.opponents import _DonorTracker
 from bus_h2o.network_b_pilot1c.model import predict, tensor_batch
 from bus_h2o.phase4_applicability import protocol_p4
 from . import attestation, audit_p5, contract_gate as gate, engines, reducer, runner, student
@@ -61,9 +64,52 @@ def test_closed_before_dispatch(monkeypatch):
             runner.main([mode, "--offset", "1"])
     for role in ("recipient", "donor"):
         with pytest.raises(PermissionError):
-            engines.generate(gate.Permission(), role, DRY[0], STRESS[0])
+            engines.generate(object.__new__(gate.PermissionHandle), role, DRY[0], STRESS[0])
     with pytest.raises(PermissionError):
-        runner.sealed(gate.Permission())
+        runner.sealed(object.__new__(gate.PermissionHandle))
+
+
+def test_direct_denial_before_generation_or_storage(permission, monkeypatch):
+    from bus_h2o.route_a_control_screen import run_network_b_screen as frozen
+
+    c = contract()
+    retired = c["rng"]["registry"]
+    scopes = (("recipient", c["design"]["days"] + retired["FRESH_DEV_P3"]),
+              ("donor", c["rng"]["confirmation_donors"] + retired["DONOR_P3"]))
+
+    def trap(*args, **kwargs):
+        pytest.fail("denial must precede all traffic and storage access")
+
+    with pytest.raises(PermissionError):
+        gate.PermissionHandle()
+    fake = object.__new__(gate.PermissionHandle)
+    with monkeypatch.context() as guard:
+        guard.setattr(frozen, "stochastic_manifest", trap)
+        guard.setattr(Path, "open", trap)
+        guard.setattr(Path, "stat", trap)
+        guard.setattr(Path, "mkdir", trap)
+        guard.setattr(runner.os, "open", trap)
+        for role, days in scopes:
+            for day in days:
+                # These lexical paths are never looked up.
+                path = ART / role / str(day) / "ledger.jsonl"
+                for handle in (None, fake, permission):
+                    with pytest.raises((ValueError, PermissionError)):
+                        engines.stochastic_manifest(handle, role, day, STRESS[0])
+                    with pytest.raises(PermissionError):
+                        Ledger(handle, path)
+                with pytest.raises(TypeError):
+                    Ledger(path)
+                with pytest.raises(TypeError):
+                    engines.stochastic_manifest(role, day, STRESS[0])
+        for role, day in (("recipient", 14901), ("donor", 14001), ("wrong", 14001)):
+            with pytest.raises(ValueError):
+                engines.stochastic_manifest(permission, role, day, STRESS[0])
+        for role, days in scopes:
+            with pytest.raises(ValueError):
+                engines._layout(permission, None, STRESS[0], days[0], role)
+        with pytest.raises(PermissionError):
+            Ledger(permission, gate.ATTEMPT)
 
 
 def test_partial_tamper_and_alias_rejections(permission, monkeypatch):
@@ -163,21 +209,34 @@ def test_first_update_against_real_offline(arm, monkeypatch):
     assert np.array_equal(pair[0][0], pair[1][0])
     for i in (1, 2):
         assert np.array_equal(pair[0][i][:4], pair[1][i][:4])
-    sample = SimpleNamespace(actions=np.array([1, 2, 0]), observations=[pair]*3)
-    norm = ([0.]*4, [1.]*4)
+    # The real teacher archive and Pilot normalization drive all three paths.
+    norm = trainer.normalization(trainer._training_archive(student.PILOT / "offline_42.npz"))
+    data = trainer._training_archive(archive)
+    actions = torch.from_numpy(np.concatenate([t.actions for t in data]))
+    observations = [item[int(live)] for t in data for item in t.observations]
+    assert len(observations) == len(actions) == 21504
     trainer._setup(45)
     model = trainer._new_model(name, norm)
     opt = torch.optim.AdamW(model.parameters(), lr=.001, weight_decay=.0001)
-    batch = torch.randint(3, (256,))
-    features = tensor_batch([pair[int(live)]]*256)
-    local, vehicles, valid, phi, _, menu, ref = features
-    scores = model.advantages(local, vehicles, valid, phi, ref)[:, :, 0]
-    loss = torch.nn.functional.cross_entropy((-scores).masked_fill(menu < 0, -torch.inf),
-                                            torch.from_numpy(sample.actions)[batch])
+    batch = torch.randint(len(actions), (256,))
+    features = tensor_batch([observations[i] for i in batch.tolist()])
+
+    def logits(net):
+        local, vehicles, valid, phi, _, menu, ref = features
+        scores = net.advantages(local, vehicles, valid, phi, ref)[:, :, 0]
+        return (-scores).masked_fill(menu < 0, -torch.inf)
+
+    loss = torch.nn.functional.cross_entropy(logits(model), actions[batch])
+    assert loss.item() == (1.6952325105667114 if live else 1.7019435167312622)
     opt.zero_grad(set_to_none=True)
     loss.backward()
     opt.step()
-    expected = predict(model, pair[int(live)], scores_only=True)
+    parameters = dict(model.named_parameters())
+    gradients = {k: p.grad for k, p in parameters.items() if p.grad is not None}
+    assert (len(gradients), sum(t.numel() for t in gradients.values())) == (26, 20644)
+    assert (len(parameters), sum(t.numel() for t in parameters.values())) == (38, 26988)
+    with torch.no_grad():
+        expected = logits(model)
     original = trainer._step
 
     class Stop(Exception):
@@ -186,17 +245,24 @@ def test_first_update_against_real_offline(arm, monkeypatch):
     def compare_step(actual_loss, optimizer, net, *, clip):
         assert clip is False and torch.equal(actual_loss, loss)
         original(actual_loss, optimizer, net, clip=clip)
-        assert all(torch.equal(x, y) for x, y in zip(model.parameters(), net.parameters()))
-        idx, values = predict(net, pair[int(live)], scores_only=True)
-        assert idx == expected[0] and np.array_equal(values, expected[1])
+        actual = dict(net.named_parameters())
+        grads = {k: p.grad for k, p in actual.items() if p.grad is not None}
+        with torch.no_grad():
+            assert gradients.keys() == grads.keys() and parameters.keys() == actual.keys()
+            assert max((grads[k] - v).abs().max().item() for k, v in gradients.items()) == 0.0
+            assert max((actual[k] - v).abs().max().item() for k, v in parameters.items()) == 0.0
+            assert torch.equal(trainer._student_logits(net, features), expected)
         raise Stop
 
-    monkeypatch.setattr(trainer, "_training_archive", lambda _: [sample])
+    # Stop after one in-memory update, before any selection or checkpoint write.
     monkeypatch.setattr(trainer, "_step", compare_step)
-    for method in ("_targets", "_physical_targets", "_online", "_rollout", "_checkpoint"):
+    for method in ("_targets", "_physical_targets", "_online", "_rollout", "_checkpoint", "_score"):
         monkeypatch.setattr(trainer, method, student.forbidden)
+    monkeypatch.setattr(student, "evaluate", student.forbidden)
     with pytest.raises(Stop):
         trainer._offline((name, 45, None, archive, norm))
+    with pytest.raises(Stop):
+        student.student_loop(45, arm, name, teacher, live, norm)
 
 
 def test_causality_and_reference_tie():
@@ -248,32 +314,35 @@ def test_donor_alignment_and_pilot_equivalence(permission):
             baseline = protocol_p4.make_tape_p4(day, c)
             assert actual.trips == baseline.trips and actual.passengers == baseline.passengers
             assert replace(actual, config=baseline.config) == baseline
-    aligned = engines.align(recipient, other, cell)
+    job = (14001, cell, B1, 45)
+    aligned = engines.align(recipient, other, job)
     assert aligned.passengers == other.passengers
     assert [x.delay_s for x in aligned.trips] == [x.delay_s for x in other.trips]
-    job = (14001, cell, B1, 45)
     h = engines.History(aligned, job)
+    engines._fast(permission, job, aligned, history=h)
     tr = ServiceTracker(recipient, forecast_mode="link_one")
-    h.match(job, tr)
+    h.match(job, tr, recipient)
     for wrong in ((14002, cell, B1, 45), (14001, cell, M1, None), (14001, cell, B1, 46),
                   (14001, (360, "sigma_45", .5, 1.), B1, 45)):
         with pytest.raises(ValueError):
-            h.match(wrong, tr)
+            h.match(wrong, tr, recipient)
     for wrong in (replace(other, config=replace(other.config, seed=14902)),
                   replace(other, trips=(replace(other.trips[0], depart_time=0), *other.trips[1:]))):
         with pytest.raises(ValueError):
-            engines.align(recipient, wrong, cell)
+            engines.align(recipient, wrong, job)
     tr.origin += 1
     with pytest.raises(ValueError):
-        h.match(job, tr)
+        h.match(job, tr, recipient)
 
 
 @pytest.mark.parametrize("cycle,now", [(0, 1), (-1, 13500)])
 def test_strict_donor_prefix_and_own_tokens(permission, cycle, now):
     cell = STRESS[1]
     tape = engines.generate(permission, "recipient", DRY[0], cell)
-    other = engines.align(tape, engines.generate(permission, "donor", 14901, cell), cell)
-    h = engines.History(other, (14001, cell, B1, 45))
+    job = (14001, cell, B1, 45)
+    other = engines.align(tape, engines.generate(permission, "donor", 14901, cell), job)
+    # Manually constructed prefix snapshots cannot certify a completed History.
+    h = _DonorTracker(other, "link_one")
     tracker = ServiceTracker(tape, forecast_mode="link_one")
     encode = Encoder(tracker)
     a = [t for t in tape.trips if t.line == "A_EB"][cycle]
@@ -311,32 +380,121 @@ def test_boundary_and_stopping():
         reducer.sequence(bad)
 
 
-def test_worker_reordering_and_crash():
+def _row(key):
+    return dict(key=key, manifest_sha256=PIN, passengers_sha256=PIN, visits_sha256=PIN,
+                history_sha256=None, checkpoint_sha256=None, W=key[1])
+
+
+def _interrupted_start(permission, path, job):
+    with Ledger(permission, path) as log:
+        log.append("start", job=job)
+
+
+def test_worker_reordering_and_crash(permission):
     jobs = [(d, STRESS[0], M0, None) for d in DRY]
     hashes = []
-    with TemporaryDirectory(dir=ART) as tmp:
-        for i, order in enumerate((jobs, jobs[::-1])):
-            path = Path(tmp)/str(i)
-            with Ledger(path, PIN, b"fixture") as log:
-                log.append("start", job=order[0])
-            with Ledger(path, PIN, b"fixture") as log:
+    for order in (jobs, jobs[::-1]):
+        with gate.development_path(permission) as path:
+            process = multiprocessing.get_context("fork").Process(
+                target=_interrupted_start, args=(permission, path, order[0]))
+            process.start()
+            process.join()
+            assert process.exitcode == 0
+            with Ledger(permission, path) as log:
                 log.recover()
+                assert log.infrastructure[0]["reason"] == "coordinator_terminated"
                 for job in order:
-                    row = dict(key=runner.bundle(job, ())[0], W=job[0])
+                    row = _row(runner.bundle(job, ())[0])
                     log.append("start", job=job)
                     log.append("result", job=job, rows=[row])
                     with pytest.raises(ValueError, match="conflict"):
                         log.append("result", job=job, rows=[dict(row, W=0)])
                 hashes.append(digest([log.rows[k] for k in sorted(log.rows)]))
                 log.append("complete")
-            with Ledger(path, PIN, b"fixture", readonly=True) as log:
+            with Ledger(permission, path, readonly=True) as log:
                 assert len(log.rows) == 2 and log.closed
             with path.open("ab") as f:
                 f.write(b"{")
             with pytest.raises(ValueError):
-                with Ledger(path, PIN, b"fixture"):
+                with Ledger(permission, path):
                     pass
     assert hashes[0] == hashes[1]
+
+
+def test_mixed_failure_both_completion_orders(permission):
+    jobs = [(DRY[0], STRESS[0], arm, None) for arm in (M0, O4)] + [
+        (DRY[1], STRESS[0], M0, None), (DRY[1], STRESS[0], O4, None)]
+    states = []
+    for order in ((0, 1), (1, 0)):
+        with gate.development_path(permission) as path:
+            with Ledger(permission, path) as log:
+                for job in jobs:
+                    log.append("start", job=job)
+                active = {}
+                for i in order:
+                    future = Future()
+                    future.set_exception(BrokenProcessPool() if i == 0 else ValueError("policy"))
+                    active[future] = jobs[i]
+                done, missing = Future(), Future()
+                done.set_result([_row(key) for key in runner.bundle(jobs[2], DRY)])
+                missing.cancel()
+                active.update({done: jobs[2], missing: jobs[3]})
+                with pytest.raises(ValueError, match="policy"):
+                    runner._drain(log, DRY, active)
+            with Ledger(permission, path) as log:
+                assert len(log.infrastructure) == len(log.faults) == 1
+                assert log.faults[0]["reason"] == "ValueError" and not log.retry_allowed
+                assert log.done == {jobs[2]} and len(log.rows) == 2 and not log.pending
+                with pytest.raises(ValueError, match="consumed"):
+                    log.recover()
+                states.append((log.head, log.faults, log.infrastructure, log.retry_allowed))
+    assert states[0] == states[1]
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_unresolved_requires_independent_loss(permission, verified):
+    jobs = [(d, STRESS[0], M0, None) for d in DRY]
+    with gate.development_path(permission) as path:
+        with Ledger(permission, path) as log:
+            active = {}
+            for i, job in enumerate(jobs):
+                log.append("start", job=job)
+                f = Future()
+                if i == 0 and verified:
+                    f.set_exception(BrokenProcessPool())
+                else:
+                    f.cancel()
+                active[f] = job
+            with pytest.raises(runner.WorkerLoss if verified else RuntimeError):
+                runner._drain(log, DRY, active)
+        with Ledger(permission, path) as log:
+            assert log.retry_allowed is verified
+            assert len(log.infrastructure if verified else log.faults) == 2
+
+
+def test_unknown_interruption_is_terminal(permission):
+    with gate.development_path(permission) as path:
+        _interrupted_start(permission, path, (DRY[0], STRESS[0], M0, None))
+        with Ledger(permission, path) as log:
+            with pytest.raises(RuntimeError, match="Unverified"):
+                log.recover()
+            assert not log.retry_allowed and not log.infrastructure
+
+
+def test_ledger_rejects_noncanonical_digests(permission):
+    job = (DRY[0], STRESS[0], M0, None)
+    with gate.development_path(permission) as path:
+        with Ledger(permission, path) as log:
+            log.append("start", job=job)
+            row = _row(runner.bundle(job, ())[0])
+            for value in ("?"*64, "A"*64, "0"*63, False):
+                with pytest.raises(ValueError, match="digest"):
+                    log.append("result", job=job, rows=[dict(row, visits_sha256=value)])
+                assert job in log.pending and not log.done
+        path.write_bytes(canonical(dict(strict(path.read_bytes()), mac="?"*64)) + b"\n")
+        with pytest.raises(ValueError, match="digest"):
+            with Ledger(permission, path):
+                pass
 
 
 def algebraic():
@@ -376,6 +534,20 @@ def test_full_synthetic_census_and_unsafe_fit():
     assert report["safety"]["54"]["veto"] and not report["safety"]["portfolio"]["veto"]
     assert report["primary"][0]["formal"]
     assert report["point_passes"] == len(SEEDS)-len(report["failures"])
+    # Matching donor and shuffle strings are insufficient evidence of a digest.
+    donor = next(k for k in rows if k[0] == "donor")
+    shuffle = ("shuffle", *donor[1:])
+    bad = {donor: rows[donor], shuffle: rows[shuffle], **rows}
+    for invalid in ("?"*64, "A"*64, "a"*63, "a"*64+"\n", 42):
+        for key in (donor, shuffle):
+            bad[key] = dict(rows[key], history_sha256=invalid)
+            with pytest.raises(ValueError):
+                runner.logical(bad[key])
+        with pytest.raises(audit_p5.AuditMismatch) as rejected:
+            audit_p5.reconcile(bad, days, False, m)
+        assert audit_p5.fault_metadata(rejected.value) == {"logical_key": donor}
+        with pytest.raises(audit_p5.AuditMismatch):
+            audit_p5.verify(bad, days, False, m, report)
     bad = dict(rows)
     first = ("genuine", 1, CELLS[0], B0, 50, "fast", None)
     bad[first] = dict(bad[first], core=dict(bad[first]["core"], completed=0))
@@ -384,8 +556,11 @@ def test_full_synthetic_census_and_unsafe_fit():
     audit_p5.check_markdown(report, markdown(report))
     native = next(k for k in rows if k[5] == "native")
     rows[native]["visits"] -= 1
-    with pytest.raises(ValueError):
+    with pytest.raises(audit_p5.AuditMismatch) as mismatch:
         audit_p5.reconcile(rows, days, False, m)
+    metadata = audit_p5.fault_metadata(mismatch.value)
+    assert metadata["logical_key"] == native
+    assert metadata["expected_sha256"] != metadata["actual_sha256"]
     rows[native]["visits"] += 1
     rows.pop(("genuine", 1, CELLS[0], B0, 50, "fast", None))
     with pytest.raises(ValueError, match="incomplete"):

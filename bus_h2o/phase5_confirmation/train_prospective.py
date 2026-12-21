@@ -11,8 +11,8 @@ import numpy as np
 import torch
 
 from bus_h2o.network_b_pilot1c import checks, trainer
-from . import student
-from .provenance import (ART, B0, B1, DIAG, MANIFEST, PACKAGE, PILOT, PIN, ROOT, SEEDS,
+from . import attestation, student
+from .provenance import (ART, B0, B1, DIAG, MANIFEST, MANIFEST_PIN, PACKAGE, PILOT, PIN, ROOT, SEEDS,
                          WEIGHTS, canonical, contract, digest, file_sha, require, runtime,
                          sources, strict, verify_inputs)
 
@@ -23,10 +23,17 @@ MODULE = "bus_h2o.phase5_confirmation.train_prospective"
 def inventory(expected, *, frozen=True):
     """Check every logical binding and byte before deserializing any tensor."""
     raw = MANIFEST.read_bytes()
-    require(sha256(raw).hexdigest() == expected, "external manifest digest")
+    require(sha256(raw).hexdigest() == expected == MANIFEST_PIN, "external manifest digest")
     m = strict(raw)
-    require(m["runner"] == sources(PACKAGE) and digest(m["runner"]) == m["runner_sha256"]
-            and m["inputs"]["contract_sha256"] == PIN, "runner or contract drift")
+    # The frozen map describes the code at selection. Only the preparation receipt
+    # can bind a later execution map to this exact checkpoint lineage.
+    receipt = attestation.verify(attestation.RECEIPT)
+    require(digest(m["runner"]) == m["runner_sha256"]
+            and receipt["manifest_sha256"] == expected
+            and receipt["runner_sources"] == sources(PACKAGE)
+            and digest(receipt["runner_sources"]) == receipt["runner_sha256"]
+            and receipt["contract_sha256"] == m["inputs"]["contract_sha256"] == PIN,
+            "runner or contract drift")
     require(canonical([(r["seed"], r["public"]) for r in m["training"]])
             == canonical(student.JOBS), "winner census")
     hashes, paths = set(), set()
@@ -54,7 +61,17 @@ def inventory(expected, *, frozen=True):
 
 def validated(expected, *, frozen=True):
     m = inventory(expected, frozen=frozen)
-    require(m["inputs"] == verify_inputs() and m["runtime"] == runtime(), "inventory drift")
+    current = runtime()
+    receipt = attestation.verify(attestation.RECEIPT)
+    require(m["inputs"] == verify_inputs() and receipt["runtime_sha256"] == digest(current)
+            and canonical(receipt["runtime"]) == canonical(current), "inventory drift")
+    # Retain every historical binding, with additional import paths and files allowed
+    # only in the independently checked execution inventory.
+    for name, old in m["runtime"].items():
+        value = current[name]
+        if name in ("imports", "binaries"):
+            value = {k: value[k] for k in old}
+        require(canonical(old) == canonical(value), "training environment drift")
     require(m["normalization"] == student.archives(), "normalization drift")
     require(checks.verify_training(MANIFEST) == m, "prospective encoder binding")
     return m

@@ -1,7 +1,6 @@
 """Stable report bytes, separate from attempt order, logs and runtime measurements."""
 
 from .provenance import digest
-from .reducer import ENDPOINTS, TESTS
 
 
 def number(x):
@@ -13,6 +12,7 @@ def estimate(v):
 
 
 def markdown(report):
+    from .reducer import ENDPOINTS, TESTS
     mini = report["mode"] == "development"
     n = report["native"]
     lines = ["# Phase 5 permitted-day verification" if mini else "# Phase 5 paired confirmation", "",
@@ -92,3 +92,22 @@ def markdown(report):
                          f"{x['onboard']} | {x['denials']} | {r['bus_hours']:.6f} | {r['peak_fleet']} | "
                          f"{r['service_failures']} |")
     return ("\n".join(lines)+"\n").encode()
+
+
+def terminal_failure(ledger):
+    """Emit only authenticated integrity metadata, never reduction output or exception text."""
+    from .provenance import canonical, require
+    require(ledger.faults and not ledger.retry_allowed, "missing terminal evidence")
+    faults = ledger.terminal_faults
+    integrity = dict(ledger.custody.identity, ledger_head_sha256=ledger.head,
+                     terminal_fault_count=len(faults), completed_jobs=len(ledger.done),
+                     pending_jobs=len(ledger.pending), logical_rows=len(ledger.rows),
+                     infrastructure_events=len(ledger.infrastructure))
+    report = dict(status="HOLD", outcome="TERMINAL_FAILURE", formal=False, deployment_veto=True,
+                  retry_allowed=False, faults=faults, integrity=integrity)
+    lines = ["# HOLD / TERMINAL_FAILURE", "", "Deployment is vetoed. No retry is permitted.", "",
+             "## Run integrity", ""]
+    lines.extend(f"- {k} `{v}`" for k, v in sorted(integrity.items()))
+    lines += ["", "## Terminal faults", ""]
+    lines.extend("- `" + canonical(fault).decode() + "`" for fault in faults)
+    return report, ("\n".join(lines) + "\n").encode()

@@ -1,9 +1,9 @@
 """Fixed Phase 5 dispatcher. The command line accepts a single mode and no overrides."""
 
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from itertools import product
+from itertools import islice, product
 import multiprocessing
 import os
 from pathlib import Path
@@ -11,8 +11,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import contract_gate as gate
-from .ledger import Ledger, logical
-from .provenance import ART, B1, PIN, canonical, digest, require
+from .ledger import Ledger, logical, sync_directory
+from .provenance import B1, PIN, canonical, digest, require
 
 
 def bundle(job, native_days):
@@ -49,48 +49,100 @@ def _initialize(permission):
 
 
 def _worker(job):
-    gate.check_job(_access, job)
-    from .engines import episode
-    return episode(_access, job)
+    try:
+        gate.check_job(_access, job)
+        from .engines import episode
+        return episode(_access, job)
+    except BrokenProcessPool:
+        # A policy exception with this name is not evidence that this pool lost a process.
+        raise RuntimeError("worker policy failure") from None
+    except Exception:
+        raise
+    except BaseException:
+        # A worker's SystemExit must not abort the coordinator's drain.
+        raise RuntimeError("worker aborted") from None
+
+
+class WorkerLoss(BrokenProcessPool):
+    """Raised only after journaling the entire failed batch."""
+
+
+def _drain(ledger, days, active):
+    """Resolve a bounded batch, including submit failures, before classifying missing outcomes."""
+    results, failures, lost, missing = {}, {}, [], []
+    for future, job in active.items():
+        if future.cancelled():
+            missing.append(job)
+            continue
+        try:
+            block = future.result()
+        except BrokenProcessPool:
+            lost.append(job)
+        except Exception as exc:
+            failures[job] = exc
+        else:
+            try:
+                expected = bundle(job, days[:10])
+                require(len(block) == len(expected) and {logical(r) for r in block} == set(expected),
+                        "bundle mismatch")
+                canonical(block)
+                results[job] = block
+            except Exception as exc:
+                failures[job] = exc
+
+    if missing and not lost and not failures:
+        failures.update((job, RuntimeError("unverified cancellation")) for job in missing)
+        missing.clear()
+
+    # Preserve terminal faults first. A loss never erases a completed sibling or permits a
+    # retry after a substantive failure, even across an interrupted coordinator restart.
+    for job in sorted(failures):
+        ledger.append("failure", job=job, reason=type(failures[job]).__name__)
+    for job in sorted(results):
+        ledger.append("result", job=job, rows=results[job])
+    for job in sorted(lost):
+        ledger.append("infrastructure", job=job, reason="BrokenProcessPool")
+    for job in sorted(missing):
+        if failures:
+            ledger.append("unresolved", job=job)
+        else:
+            ledger.append("infrastructure", job=job, reason="BrokenProcessPool")
+    if failures:
+        if ledger.mode == "dry_run":
+            raise failures[min(failures)]
+        raise RuntimeError("Policy or integrity failure. Attempt on hold") from None
+    if lost:
+        raise WorkerLoss("Verified worker loss. Resume against the same custody record")
 
 
 def dispatch(permission, ledger, days, jobs):
     gate.state(permission, ("execute", "dry_run"))
-    require(ledger.done | ledger.pending <= set(jobs), "unregistered retry")
+    require(ledger.permission is permission and ledger.done | set(ledger.pending) <= set(jobs),
+            "unregistered retry")
     ledger.recover()
-    queue = iter(job for job in jobs if job not in ledger.done)
-    # Only the coordinator writes. At most six logged assignments can be in flight.
+    queue = (job for job in jobs if job not in ledger.done)
     with ProcessPoolExecutor(max_workers=6, mp_context=multiprocessing.get_context("fork"),
                              initializer=_initialize, initargs=(permission,)) as pool:
-        active = {}
         while True:
-            while len(active) < 6:
-                job = next(queue, None)
-                if job is None:
-                    break
-                gate.check_job(permission, job)
-                ledger.append("start", job=job)
-                active[pool.submit(_worker, job)] = job
-            if not active:
+            batch = list(islice(queue, 6))
+            if not batch:
                 break
-            for future in wait(active, return_when=FIRST_COMPLETED).done:
-                job = active.pop(future)
+            for job in batch:
+                gate.check_job(permission, job)
+            active = {}
+            for job in batch:
+                ledger.append("start", job=job)
                 try:
-                    block = future.result()
-                    expected = bundle(job, days[:10])
-                    require(len(block) == len(expected) and {logical(r) for r in block} == set(expected),
-                            "bundle mismatch")
-                except BrokenProcessPool:
-                    ledger.append("infrastructure", job=job, reason="worker process lost")
-                    raise
+                    future = pool.submit(_worker, job)
                 except Exception as exc:
-                    ledger.append("failure", job=job, reason=type(exc).__name__)
-                    if gate.state(permission, ("execute", "dry_run"))[0] == "dry_run":
-                        raise
-                    raise RuntimeError("Policy or integrity failure. Attempt on hold") from None
-                ledger.append("result", job=job, rows=block)
-                if len(ledger.done) % 100 == 0 or len(ledger.done) == len(jobs):
-                    print(f"Validated {len(ledger.rows)} logical rows", flush=True)
+                    future = Future()
+                    future.set_exception(exc)
+                    active[future] = job
+                    break
+                active[future] = job
+            _drain(ledger, days, active)
+            if len(ledger.done) % 100 < len(batch) or len(ledger.done) == len(jobs):
+                print(f"Validated {len(ledger.rows)} logical rows", flush=True)
 
 
 def reconcile(permission, rows, days, mini):
@@ -102,18 +154,22 @@ def reconcile(permission, rows, days, mini):
     return m
 
 
-def reduce_and_verify(permission, rows):
+def reduce_and_verify(permission, rows, manifest=None):
     mode = gate.state(permission, ("dry_run", "report"))[0]
     from . import audit_p5, reducer
     from .engines import UNITS
     from .render import markdown
     days, cells, _ = gate.design(permission)
     mini = mode == "dry_run"
-    m = reconcile(permission, rows, days, mini)
+    m = manifest if manifest is not None else reconcile(permission, rows, days, mini)
     report = reducer.analyze(rows, days, cells, mini)
     report.update(units=UNITS, days=list(days), contract_sha256=PIN,
                   manifest_sha256=gate.state(permission, (mode,))[3],
                   records_sha256=digest([digest(rows[k]) for k in sorted(rows)]))
+    if mini:
+        from .attestation import verify
+        receipt = verify(gate.RECEIPT)
+        report.update({k: receipt[k] for k in ("runner_sha256", "runtime_sha256")})
     audit_p5.verify(rows, days, mini, m, report)
     content = markdown(report)
     audit_p5.check_markdown(report, content)
@@ -121,51 +177,87 @@ def reduce_and_verify(permission, rows):
 
 
 def dry_run(permission):
-    pin = gate.state(permission, ("dry_run",))[3]
+    gate.state(permission, ("dry_run",))
     days, _, jobs = plan(permission)
-    with TemporaryDirectory(dir=ART, prefix="development-") as directory:
-        path = Path(directory)/"ledger.jsonl"
-        with Ledger(path, pin, b"development-only") as ledger:
+    with gate.development_path(permission) as path:
+        with Ledger(permission, path) as ledger:
             dispatch(permission, ledger, days, jobs)
             reconcile(permission, ledger.rows, days, True)
             ledger.append("complete")
-        with Ledger(path, pin, b"development-only", readonly=True) as replay:
+        with Ledger(permission, path, readonly=True) as replay:
             require(replay.closed, "missing completion")
             return reduce_and_verify(permission, replay.rows)
 
 
+def _terminal(ledger, event, exc):
+    # Never serialize an exception message, traceback or the partial reduction.
+    from .audit_p5 import fault_metadata
+    ledger.append(event, reason=type(exc).__name__, **fault_metadata(exc))
+
+
+def _execute(permission, ledger, days, jobs):
+    try:
+        dispatch(permission, ledger, days, jobs)
+        reconcile(permission, ledger.rows, days, False)
+        ledger.append("complete")
+    except WorkerLoss:
+        raise
+    except Exception as exc:
+        if not ledger.faults:
+            _terminal(ledger, "reconciliation_fault", exc)
+        raise RuntimeError("Terminal execution failure. HOLD") from None
+
+
+def _publish(ledger, result, text):
+    from hashlib import sha256
+    location = ledger.path.parent
+    require(not os.path.lexists(location/"disclosure"), "already disclosed")
+    with TemporaryDirectory(dir=location) as temp:
+        stage = Path(temp)/"release"
+        stage.mkdir()
+        for name, content in (("report.json", canonical(result)), ("report.md", text)):
+            with (stage/name).open("xb") as out:
+                out.write(content)
+                out.flush()
+                os.fsync(out.fileno())
+        sync_directory(stage)
+        ledger.verify(full=True)
+        ledger.append("disclosure", report_sha256=digest(result), markdown_sha256=sha256(text).hexdigest())
+        ledger.verify()
+        os.rename(stage, location/"disclosure")
+        sync_directory(location)
+
+
+def _report(permission, ledger, days):
+    from .render import terminal_failure
+    require(not ledger.disclosed and (ledger.closed or ledger.faults), "no interim reporting")
+    if not ledger.faults:
+        phase = "reconciliation_fault"
+        try:
+            manifest = reconcile(permission, ledger.rows, days, False)
+            phase = "analysis_fault"
+            result, text = reduce_and_verify(permission, ledger.rows, manifest)
+        except Exception as exc:
+            _terminal(ledger, phase, exc)
+    if ledger.faults:
+        result, text = terminal_failure(ledger)
+    _publish(ledger, result, text)
+    if ledger.faults:
+        raise RuntimeError("HOLD / TERMINAL_FAILURE. Integrity disclosure recorded") from None
+
+
 def sealed(permission):
-    mode, release, key, _ = gate.state(permission, ("execute", "report"))
+    mode = gate.state(permission, ("execute", "report"))[0]
     days, _, jobs = plan(permission)
-    location = ART / "single_attempt"
-    require(location.resolve() == location, "indirect attempt")
-    if mode == "execute":
-        location.mkdir(exist_ok=True, mode=0o700)
-    path = location/"ledger.jsonl"
-    require(not path.is_symlink(), "indirect ledger")
-    with Ledger(path, digest(release), key, readonly=mode == "report") as ledger:
+    with gate.attempt(permission) as ledger:
         if mode == "execute":
-            dispatch(permission, ledger, days, jobs)
-            reconcile(permission, ledger.rows, days, False)
-            ledger.append("complete")
-            return
-        require(not (location/"disclosure").exists(), "already disclosed")
-        if ledger.faults:
-            result = dict(status="HOLD", failures=ledger.faults, deployment_veto=True, formal=False)
-            text = b"# Attempt on hold\n\nIncomplete policy or integrity evidence vetoes deployment.\n"
+            _execute(permission, ledger, days, jobs)
         else:
-            require(ledger.closed, "no interim reporting")
-            result, text = reduce_and_verify(permission, ledger.rows)
-        with TemporaryDirectory(dir=location) as temp:
-            stage = Path(temp)/"release"
-            stage.mkdir()
-            (stage/"report.json").write_bytes(canonical(result))
-            (stage/"report.md").write_bytes(text)
-            os.rename(stage, location/"disclosure")
+            _report(permission, ledger, days)
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in ("train", "dry_run", "execute", "report"):
+    if len(argv) != 1 or argv[0] not in ("dry_run", "execute", "report"):
         raise SystemExit("Expected exactly one mode without overrides")
     permission = gate.authorize(argv[0])
     if argv[0] == "dry_run":
@@ -178,7 +270,7 @@ def main(argv):
             with gate.DRY_REPORT.open("xb") as stream:
                 stream.write(content)
             attest(gate.DRY_RESULT, result)
-    elif argv[0] != "train":
+    else:
         sealed(permission)
 
 

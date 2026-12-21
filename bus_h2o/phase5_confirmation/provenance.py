@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 from hashlib import sha256
@@ -15,6 +16,7 @@ DIAG = PACKAGE / "diagnostics"
 ART = DIAG / "artifacts"
 WEIGHTS = ART / "checkpoints"
 MANIFEST = DIAG / "prospective_checkpoints_manifest.json"
+MANIFEST_PIN = "be95aa890b68f959190e4a039bebc2ab48638b366a3bb699d50f9c284638c655"
 PILOT = ROOT / "network_b_pilot1c/diagnostics/artifacts"
 CONTRACT = ROOT / "phase4_applicability/diagnostics/phase5_preregistration_contract.json"
 PIN = "7b5f762b43c8ce23c23af60e8bfceb9286291d879954c40c655e74a1cf4b466c"
@@ -53,6 +55,10 @@ def strict(raw):
 
 def digest(obj):
     return sha256(canonical(obj)).hexdigest()
+
+
+def is_sha256(value):
+    return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 def file_sha(path):
@@ -124,21 +130,35 @@ def runtime():
     import numpy as np
     import torch
     import scipy.linalg
+    import scipy.special
     import scipy.stats
     import libsumo
     import sumo
     import threadpoolctl
     torch.set_num_threads(1)
-    modules = (np, torch, scipy, libsumo, sumo, threadpoolctl)
+    # Both reducers use the Student t distribution via complementary tail methods.
+    special = scipy.special
+    require(special.stdtr is special._ufuncs.stdtr and special.stdtrit is special._ufuncs.stdtrit
+            and all(getattr(scipy.stats.t, name).__module__ == "scipy.stats._distn_infrastructure"
+                    and getattr(scipy.stats.t, "_" + name).__module__ == "scipy.stats._continuous_distns"
+                    for name in ("ppf", "isf", "cdf", "sf")),
+            "Student t implementation")
+    modules = (np, torch, scipy, libsumo, sumo, threadpoolctl, np.core._multiarray_umath,
+               torch._C, libsumo.libsumo, libsumo.libsumo._libsumo, scipy.linalg._fblas,
+               special, special._ufuncs, scipy.stats, scipy.stats._continuous_distns,
+               scipy.stats._distn_infrastructure)
+    if "scipy.special._ufuncs_cxx" in sys.modules:
+        modules += (sys.modules["scipy.special._ufuncs_cxx"],)
     paths = {m.__name__: str(Path(m.__file__).resolve()) for m in modules}
     versions = dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
                     torch=str(torch.__version__), libsumo=version("libsumo"),
                     sumo=libsumo.getVersion()[1].split()[-1])
     require(versions == dict(python="3.8.20", numpy="1.24.3", scipy="1.10.1", torch="2.4.1",
                              libsumo="1.25.0", sumo="1.25.0"), "runtime versions")
-    bins = [sys.executable, np.core._multiarray_umath.__file__, scipy.linalg._fblas.__file__,
-            torch._C.__file__, Path(torch.__file__).parent / "lib/libtorch_cpu.so",
-            libsumo.libsumo._libsumo.__file__]
+    distributions = {name: version(name) for name in ("numpy", "scipy", "torch", "libsumo")}
+    require(all(versions[name] == build for name, build in distributions.items()),
+            "distribution version drift")
+    bins = [sys.executable, *paths.values(), Path(torch.__file__).parent / "lib/libtorch_cpu.so"]
     for name in ("sumo", "netconvert"):
         binary = Path(sumo.SUMO_HOME) / "bin" / name
         require(subprocess.check_output([str(binary), "--version"]).splitlines()[0].split()[-1]
@@ -149,5 +169,6 @@ def runtime():
             and all(p["num_threads"] == 1 for p in pools) and torch.get_num_threads() == 1,
             "thread discipline")
     bins.extend(p["filepath"] for p in pools)
-    return dict(versions=versions, imports=paths, libraries=pools, torch_threads=1, blas_threads=1,
+    return dict(versions=versions, distributions=distributions, imports=paths, libraries=pools,
+                torch_threads=1, blas_threads=1,
                 binaries={str(Path(f).resolve()): file_sha(Path(f).resolve()) for f in bins})

@@ -8,9 +8,9 @@ from statistics import mean, stdev
 
 from scipy.stats import t
 
-from .contract_gate import B0, B1, CELLS, M0, M1, O4, REFS, SEEDS, STRESS, TREE
+from .contract_gate import B0, B1, CELLS, FITS, M0, M1, O4, REFS, SEEDS, STRESS, TREE
 from .ledger import logical
-from .provenance import canonical, require, strict
+from .provenance import canonical, digest, is_sha256, require, strict
 
 METRICS = ("Y_core", "Y_bg", "Y_all", "pooled_Y_all")
 FIELDS = ("entrants", "W", "V", "completed", "waiting", "onboard", "denials")
@@ -39,19 +39,71 @@ def expected(days, mini):
     return result
 
 
-def compare(a, b):
+class AuditMismatch(ValueError):
+    """Retain only a registered logical key and canonical mismatch digests."""
+
+    def __init__(self, reason, logical_key=None, expected_sha256=None, actual_sha256=None):
+        super().__init__(reason)
+        self.logical_key = logical_key
+        self.expected_sha256 = expected_sha256
+        self.actual_sha256 = actual_sha256
+
+
+def fault_metadata(exc):
+    """Never copy arbitrary exception text, values or partial reports into a disclosure."""
+    fields = {}
+    if type(exc) is AuditMismatch:
+        key = exc.logical_key
+        if type(key) is tuple and len(key) == 7:
+            role, day, cell, arm, fit, engine, donor = key
+            if (type(day) is int and type(cell) is tuple and cell in CELLS
+                    and (fit is None or type(fit) is int) and (arm, fit) in FITS
+                    and engine in ("native", "fast") and role in ("genuine", "shuffle", "donor")
+                    and (donor is None if role == "genuine" else type(donor) is int and donor == day+900)):
+                fields["logical_key"] = key
+        if is_sha256(exc.expected_sha256) and is_sha256(exc.actual_sha256):
+            fields.update(expected_sha256=exc.expected_sha256, actual_sha256=exc.actual_sha256)
+    return fields
+
+
+def _compare(a, b):
     if type(a) is float:
         require(type(b) is float and isfinite(b) and abs(a-b) <= 1e-9, "aggregate drift")
     elif isinstance(a, dict):
         require(a.keys() == b.keys(), "field mismatch")
         for k in a:
-            compare(a[k], b[k])
+            _compare(a[k], b[k])
     elif isinstance(a, list):
         require(len(a) == len(b), "length mismatch")
         for x, y in zip(a, b):
-            compare(x, y)
+            _compare(x, y)
     else:
         require(type(a) is type(b) and a == b, "exact value mismatch")
+
+
+def compare(a, b):
+    try:
+        _compare(a, b)
+    except (ValueError, TypeError, AttributeError) as exc:
+        # Hash the compared section, never expose the differing scalar.
+        raise AuditMismatch("analysis discrepancy", expected_sha256=digest(a),
+                            actual_sha256=digest(b)) from exc
+
+
+def _check_digests(obj):
+    if isinstance(obj, dict):
+        for name, value in obj.items():
+            if name in ("source_sha256", "archives", "helpers", "trees", "runner", "training_code",
+                        "binaries", "runner_sources"):
+                require(isinstance(value, dict) and value and all(is_sha256(v) for v in value.values()),
+                        "invalid inventory digest")
+            elif name == "sha256" or name.endswith(("_sha256", "_digest")):
+                require(is_sha256(value), "invalid audit digest")
+            else:
+                _check_digests(value)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _check_digests(item)
 
 
 def natural(x):
@@ -59,51 +111,74 @@ def natural(x):
 
 
 def reconcile(rows, days, mini, manifest):
-    require(rows.keys() == expected(days, mini), "incomplete logical keys")
+    keys = expected(days, mini)
+    if rows.keys() != keys:
+        raise AuditMismatch("incomplete logical keys", min(keys - rows.keys(), default=None))
+    _check_digests(manifest)
     weights = {(r["public"], r["seed"]): r["checkpoint"]["sha256"] for r in manifest["training"]}
     weights[TREE, None] = next(v for k, v in manifest["inputs"]["archives"].items()
                               if k.endswith("GBDT_MPC_student_L1_20.npz"))
     tapes, totals = {}, defaultdict(int)
     for key, r in rows.items():
-        role, d, c, a, fit, engine, donor = key
-        require(logical(r) == key and r["checkpoint_sha256"] == weights.get((a, fit)),
-                "model or key mismatch")
-        for field in ("manifest_sha256", "passengers_sha256", "visits_sha256"):
-            require(len(r[field]) == 64 and len(bytes.fromhex(r[field])) == 32, "trace digest")
-        ident = (donor if role == "donor" else d, c)
-        require(tapes.setdefault(ident, r["manifest_sha256"]) == r["manifest_sha256"], "unpaired tape")
-        if role == "shuffle":
-            h = rows["donor", d, c, a, fit, "fast", donor]["history_sha256"]
-            require(r["history_sha256"] == h and len(h) == 64, "unmatched donor")
-        if role == "genuine":
-            require(r["history_sha256"] is None, "unexpected donor")
-        if engine == "native":
-            fast = rows[role, d, c, a, fit, "fast", None]
-            require(canonical(dict(r, key=fast["key"])) == canonical(fast), "native discrepancy")
-        h, _, _, pressure = c
-        trips = 4 * (12600 // h)
-        require(all(natural(r[k]) for k in ("visits", "passengers", "opportunities",
-                                           "bus_seconds", "peak_fleet"))
-                and r["visits"] == trips * 10 and r["opportunities"] == trips * 4
-                and r["passengers"] == round(trips*40*pressure)
-                and 0 < r["peak_fleet"] <= trips and 0 < r["bus_seconds"] <= r["peak_fleet"]*14400
-                and canonical(r["failures"]) == canonical(dict(warnings=0, premature_departures=0,
-                                                                teleports=0, missed_alightings=0)),
-                "invalid service or truncated log")
-        for cohort, window in (("core", 7200), ("bg", 5400)):
-            x = r[cohort]
-            n = x["entrants"]
-            require(set(x) == set(FIELDS) and all(natural(v) for v in x.values())
-                    and n == round(4*(window//h)*40*pressure)
-                    and n == x["completed"]+x["waiting"]+x["onboard"]
-                    and x["W"] + x["V"] <= 14400*n, "cohort balance")
-            if engine == "fast":
-                totals[role, d, a, fit, cohort] += n
-        require(3*r["core"]["entrants"] == 4*r["bg"]["entrants"], "welfare weights")
+        try:
+            _check_row(key, r, rows, weights, tapes, totals)
+        except AuditMismatch:
+            raise
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            raise AuditMismatch("invalid evidence", key) from exc
     require(len(set(tapes.values())) == len(tapes) == (8 if mini else 3200), "traffic pairing")
     for key, n in totals.items():
         require(n == ({"core": 5120, "bg": 3840} if mini else
                       {"core": 32768, "bg": 24576})[key[-1]], "per-arm day census")
+
+
+def _check_row(key, r, rows, weights, tapes, totals):
+    role, d, c, a, fit, engine, donor = key
+    for field in ("manifest_sha256", "passengers_sha256", "visits_sha256"):
+        require(is_sha256(r[field]), "trace digest")
+    checkpoint = weights.get((a, fit))
+    if a in (B0, B1, TREE):
+        require(is_sha256(checkpoint) and is_sha256(r["checkpoint_sha256"]), "checkpoint digest")
+    if r["checkpoint_sha256"] != checkpoint:
+        raise AuditMismatch("model mismatch", key, checkpoint, r["checkpoint_sha256"])
+    if role == "genuine":
+        require(r["history_sha256"] is None, "unexpected donor")
+    else:
+        require(is_sha256(r["history_sha256"]), "history digest")
+        if role == "shuffle":
+            h = rows["donor", d, c, a, fit, "fast", donor]["history_sha256"]
+            if h != r["history_sha256"]:
+                raise AuditMismatch("unmatched donor", key, h, r["history_sha256"])
+    require(logical(r) == key, "logical key mismatch")
+    ident = (donor if role == "donor" else d, c)
+    tape = tapes.setdefault(ident, r["manifest_sha256"])
+    if tape != r["manifest_sha256"]:
+        raise AuditMismatch("unpaired tape", key, tape, r["manifest_sha256"])
+    if engine == "native":
+        fast = rows[role, d, c, a, fit, "fast", None]
+        native = dict(r, key=fast["key"])
+        if canonical(native) != canonical(fast):
+            raise AuditMismatch("native discrepancy", key, digest(fast), digest(native))
+    h, _, _, pressure = c
+    trips = 4 * (12600 // h)
+    require(all(natural(r[k]) for k in ("visits", "passengers", "opportunities",
+                                       "bus_seconds", "peak_fleet"))
+            and r["visits"] == trips * 10 and r["opportunities"] == trips * 4
+            and r["passengers"] == round(trips*40*pressure)
+            and 0 < r["peak_fleet"] <= trips and 0 < r["bus_seconds"] <= r["peak_fleet"]*14400
+            and canonical(r["failures"]) == canonical(dict(warnings=0, premature_departures=0,
+                                                            teleports=0, missed_alightings=0)),
+            "invalid service or truncated log")
+    for cohort, window in (("core", 7200), ("bg", 5400)):
+        x = r[cohort]
+        n = x["entrants"]
+        require(set(x) == set(FIELDS) and all(natural(v) for v in x.values())
+                and n == round(4*(window//h)*40*pressure)
+                and n == x["completed"]+x["waiting"]+x["onboard"]
+                and x["W"] + x["V"] <= 14400*n, "cohort balance")
+        if engine == "fast":
+            totals[role, d, a, fit, cohort] += n
+    require(3*r["core"]["entrants"] == 4*r["bg"]["entrants"], "welfare weights")
 
 
 def _summary(v, detailed=False):
@@ -126,6 +201,7 @@ def _summary(v, detailed=False):
 def verify(rows, days, mini, m, report):
     """Use scalar passenger sums and explicit reference duplication, without reducer imports."""
     reconcile(rows, days, mini, m)
+    _check_digests(report)
     cells = STRESS if mini else CELLS
     expected_native = dict(episodes=16, visits=17920, passengers=71680, opportunities=7168) if mini else dict(
         episodes=80, visits=89600, passengers=358400, opportunities=35840)
@@ -276,6 +352,7 @@ def verify(rows, days, mini, m, report):
 
 def check_markdown(report, content):
     from .render import markdown
+    _check_digests(report)
     clean = strict(canonical(report))
     require(content == markdown(clean) == markdown(dict(reversed(list(clean.items())))),
             "non-deterministic Markdown")

@@ -164,7 +164,9 @@ def retention_stats(accounts, fit, indices):
                 raw_ratio=(x-y)/gap if gap > 0 else None, common_ratio=(a-y)/gap if gap > 0 else None)
 
 
+@np.errstate(divide="raise", invalid="raise", over="raise")
 def analyze(rows, days, cells, mini=False):
+    """Propagate numerical failures to the coordinator before any report can be published."""
     accounts, y, operations, n = matrices(rows, days, cells)
     stress = [cells.index(c) for c in STRESS]
     groups = dict(Broad=list(range(len(cells))), Stressed=stress, H360=stress[:1], H600=stress[1:])

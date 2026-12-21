@@ -1,18 +1,21 @@
 """Inline service, matched-donor substitution and exact accrued clocks."""
 
-from dataclasses import replace
+from collections import Counter
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from random import Random
 from tempfile import TemporaryDirectory
+from typing import Optional
+import warnings
+from weakref import WeakKeyDictionary, ref
 
 from bus_h2o.network_b.fast_sim import FastSimulator
 from bus_h2o.network_b.sumo_runner import run_sumo_episode
-from bus_h2o.network_b_pilot1c import protocol as pilot
 from bus_h2o.network_b_pilot1c.model import Actor
 from bus_h2o.network_b_pilot1c.opponents import _DonorTracker
+from bus_h2o.network_b_pilot1c.protocol import CONTROL_STOPS, _PilotConfig, menu, own_skip6
 from bus_h2o.phase3_comparators import d1_mpc, fit_students
-from bus_h2o.route_a_control_screen.network_b_live import _premature, _visits
-from bus_h2o.route_a_control_screen.run_network_b_screen import stochastic_manifest
+from bus_h2o.route_a_control_screen.network_b_live import _premature
 
 from .contract_gate import B0, B1, M1, SENTINELS, STRESS, TREE, check_day, check_job, state
 from .provenance import ART, digest, require
@@ -28,52 +31,156 @@ UNITS = dict(W="integer passenger-seconds waiting from manifest departure",
              Y="generalized seconds per entrant", R="completed / entrants")
 
 
+@dataclass(frozen=True)
+class _HistoryBinding:
+    cell: tuple
+    generating_policy: str
+    fit_seed: Optional[int]
+    roster_digest: str
+    dispatch_phase: float
+    donor_manifest_digest: str
+    donor_day: int
+    unaligned_manifest_digest: str
+    recipient_manifest_digest: str
+
+
+@dataclass(frozen=True)
+class _Source:
+    permission: object
+    role: str
+    day: int
+    cell: tuple
+    manifest_digest: str
+    binding: Optional[_HistoryBinding] = None
+
+
+# The frozen manifest has no sigma field. Retain the actual generator arguments
+# by object identity without retaining the traffic or changing its serialization.
+_sources = {}
+# Only a completed, validated run through the actual policy factory can issue
+# a history fingerprint. A tracker supplied by a caller carries no such receipt.
+_recorded = WeakKeyDictionary()
+
+
+def _remember(tape, source):
+    key = id(tape)
+    _sources[key] = ref(tape, lambda _: _sources.pop(key, None)), source
+    return tape
+
+
+def _source(tape, role):
+    entry = _sources.get(id(tape))
+    require(entry is not None and entry[0]() is tape, "unissued traffic")
+    source = entry[1]
+    check_day(source.permission, role, source.day, source.cell)
+    require(source.role == role and source.day == tape.config.seed, "traffic role or day")
+    return source
+
+
+def stochastic_manifest(permission, role, day, cell):
+    check_day(permission, role, day, cell)
+    from bus_h2o.route_a_control_screen.run_network_b_screen import stochastic_manifest as draw
+    h, regime, rho, pressure = cell
+    config = _PilotConfig(seed=day, headway_s=h, rho=rho, pressure_multiplier=pressure,
+                          flexible_share=.7, generous_berth=False, signals=False)
+    # Frozen implementation draws once per sorted core launch, quantizes, then clips.
+    tape = draw(config, int(regime.split("_")[1]))
+    return _remember(tape, _Source(permission, role, day, cell, tape.sha256))
+
+
 def generate(permission, role, day, cell):
     check_day(permission, role, day, cell)
-    h, regime, rho, pressure = cell
-    config = pilot._PilotConfig(seed=day, headway_s=h, rho=rho, pressure_multiplier=pressure,
-                                flexible_share=.7, generous_berth=False, signals=False)
-    # Frozen implementation draws once per sorted core launch, quantizes, then clips.
-    return stochastic_manifest(config, int(regime.split("_")[1]))
+    return stochastic_manifest(permission, role, day, cell)
 
 
-def align(recipient, donor, cell):
+def _layout(permission, tape, cell, phase_day, role="recipient"):
+    check_day(permission, role, phase_day, cell)
+    h, _, rho, pressure = cell
+    config = tape.config
+    require((config.headway_s, config.rho, config.pressure_multiplier) == (h, rho, pressure),
+            "traffic regime")
+    origin = Random(phase_day).randrange(h // 2)
+    for t in tape.trips:
+        cycle = int(t.bus_id.rsplit("_", 1)[1])
+        require(t.depart_time == origin + cycle * h + (h // 2 if t.line[0] == "B" else 0),
+                "dispatch phase")
+    return digest([(t.bus_id, t.line, t.stops) for t in tape.trips]), origin
+
+
+def align(recipient, donor, job):
+    own, other = _source(recipient, "recipient"), _source(donor, "donor")
+    check_job(own.permission, job)
+    day, cell, arm, fit = job
+    require(own.permission is other.permission and other.binding is None and arm in (M1, B1)
+            and own.cell == other.cell == cell and own.day == day and other.day == day + 900
+            and recipient.sha256 == own.manifest_digest and donor.sha256 == other.manifest_digest,
+            "donor assignment or manifest")
     c, d = recipient.config, donor.config
-    require(d.seed == c.seed + 900 and replace(d, seed=c.seed) == c
-            and (c.headway_s, c.rho, c.pressure_multiplier) == (cell[0], cell[2], cell[3]),
-            "donor day or layout")
-    roster = [(t.bus_id, t.line, t.stops) for t in recipient.trips]
-    require(roster == [(t.bus_id, t.line, t.stops) for t in donor.trips], "donor roster")
-    for tape in (recipient, donor):
-        h = cell[0]
-        origin = Random(tape.config.seed).randrange(h // 2)
-        for t in tape.trips:
-            cycle = int(t.bus_id.rsplit("_", 1)[1])
-            require(t.depart_time == origin + cycle * h + (h // 2 if t.line[0] == "B" else 0),
-                    "dispatch phase")
-    return replace(donor, trips=tuple(replace(b, depart_time=a.depart_time)
-                                      for a, b in zip(recipient.trips, donor.trips)))
+    roster, phase = _layout(own.permission, recipient, cell, day)
+    require(replace(d, seed=c.seed) == c
+            and _layout(other.permission, donor, cell, other.day, "donor")[0] == roster,
+            "donor layout or roster")
+    aligned = replace(donor, trips=tuple(replace(b, depart_time=a.depart_time)
+                                         for a, b in zip(recipient.trips, donor.trips)))
+    require(_layout(own.permission, aligned, cell, day) == (roster, phase), "unaligned roster")
+    binding = _HistoryBinding(cell, arm, fit, roster, phase, aligned.sha256, other.day,
+                              other.manifest_digest, own.manifest_digest)
+    return _remember(aligned, replace(other, manifest_digest=binding.donor_manifest_digest,
+                                      binding=binding))
 
 
 class History(_DonorTracker):
     """Use the frozen strict bisect_left snapshot reader, never the Pilot donor policy."""
 
     def __init__(self, tape, job):
-        self.job = job
+        self._tape = tape
+        self._binding = _source(tape, "donor").binding
+        self._reader = None
         super().__init__(tape, "link_one")
+        self._check(job)
 
-    def match(self, job, tracker):
-        require(self.job == job and job[2] in (M1, B1) and self.config.seed == job[0] + 900
-                and tracker.config.seed == job[0] and self.origin == tracker.origin
-                and self.by_line == tracker.by_line, "unmatched placebo")
+    @property
+    def binding(self):
+        return self._binding
+
+    def _check(self, job):
+        source = _source(self._tape, "donor")
+        check_job(source.permission, job)
+        day, cell, arm, fit = job
+        b = self.binding
+        require(b is not None and b == source.binding and b.cell == source.cell == cell
+                and (arm, fit) == (b.generating_policy, b.fit_seed)
+                and self.config.seed == source.day == b.donor_day == day + 900
+                and self.origin == b.dispatch_phase
+                and _layout(source.permission, self._tape, cell, day) == (b.roster_digest, b.dispatch_phase)
+                and source.manifest_digest == b.donor_manifest_digest, "donor provenance")
+
+    def match(self, job, tracker, recipient):
+        self._reader = None
+        self._check(job)
+        own = _source(recipient, "recipient")
+        b = self.binding
+        require(self in _recorded and own.permission is _source(self._tape, "donor").permission
+                and own.cell == b.cell and self.forecast_mode == tracker.forecast_mode == "link_one"
+                and self.cross and tracker.cross
+                and own.day == tracker.config.seed == job[0] and self.origin == tracker.origin
+                and self.by_line == tracker.by_line
+                and replace(self.config, seed=own.day) == tracker.config
+                and _layout(own.permission, recipient, own.cell, own.day) == (b.roster_digest, b.dispatch_phase)
+                and recipient.sha256 == own.manifest_digest == b.recipient_manifest_digest
+                and self._tape.sha256 == b.donor_manifest_digest
+                and _recorded[self] == self.fingerprint(), "unmatched placebo")
+        self._reader = tracker
 
     def __call__(self, obs, tracker):
-        require(tracker.origin == self.origin and tracker.config.seed == self.job[0],
+        require(tracker is self._reader and tracker.origin == self.origin
+                and tracker.config.seed == self.binding.donor_day - 900,
                 "nonzero offset")
         return super().__call__(obs, tracker)
 
     def fingerprint(self):
-        return digest(dict(events={k: [(None if i == 0 else t, key, self.snapshots[key][slot])
+        return digest(dict(binding=asdict(self.binding),
+                           events={k: [(None if i == 0 else t, key, self.snapshots[key][slot])
                                        for i, (t, key, slot) in enumerate(v)]
                                    for k, v in self.timeline.items()},
                            departures=sorted(self.departures.items())))
@@ -86,18 +193,24 @@ def _models(permission):
     return m, {}
 
 
-def bind(permission, job, tracker, donor=None):
+def bind(permission, job, tracker, donor=None, tape=None):
     check_job(permission, job)
     day, cell, arm, seed = job
     require(tracker.forecast_mode == "link_one" and tracker.cross and tracker.config.native_merge_priority
             and tracker.config.seed == (day + 900 if isinstance(tracker, History) else day),
             "tracker binding")
+    if isinstance(tracker, History):
+        tracker._check(job)
+        require(tracker._tape is tape and donor is None and tracker not in _recorded
+                and all(len(events) == 1 for events in tracker.timeline.values()),
+                "substituted or reused history")
     if donor is not None:
-        donor.match(job, tracker)
+        require(type(donor) is History, "unverified donor")
+        donor.match(job, tracker, tape)
     if arm in d1_mpc.ARMS:
         return d1_mpc.make_policy(arm, tracker, donor=donor)
     if arm == "own_skip6":
-        return pilot.own_skip6
+        return own_skip6
     m, cache = _models(permission)
     if arm == TREE:
         if TREE not in cache:
@@ -124,38 +237,129 @@ def integer(x):
     return int(x)
 
 
+def _clock(value):
+    return type(value) in (float, int) and 0 <= value <= 14400 and value % 1 == 0
+
+
+def _counts(result, keys):
+    require(all(k in result and type(result[k]) is int and result[k] >= 0 for k in keys),
+            "missing or invalid counter")
+
+
+def _check_visits(tape, result):
+    # Both simulators emit independent decision and terminal streams in tick order.
+    routes = {trip.bus_id: trip.stops for trip in tape.trips}
+    terminals = result["terminal_log"]
+    require(len(routes) == len(tape.trips) and terminals.keys() == routes.keys()
+            and all(bus == row["bus_id"] for bus, row in terminals.items()), "terminal roster")
+    visits = {}
+    for terminal, stream in ((False, result["log"]), (True, terminals.values())):
+        previous = -1
+        for row in stream:
+            bus, index = row["bus_id"], row["stop_index"]
+            key = (bus, index)
+            require(bus in routes and type(index) is int and 0 <= index < len(routes[bus])
+                    and row["stop_id"] == routes[bus][index] and key not in visits
+                    and terminal == (index == len(routes[bus]) - 1), "invalid or duplicate visit")
+            arrival, now, depart = row["arrival_time"], row["decision_time"], row["departure_time"]
+            exchange = row["last_exchange"]
+            require(all(_clock(t) for t in (arrival, now, depart, row["hold"]))
+                    and previous <= now and arrival + 4 <= now <= depart
+                    and (exchange is None or _clock(exchange) and arrival <= exchange <= depart)
+                    and (terminal or row["time"] == now) and row["hold"] in menu(row),
+                    "invalid or unordered visit")
+            if index:
+                prior = visits.get((bus, index-1))
+                require(prior is not None and prior["departure_time"] <= arrival, "bus chronology")
+            previous = now
+            visits[key] = row
+    _counts(result, ("stop_visits",))
+    require(len(visits) == result["stop_visits"] == sum(map(len, routes.values())),
+            "truncated service log")
+    return visits
+
+
+_SERVICE = ("teleports", "missed_alightings", "warnings", "premature_departures")
+
+
+def _passenger_census(tape, result, *, sparse):
+    ids = {p.pid for p in tape.passengers}
+    boards, exits, denied = result["passenger_ledger"]
+    carriers = result["passenger_carrier"]
+    _counts(result, ("N_combined", "passenger_ids_reconciled", "waiting_combined",
+                     "onboard_combined", "completed_combined", "denials_combined"))
+    require(len(ids) == len(tape.passengers) == result["N_combined"] == result["passenger_ids_reconciled"],
+            "entrant census")
+    if sparse:
+        # Frozen engines emit only observed exchanges and a Counter of positive denials.
+        require(exits.keys() <= boards.keys() == carriers.keys() <= ids
+                and type(denied) is Counter and denied.keys() <= ids
+                and all(v is not None for m in (boards, exits, carriers) for v in m.values()),
+                "invalid sparse passenger IDs")
+    else:
+        require(boards.keys() == exits.keys() == carriers.keys() == denied.keys() == ids,
+                "passenger map census")
+    boarded = {p for p, t in boards.items() if t is not None}
+    completed = {p for p, t in exits.items() if t is not None}
+    require(completed <= boarded == {p for p, bus in carriers.items() if bus is not None}
+            and len(completed) == result["completed_combined"]
+            and len(ids - boarded) == result["waiting_combined"]
+            and len(boarded - completed) == result["onboard_combined"]
+            and all(type(n) is int and n >= int(sparse) for n in denied.values())
+            and sum(denied.values()) == result["denials_combined"], "passenger cardinality")
+    lines = {t.bus_id: t.line for t in tape.trips}
+    for p in tape.passengers:
+        if p.pid in boarded:
+            b = boards[p.pid]
+            e = exits[p.pid] if p.pid in completed else 14400
+            require(lines.get(carriers[p.pid]) in p.eligible_lines and _clock(b) and _clock(e)
+                    and p.depart_time <= b <= e, "passenger carrier or clock")
+    return ids
+
+
+def _handoff(tape, result):
+    """Validate frozen simulator records before expanding sparse event maps."""
+    _counts(result, _SERVICE[:-1])
+    require("premature_departures" not in result, "unexpected departure counter")
+    visits = _check_visits(tape, result)
+    ids = _passenger_census(tape, result, sparse=True)
+    premature = _premature(visits)
+    require(not premature and not any(result[k] for k in _SERVICE[:-1]), "unclean service")
+    boards, exits, denied = result["passenger_ledger"]
+    return dict(result, premature_departures=premature,
+                passenger_ledger=({p: boards.get(p) for p in ids}, {p: exits.get(p) for p in ids},
+                                  {p: denied[p] for p in ids}),
+                passenger_carrier={p: result["passenger_carrier"].get(p) for p in ids})
+
+
 def evidence(tape, result):
     """Rebuild passenger accounts from individual clocks. Include unserved passengers."""
-    visits = _visits(result)
-    require(set(visits) == {(t.bus_id, i) for t in tape.trips for i in range(len(t.stops))},
-            "truncated service log")
-    failures = {k: integer(result.get(k, 0)) for k in ("teleports", "missed_alightings", "warnings")}
-    failures["premature_departures"] = _premature(visits)
-    require(not any(failures.values()) and result["passenger_ids_reconciled"] == len(tape.passengers)
+    _counts(result, _SERVICE)
+    visits = _check_visits(tape, result)
+    _passenger_census(tape, result, sparse=False)
+    failures = {k: result[k] for k in _SERVICE}
+    require(not any(failures.values()) and failures["premature_departures"] == _premature(visits)
             and result["manifest_sha256"] == tape.sha256, "unclean handoff")
-    # Simultaneous decisions are unordered across buses. Each bus must have ordered visits.
+    # Only simultaneous decisions can need a bus-ID tie break.
     ordered = sorted(visits.values(), key=lambda r: (r["decision_time"], r["bus_id"], r["stop_index"]))
-    for r in ordered:
-        require(r["hold"] in pilot.menu(r) and r["arrival_time"] <= r["decision_time"]
-                <= r["departure_time"], "invalid visit")
     people = []
     accounts = {k: dict.fromkeys(("W", "V", "entrants", "completed", "waiting", "onboard",
                                   "denials"), 0) for k in ("core", "bg")}
     boards, exits, denied = result["passenger_ledger"]
     carriers = result["passenger_carrier"]
-    require(boards.keys() == carriers.keys() and exits.keys() <= boards.keys(), "carrier census")
     for p in tape.passengers:
         pid = p.pid
         cohort = accounts["core" if p.cohort_tag == "core" else "bg"]
-        b, e = integer(boards.get(pid, 14400)), integer(exits.get(pid, 14400))
-        n = integer(denied[pid])
-        require(p.depart_time <= b <= e <= 14400, "passenger clocks")
+        boarded, completed = boards[pid] is not None, exits[pid] is not None
+        b = integer(boards[pid]) if boarded else 14400
+        e = integer(exits[pid]) if completed else 14400
+        n = denied[pid]
         cohort["W"] += b - integer(p.depart_time)
         cohort["V"] += e - b
         cohort["entrants"] += 1
-        cohort["completed" if pid in exits else "onboard" if pid in boards else "waiting"] += 1
+        cohort["completed" if completed else "onboard" if boarded else "waiting"] += 1
         cohort["denials"] += n
-        people.append((pid, carriers.get(pid), b if pid in boards else None, e if pid in exits else None, n))
+        people.append((pid, carriers[pid], b if boarded else None, e if completed else None, n))
     for key, a in accounts.items():
         tag = "core" if key == "core" else "background"
         n = a["entrants"]
@@ -167,36 +371,53 @@ def evidence(tape, result):
              for r in ordered]
     seconds = round(result["bus_hours"] * 3600)
     require(result["bus_hours"] == seconds / 3600, "bus clock")
-    return dict(accounts, manifest_sha256=tape.sha256, bus_seconds=seconds,
+    return dict(accounts, manifest_sha256=result["manifest_sha256"], bus_seconds=seconds,
                 peak_fleet=integer(result["peak_active_vehicles"]), failures=failures,
                 passengers=len(people), visits=len(ordered),
-                opportunities=sum(v["stop_index"] in pilot.CONTROL_STOPS for v in ordered),
+                opportunities=sum(v["stop_index"] in CONTROL_STOPS for v in ordered),
                 visits_sha256=digest(trace), passengers_sha256=digest(people))
 
 
 def _fast(permission, job, tape, history=None, donor=None):
     check_job(permission, job)
+    source = _source(tape, "recipient" if history is None else "donor")
+    require(source.permission is permission and source.cell == job[1]
+            and source.day == job[0] + (900 if history is not None else 0)
+            and (history is None or type(history) is History), "fast assignment")
     sim = FastSimulator(tape, forecast_mode="link_one")
     if history is not None:
         sim.tracker = history
-    result = sim.run(bind(permission, job, sim.tracker, donor))
+    policy = bind(permission, job, sim.tracker, donor, tape)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = sim.run(policy)
+    require({"warnings", "passenger_ledger", "passenger_carrier"}.isdisjoint(result),
+            "ambiguous fast service evidence")
+    result["warnings"] = len(caught)
     result["passenger_ledger"] = sim.boarded, sim.alighted, sim.denials
     result["passenger_carrier"] = sim.carrier
-    return evidence(tape, result)
+    record = evidence(tape, _handoff(tape, result))
+    require(record["manifest_sha256"] == source.manifest_digest, "substituted manifest")
+    if history is not None:
+        history._check(job)
+        _recorded[history] = history.fingerprint()
+    return record
 
 
 def _native(permission, job, tape):
     check_job(permission, job)
     day, cell, arm, fit = job
+    source = _source(tape, "recipient")
     require((arm, fit) in SENTINELS and cell in STRESS and day % 1000 <= 10
-            and tape.config.seed == day, "native assignment")
+            and tape.config.seed == day and source.permission is permission and source.cell == cell,
+            "native assignment")
     with TemporaryDirectory(dir=ART, prefix="inline-") as directory:
         result = run_sumo_episode(tape, None, directory, forecast_mode="link_one",
                                   include_passenger_ledger=True,
                                   policy_factory=lambda tr: bind(permission, job, tr))
         require(result["version"] == "SUMO 1.25.0" and result["peak_berth_occupancy"] == 1
                 and "warnings" in result, "native audit")
-        return evidence(tape, result)
+        return evidence(tape, _handoff(tape, result))
 
 
 def episode(permission, job):
@@ -217,7 +438,7 @@ def episode(permission, job):
         require(native == fast, "inline parity failure")
         add("genuine", "native", native)
     if arm in (M1, B1):
-        other = align(tape, generate(permission, "donor", day + 900, cell), cell)
+        other = align(tape, generate(permission, "donor", day + 900, cell), job)
         history = History(other, job)
         donor = _fast(permission, job, other, history=history)
         fingerprint = history.fingerprint()
