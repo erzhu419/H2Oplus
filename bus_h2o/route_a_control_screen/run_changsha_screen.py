@@ -122,7 +122,7 @@ def _trips(times):
 class ScreenEnv(AllLinesSimEnv):
     """Run stock v2 buses with a scheduler omitting unused RL outputs."""
 
-    def reset_day(self, cell, plan, cap, continued, observe):
+    def reset_day(self, cell, plan, cap, continued, observe, *, scenario=None):
         seed, scale, shock = cell
         self.demand_scale = scale
         self._observation_speed_seed = seed
@@ -135,6 +135,10 @@ class ScreenEnv(AllLinesSimEnv):
         # This worker can switch days, demand, shocks and even service horizons.
         self._scenario_journeys = None
         self.background_seed = seed + 100000
+        if scenario is not None:
+            self.demand_seed, core = scenario
+            self.background_seed = self.demand_seed + 100000
+            self._scenario_journeys = self._prepare_journeys(core)
         self.tail_trip_ids = frozenset(frozen_tail_launches() if continued else ())
         self.expected_trip_ids = frozenset(plan.launches) | self.tail_trip_ids
         self.prior = load_prior(continuation=continued)
@@ -332,13 +336,13 @@ def engine():
                          network_xml=str(path.parent / 'network_data/a_sorted_busline_edge.xml'))
 
 
-def start(cell, plan=BASE, cap=None, continued=True, observe=False):
+def start(cell, plan=BASE, cap=None, continued=True, observe=False, *, scenario=None):
     env = engine()
     if not gc.isenabled():
         gc.collect()
     random.seed(cell[0])
     np.random.seed(cell[0])
-    env.reset_day(cell, plan, cap, continued, observe)
+    env.reset_day(cell, plan, cap, continued, observe, scenario=scenario)
     return env
 
 
@@ -371,11 +375,19 @@ def score(env, fleet=True):
     return result
 
 
-def planned(env, arm, table, votes=None):
+def remaining_hold(mask, trip):
+    """Preview the integer trip account without debiting the actuator."""
+    if mask.max_trip_hold_s is None:
+        return 60
+    return max(0, min(60, math.floor(mask.max_trip_hold_s - mask.spent[trip])))
+
+
+def planned(env, arm, table, votes=None, *, cap_inside_opt=False):
     actions = {}
     for key, bus in env.state.items():
         b = base(bus)
         visit = key[0], int(bus.trip_id), int(bus.last_station.station_id)
+        limit = remaining_hold(env.resource_mask, f'{key[0]}_{bus.trip_id+1}') if cap_inside_opt else 60
         if env.continuation and env.clock >= 18000:
             hold = b
         elif arm == A0:
@@ -384,22 +396,41 @@ def planned(env, arm, table, votes=None):
             rate = env._eligible_arrival_rate(env.line_map[key[0]], bus.last_station, env.clock)
             active = causal_60_active(env.clock, bus.forward_bus_present, bus.backward_bus_present,
                                       rate, len(bus.passengers), bus.capacity)
-            if active and votes is not None:
+            if active and votes is not None and limit == 60:
                 votes.add(visit)
             hold = 60 if active else b
         else:
             hold = max(b, table.get(visit, 0))
-        actions[key] = hold
+        actions[key] = min(hold, limit) if cap_inside_opt else hold
     return actions
 
 
-def baseline_job(job):
+def fit_budget(cap_inside_opt, max_trip_hold_s):
+    if not cap_inside_opt:
+        return None
+    if not math.isfinite(max_trip_hold_s) or max_trip_hold_s < 0:
+        raise ValueError("finite nonnegative trip budget required for capped fitting")
+    return float(max_trip_hold_s)
+
+
+def audit_budget(env, row):
+    mask = env.resource_mask
+    peak = max(mask.spent.values(), default=0)
+    if mask.projection_count or peak > mask.max_trip_hold_s:
+        raise RuntimeError('infeasible proposal in capped optimization')
+    row.update(max_spent=peak, projections=mask.projection_count)
+
+
+def baseline_job(job, *, cap_inside_opt=False, max_trip_hold_s=180.0):
     cell, plan, arm, table = job
-    env = start(cell, plan)
+    env = start(cell, plan, fit_budget(cap_inside_opt, max_trip_hold_s))
     votes = set()
     while not env.done:
-        env.advance(planned(env, arm, table, votes))
-    return score(env, False), sorted(votes)
+        env.advance(planned(env, arm, table, votes, cap_inside_opt=cap_inside_opt))
+    row = score(env, False)
+    if cap_inside_opt:
+        audit_budget(env, row)
+    return row, sorted(votes)
 
 
 def guarded(rows, refs):
@@ -414,24 +445,38 @@ def summarize(rows):
 def select(candidates, refs):
     scores = {k: dict(**summarize(v), eligible=guarded(v, refs), by_cell=[r['Y'] for r in v])
               for k, v in candidates.items()}
+    for key, rows in candidates.items():
+        if 'max_spent' in rows[0]:
+            scores[key].update(max_spent=max(r['max_spent'] for r in rows),
+                               projections=sum(r['projections'] for r in rows))
     return min((k for k in scores if scores[k]['eligible']), key=lambda k: scores[k]['Y']), scores
 
 
-def timetable(pool):
+def fit_directory(cap_inside_opt, max_trip_hold_s):
+    cap = fit_budget(cap_inside_opt, max_trip_hold_s)
+    if cap is None:
+        return ART
+    return ROOT.parent / 'phase3_changsha_bridge' / 'artifacts' / f'cap{int(cap) if cap.is_integer() else repr(cap)}'
+
+
+def timetable(pool, *, cap_inside_opt=False, max_trip_hold_s=180.0):
+    directory = fit_directory(cap_inside_opt, max_trip_hold_s)
+    directory.mkdir(parents=True, exist_ok=True)
+    run = partial(baseline_job, cap_inside_opt=cap_inside_opt, max_trip_hold_s=max_trip_hold_s)
     candidates = plans()
     jobs = [(cell, plan, A1, EMPTY) for cell in DESIGN for plan in candidates.values()]
-    results = list(pool.map(baseline_job, jobs))
+    results = list(pool.map(run, jobs))
     costs = {k: [r[0] for r in results[i::len(candidates)]] for i, k in enumerate(candidates)}
     name, scores = select(costs, costs['(0, 0)'])
     print('Timetable', name, scores[name], flush=True)
-    write(ART / 's_star_v2.json', dict(selected=name, scores=scores, design=DESIGN,
+    write(directory / 's_star_v2.json', dict(selected=name, scores=scores, design=DESIGN,
           timetable_sha256=candidates[name].sha256, provenance=candidates[name].provenance,
           prior=load_prior(continuation=True).sha256, tail=tails()))
     return candidates[name]
 
 
-def selected_plan():
-    data = json.loads((ART / 's_star_v2.json').read_text())
+def selected_plan(directory=ART):
+    data = json.loads((directory / 's_star_v2.json').read_text())
     plan = plans()[data['selected']]
     assert plan.sha256 == data['timetable_sha256']
     return plan
@@ -448,23 +493,44 @@ def unpack(payload):
     return table
 
 
-def freeze(pool):
-    plans_by_name = dict(s_0=BASE, s_star=selected_plan())
+def feasible_floors(cells, budget, support=None):
+    """Select full feasible cells by support then stop order within each trip."""
+    if budget is None:
+        return cells
+    counts = support or Counter()
+    used, chosen = Counter(), {}
+    for key in sorted(cells, key=lambda k: (-counts[k], k)):
+        ticks = math.ceil(cells[key])
+        if used[key[:2]] + ticks <= budget:
+            chosen[key] = cells[key]
+            used[key[:2]] += ticks
+    return chosen
+
+
+def freeze(pool, *, cap_inside_opt=False, max_trip_hold_s=180.0):
+    directory = fit_directory(cap_inside_opt, max_trip_hold_s)
+    cap = fit_budget(cap_inside_opt, max_trip_hold_s)
+    run = partial(baseline_job, cap_inside_opt=cap_inside_opt, max_trip_hold_s=max_trip_hold_s)
+    plans_by_name = dict(s_0=BASE, s_star=selected_plan(directory))
     common = dict(training_seeds=TRAIN, route_a_service_v2=True, continuation=True,
                   common_tail=tails(), intervention_end=18000, prior=load_prior(continuation=True).sha256,
                   calibration_sha256={file: sha256((pc._calibration_path() / file).read_bytes()).hexdigest()
                                       for file in ('simulator_journeys_v1.json',
                                                    'observation_speed_profiles_v7_v1.npz',
                                                    'segment_runtime_calibration_v7_v4.json')})
-    path = ART / 's_star_v2.json'
+    if cap_inside_opt:
+        common.update(cap_inside_opt=True, max_trip_hold_s=cap,
+                      voting_rule='full feasible activations, highest support then earliest stop')
+    path = directory / 's_star_v2.json'
     write(path, dict(json.loads(path.read_text()), **{'contract': common}))
     votes, fixed, options = {}, {}, {}
-    runs = pool.map(baseline_job, [((s, 1., 'none'), plan, A2, EMPTY)
+    runs = pool.map(run, [((s, 1., 'none'), plan, A2, EMPTY)
                                    for plan in plans_by_name.values() for s in TRAIN])
     for name, plan in plans_by_name.items():
         blocks = [next(runs) for s in TRAIN]
         counts = Counter(tuple(k) for _, active in blocks for k in active)
-        table = FixedFloorTable({k: 60 for k, n in counts.items() if n * 2 >= len(TRAIN)}, dict(
+        cells = {k: 60 for k, n in counts.items() if n * 2 >= len(TRAIN)}
+        table = FixedFloorTable(feasible_floors(cells, cap, counts), dict(
             common, timetable_sha256=plan.sha256, method='A2_causal_h_H_60_closed_loop',
             design='nominal, no shock, one vote per key per day, absent counts zero, ties qualify',
             votes=[[*k, n] for k, n in sorted(counts.items())], training_runs=[
@@ -472,10 +538,14 @@ def freeze(pool):
         votes[name] = pack(table)
         options[name] = overlays(plan, table)
         print(name, 'voting cells', len(table), flush=True)
-    write(ART / 'F_closed_v2.json', votes)
+        if cap_inside_opt:
+            for key, candidate in options[name].items():
+                if key not in ('zero', 'vote'):
+                    options[name][key] = FixedFloorTable(feasible_floors(candidate, cap))
+    write(directory / 'F_closed_v2.json', votes)
     jobs = [(cell, plan, P, table) for name, plan in plans_by_name.items()
             for cell in DESIGN for table in options[name].values()]
-    results = iter(pool.map(baseline_job, jobs))
+    results = iter(pool.map(run, jobs))
     for name, plan in plans_by_name.items():
         scores = defaultdict(list)
         for _ in DESIGN:
@@ -486,7 +556,7 @@ def freeze(pool):
         fixed[name] = pack(FixedFloorTable(options[name][best], dict(
             common, design=DESIGN, scores=audit, selected=best, method='low_dim_overlay',
             timetable_sha256=plan.sha256, vote_sha256=options[name]['vote'].sha256)))
-    write(ART / 'P_s_v2.json', fixed)
+    write(directory / 'P_s_v2.json', fixed)
 
 
 def setup():
@@ -497,11 +567,11 @@ def setup():
 
 
 
-def frozen():
-    p = json.loads((ART / 'P_s_v2.json').read_text())
-    f = json.loads((ART / 'F_closed_v2.json').read_text())
+def frozen(directory=ART):
+    p = json.loads((directory / 'P_s_v2.json').read_text())
+    f = json.loads((directory / 'F_closed_v2.json').read_text())
     result = {}
-    for name, plan in [('s_0', BASE), ('s_star', selected_plan())]:
+    for name, plan in [('s_0', BASE), ('s_star', selected_plan(directory))]:
         result[name] = (plan, unpack(f[name]), unpack(p[name]))
         for table in result[name][1:]:
             if table.provenance['timetable_sha256'] != plan.sha256:
@@ -530,7 +600,7 @@ FIT = tuple(zip(TRAIN, (.75, .75, 1., 1., 1.25, 1.25),
 AUDIT = ((1800, 8), (900, 16), (1800, 16))
 
 
-def actor_job(job):
+def actor_job(job, *, cap_inside_opt=False):
     from .rolling_mpc import RollingMPC
     from .linear_rule import Linear
     from .features import X
@@ -555,7 +625,7 @@ def actor_job(job):
     increments = seconds = 0
     while not env.done:
         if base_arm or (continued and env.clock >= 18000):
-            actions = planned(env, kind if base_arm else A1, table)
+            actions = planned(env, kind if base_arm else A1, table, cap_inside_opt=cap_inside_opt)
         else:
             actions = {}
             for key, bus in env.state.items():
@@ -585,6 +655,9 @@ def actor_job(job):
                                 for h, b in AUDIT]
         env.advance(actions)
     row = score(env, collect)
+    if cap_inside_opt:
+        audit_budget(env, row)
+        row['fallbacks'] = 0 if base_arm or linear else mpc.fallbacks
     if collect:
         for item in env.resource_mask.log:
             extra = math.ceil(item['projected_hold']) - math.ceil(item['feasible_baseline'])
@@ -625,26 +698,38 @@ def train_linear(pool):
     return result
 
 
+# Wall-clock preemption on a shared host must not choose a different action
+# in an offline refit. Keep the historical 100 ms limit in the default path.
+REFIT_TIMEOUT_MS = 60000.
 MPC_GRID = (*product((0., 5., 15.), (2, 4, 6), (0,)),
             *product((0.,), (8, 10, 12), (0,)), *product((0.,), (0,), (3600, 5400, 7200)))
 
 
-def train_mpc(pool, configs=MPC_GRID):
+def train_mpc(pool, configs=MPC_GRID, *, cap_inside_opt=False, max_trip_hold_s=180.0):
     """Select on six training days only, with the same grid and masks per twin."""
-    plan, _, table = frozen()['s_star']
+    directory = fit_directory(cap_inside_opt, max_trip_hold_s)
+    plan, _, table = frozen(directory)['s_star']
     twins = ('L0_MPC', 'L_MPC')
-    cases = list(product((None, 180), FIT))
-    controls = list(pool.map(actor_job, [
+    configs = tuple(configs)
+    budgets = (max_trip_hold_s,) if cap_inside_opt else (None, 180)
+    cases = list(product(budgets, FIT))
+    run = partial(actor_job, cap_inside_opt=cap_inside_opt)
+    controls = list(pool.map(run, [
         (cell, plan, table, cap, True, P, None, False) for cap, cell in cases]))
     result = dict(prices={}, reserves={}, reserves_s={}, mpc_search={})
     for arm in twins:
         scores = []
+        jobs = []
         for price, reserve, reserve_s in configs:
             config = dict(live=arm == 'L_MPC', price=price, reserve=reserve, reserve_s=reserve_s)
-            rows = list(pool.map(actor_job, [
-                (cell, plan, table, cap, True, 'mpc', config, False) for cap, cell in cases]))
+            if cap_inside_opt:
+                config['timeout_ms'] = REFIT_TIMEOUT_MS
+            jobs.extend((cell, plan, table, cap, True, 'mpc', config, False) for cap, cell in cases)
+        results = iter(pool.map(run, jobs))
+        for price, reserve, reserve_s in configs:
+            rows = [next(results) for _ in cases]
             guard = []
-            for cap, demand in product((None, 180), DEMANDS):
+            for cap, demand in product(budgets, DEMANDS):
                 ids = [i for i, (c, cell) in enumerate(cases) if cap == c and cell[1] == demand]
                 delta = {k: mean(rows[i][k] - controls[i][k] for i in ids)
                          for k in ('Y', 'interior', 'background', 'R24', 'Rfinal')}
@@ -652,6 +737,12 @@ def train_mpc(pool, configs=MPC_GRID):
             excess = max([0.] + [g[k] - 5 for g in guard for k in ('background', 'interior')])
             scores.append(dict(price=price, reserve=reserve, reserve_s=reserve_s, excess=excess,
                                guard=guard, **summarize(rows)))
+            if cap_inside_opt:
+                scores[-1].update(max_spent=max(r['max_spent'] for r in rows),
+                                  projections=sum(r['projections'] for r in rows),
+                                  fallbacks=sum(r['fallbacks'] for r in rows))
+                if scores[-1]['fallbacks']:
+                    raise RuntimeError('MPC fallback in offline capped fit')
             print('MPC train', arm, price, reserve, reserve_s, scores[-1]['Y'], excess, flush=True)
         selected = min(scores, key=lambda r: (r['excess'], r['Y']))
         result['prices'][arm] = selected['price']
@@ -1349,15 +1440,24 @@ def markdown(output, fitted):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--workers', type=int, default=10)
+    parser.add_argument('--workers', type=int, choices=range(1, 7), default=4)
     parser.add_argument('--resume', action='store_true',
                         help='Continue a partial JSON checkpoint from this design and frozen fit.')
     parser.add_argument('--compile-dir', type=Path,
                         help='Use the optional fused Cython transition built outside the source tree.')
+    parser.add_argument('--cap-inside-opt', action='store_true',
+                        help='Run the isolated cap-aware timetable, floor and MPC fit only.')
+    parser.add_argument('--max-trip-hold-s', type=float, default=180.0)
     args = parser.parse_args()
     if args.compile_dir:
         from .rolling_mpc import enable_compiled_stage
         enable_compiled_stage(args.compile_dir)
+    if args.cap_inside_opt:
+        from bus_h2o.phase3_changsha_bridge.changsha_cap180_refit import refit
+        if args.resume:
+            parser.error('the isolated cap fit always starts from the training design')
+        refit(args.workers, args.max_trip_hold_s)
+        return
     path = OUTPUT.with_suffix('.json')
     OUTPUT.parent.mkdir(exist_ok=True)
     setup()
