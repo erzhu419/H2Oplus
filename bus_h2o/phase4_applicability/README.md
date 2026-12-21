@@ -88,3 +88,60 @@ lower and upper 95% limits. For `ledger`, use `protocol.fields` and, only at
 pressure 1.4, `protocol.overload_suffix`. The original 14,400-second clock
 remains the cutoff for accrued outcomes. Recovery starts after that cutoff
 with an unchanged passenger roster and ends at 19,800 seconds.
+
+## Stage 4.3 mechanism and forecast experiments
+
+The [report](diagnostics/panel4b_4c_report.md) and
+[ledger and estimates](diagnostics/panel4b_4c_report.json) cover the two new
+development panels. The [Phase 5 contract](diagnostics/phase5_preregistration_contract.json)
+records a sealed design. Its writer reads metadata and hashes files. It has no
+confirmation runner. The future fits and independent release remain pending.
+
+Use the pinned environment and Stage 4.2 inputs, including the complete
+Panel 4A cache. Run these commands in sequence from the repository root.
+
+~~~bash
+export PATH=/home/erzhu419/anaconda3/envs/LSTM-RL/bin:$PATH
+export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 LIBSUMO_AS_TRACI=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export PYTEST_ADDOPTS="-p no:cacheprovider"
+export TMPDIR="$PWD/bus_h2o/phase4_applicability/diagnostics/artifacts"
+mkdir -p "$TMPDIR"
+python -m bus_h2o.phase4_applicability.panel4b --workers 8
+python -m bus_h2o.phase4_applicability.panel4c --workers 8
+python -m bus_h2o.phase4_applicability.preregister_p5
+python -m bus_h2o.phase4_applicability.report_panel4b_4c
+python -m bus_h2o.phase4_applicability.audit_panel4b_4c --cache --native
+python -m pytest -q bus_h2o/phase4_applicability/
+git diff --check
+~~~
+
+The two runners verify Pilot training before loading any checkpoint and
+resume checksummed per-controller rows under ignored artifacts. Every
+development tape uses a fresh day or its one-to-one matched donor. Panel 4C
+uses the archived Stage 4.1 regressions. The eight sensor regimes share a
+physical manifest. The clean telemetry replay checks the earlier integer
+welfare ledger before adding forecast scores.
+
+**Native domain limitation.** The 13,824 two-berth occupancy checks found
+27 arrivals queued at a full pair across 25 recipient and two donor runs.
+SUMO 1.25.0 admitted at most two buses in all 27 replays. All actions agreed,
+but 16 replays differed on visit or passenger records. The largest absolute
+core cost difference was 0.04594 seconds per entrant. Treat the intermediate
+two-berth estimates as fast-simulator results. The primary interaction uses
+only one and four berths. See the [native case table](diagnostics/panel4b_4c_report.md#native-checks-at-the-two-berth-boundary).
+
+The standalone audit without flags reads the shipped reports and source
+files. It recomputes statistics from compressed integer columns and error
+totals and independently checks the interaction intervals, mechanism
+ledgers, physical moments and sensor summaries. The optional flags verify
+local archive and cache bytes and repeat the native checks for arrivals
+queued behind two occupied spaces. The contract writer preserves its
+timestamp and fails on drift. Any subsequent change to a locked Python
+source requires a new prospective contract review.
+
+Use the report module's decode function on the B or C entry under evidence
+to recover ordered day-cell records. Each record contains a header and rows
+in the corresponding protocol.designs order. The protocol lists the column
+names. Labels ending in @42, @43 or @44 identify an individual fit. The
+unsuffixed learned policy averages all three inside each day-cell.
