@@ -195,6 +195,55 @@ def test_passenger_service_windows_and_drain(handoff):
                                 completed_combined=result["completed_combined"]-1))
 
 
+@pytest.mark.parametrize("index,later,earlier,times", [
+    (0, "p0000004", "p0000002", (211, 209)),
+    (1, "p0000001", "p0000003", (1002, 944)),
+], ids=["boarding", "alighting"])
+def test_opposing_passenger_clock_shifts(handoff, index, later, earlier, times):
+    tape, raw, full = handoff
+    people = {p.pid: p for p in tape.passengers}
+    assert people[later].cohort_tag == people[earlier].cohort_tag
+    stops = {(v["bus_id"], v["stop_id"]): v for v in engines._check_visits(tape, raw).values()}
+    for result, validate in ((raw, engines._handoff), (full, engines.evidence)):
+        maps = list(result["passenger_ledger"])
+        clocks = maps[index] = maps[index].copy()
+        assert (clocks[later], clocks[earlier]) == times
+        clocks[later] += 1
+        clocks[earlier] -= 1
+        # The two changes cancel in both cohort accounts and remain inside each service window.
+        assert clocks[later] + clocks[earlier] == sum(times)
+        for pid in (later, earlier):
+            person = people[pid]
+            visit = stops[result["passenger_carrier"][pid], (person.origin_stop, person.dest_stop)[index]]
+            assert visit["arrival_time"] <= clocks[pid] <= visit["departure_time"]
+            if pid == later:
+                assert visit["last_exchange"] == clocks[pid] - 1
+                assert visit["departure_time"] == clocks[pid] + 2
+        with pytest.raises(ValueError, match="last exchange mismatch"):
+            validate(tape, dict(result, passenger_ledger=tuple(maps)))
+
+
+def test_empty_visits_and_terminal_clearance(handoff):
+    tape, raw, full = handoff
+    for result, validate in ((raw, engines._handoff), (full, engines.evidence)):
+        log = result["log"].copy()
+        i = next(i for i, v in enumerate(log) if v["last_exchange"] is None)
+        log[i] = dict(log[i], last_exchange=log[i]["arrival_time"])
+        with pytest.raises(ValueError, match="last exchange mismatch"):
+            validate(tape, dict(result, log=log))
+
+        terminals = result["terminal_log"].copy()
+        visit = next(v for v in terminals.values() if v["last_exchange"] is not None
+                     and v["decision_time"] < v["departure_time"])
+        assert visit["departure_time"] == visit["last_exchange"] + 3
+        terminals[visit["bus_id"]] = dict(visit, last_exchange=None)
+        with pytest.raises(ValueError, match="last exchange mismatch"):
+            validate(tape, dict(result, terminal_log=terminals))
+        terminals[visit["bus_id"]] = dict(visit, departure_time=visit["last_exchange"] + 2)
+        with pytest.raises(ValueError, match="exchange clearance"):
+            validate(tape, dict(result, terminal_log=terminals))
+
+
 def test_permitted_contract_episode_view(handoff):
     tape, raw, full = handoff
     row = engines.evidence(tape, full)

@@ -66,7 +66,7 @@ def markdown(report):
             else:
                 means = report["fits"][k]["means"]
             lines.append(f"| {k} | {', '.join(map(number, means))} | {_status(block['veto'])} | "
-                         f"{block['strict_core']} |")
+                         f"{'yes' if block['strict_core'] else 'no'} |")
         lines += ["", "| Test | Median | Range | Worst fits |", "|---|---|---|---|"]
         for name, v in zip(TESTS, report["fit_summary"]):
             lines.append(f"| {name} | {number(v['median'])} | {number(v['minimum'])} to "

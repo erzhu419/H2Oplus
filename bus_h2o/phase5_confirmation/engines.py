@@ -337,6 +337,7 @@ def _passenger_census(tape, result, *, sparse, visits):
     lines = {t.bus_id: t.line for t in tape.trips}
     stops = {(bus, v["stop_id"]): v for (bus, _), v in visits.items()}
     require(len(stops) == len(visits), "ambiguous stop visit")
+    last = {}
     for p in tape.passengers:
         if p.pid in boarded:
             bus, b, e = carriers[p.pid], boards[p.pid], exits[p.pid]
@@ -347,6 +348,15 @@ def _passenger_census(tape, result, *, sparse, visits):
                     and origin["arrival_time"] <= b <= origin["departure_time"]
                     and dest["arrival_time"] <= e <= dest["departure_time"],
                     "passenger outside carrier service window")
+            for visit, clock in ((origin, b), (dest, e)):
+                key = bus, visit["stop_index"]
+                last[key] = max(last.get(key, -1), clock)
+    # Both engines apply the same clearance to terminal alightings.
+    for key, visit in visits.items():
+        exchange = last.get(key)
+        require(visit["last_exchange"] == exchange, "passenger last exchange mismatch")
+        require(exchange is None or visit["departure_time"] >= exchange + 3,
+                "incomplete passenger exchange clearance")
     return ids
 
 

@@ -238,6 +238,17 @@ def _publish(ledger, result, text):
     require(not ledger.staged and not os.path.lexists(location/"disclosure"), "already disclosed")
     ledger.verify(full=True)
     stage = location/".disclosure_stage"
+    if os.path.lexists(stage):
+        # A pre-marker interruption may leave partial files. Inspect the entire
+        # directory before discarding anything, then rebuild from verified inputs.
+        require(not stage.is_symlink() and stage.is_dir(), "invalid unjournaled disclosure directory")
+        entries = list(stage.iterdir())
+        require(all(p.name in {"report.json", "report.md"} and not p.is_symlink() and p.is_file()
+                    for p in entries), "invalid unjournaled disclosure entry")
+        for entry in entries:
+            entry.unlink()
+        stage.rmdir()
+        sync_directory(location)
     stage.mkdir(mode=0o700)
     for name, content in (("report.json", canonical(result)), ("report.md", text)):
         with (stage/name).open("xb") as out:

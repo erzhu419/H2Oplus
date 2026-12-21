@@ -2,7 +2,7 @@
 
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import subprocess
@@ -373,15 +373,134 @@ def test_submit_failure_recorded_before_draining_existing_futures(sandbox, devel
         assert log.faults == [dict(event="failure", job=bad, reason="BrokenProcessPool")]
 
 
-@pytest.mark.parametrize("after_rename", [False, True])
-def test_report_recovers_exact_staged_bytes_once(sandbox, development, monkeypatch, after_rename):
+@pytest.fixture(scope="module")
+def clean_confirmation():
+    from .render import markdown
+    from .test_phase5_confirmation import _synthetic_report
+    report = _synthetic_report(mini=False, unsafe=False)[-1]
+    assert report["mode"] == "confirmation" and not report["deployment_veto"]
+    text = markdown(report)
+    audit_p5.check_markdown(report, text)
+    return report, text
+
+
+@pytest.fixture(params=["COMPLETE", "TERMINAL_FAILURE"])
+def disclosure(sandbox, monkeypatch, request):
+    from .render import terminal_failure
     with sandbox.open() as log:
-        log.append("complete")
+        if request.param == "TERMINAL_FAILURE":
+            job = _jobs()[0]
+            log.append("start", job=job)
+            log.append("failure", job=job, reason="PolicyPairError")
+            result, text = terminal_failure(log)
+        else:
+            log.append("complete")
+            result, text = request.getfixturevalue("clean_confirmation")
+            monkeypatch.setattr(runner, "reconcile", lambda *a: {})
+            monkeypatch.setattr(runner, "reduce_and_verify", lambda *a: (result, text))
     sandbox.mode = "report"
-    stage = sandbox.path.parent/".disclosure_stage"
-    published = sandbox.path.parent/"disclosure"
-    result, text = dict(fixture=[1, 2.5]), b"# Fixture\n"
-    expected = {"report.json": canonical(result), "report.md": text}
+    return SimpleNamespace(stage=sandbox.path.parent/".disclosure_stage",
+                           published=sandbox.path.parent/"disclosure", status=request.param,
+                           expected={"report.json": canonical(result), "report.md": text})
+
+
+def _disclose_once(sandbox, development, disclosure):
+    with sandbox.open() as log:
+        with pytest.raises(RuntimeError, match="TERMINAL_FAILURE") if log.faults else nullcontext():
+            runner._report(development, log, gate.DRY)
+        assert log.disclosed and not log.retry_allowed
+        log.verify(full=True)
+        with pytest.raises(ValueError, match="no interim reporting"):
+            runner._report(development, log, gate.DRY)
+    assert not os.path.lexists(disclosure.stage)
+    assert {p.name: p.read_bytes() for p in disclosure.published.iterdir()} == disclosure.expected
+    final = strict(sandbox.custody.read_bytes())
+    assert final["status"] == "DISCLOSED"
+    records = [strict(line) for line in sandbox.path.read_bytes().splitlines()]
+    initial = ["consume", "complete"] if disclosure.status == "COMPLETE" else ["consume", "start", "failure"]
+    assert [r["event"] for r in records] == initial + ["disclosure_staged", "disclosure"]
+    for name, field in (("report.json", "report_sha256"), ("report.md", "markdown_sha256")):
+        assert records[-1][field] == records[-2][field] == final[field] == file_sha(disclosure.published/name)
+    with pytest.raises(ValueError, match="consumed attempt"):
+        with sandbox.open():
+            pass
+
+
+@pytest.mark.parametrize("failure", ["write_md", "sync_stage", "sync_location"])
+def test_report_recovers_before_staging_marker(sandbox, development, monkeypatch, disclosure, failure):
+    stage, location = disclosure.stage, sandbox.path.parent
+    original_open, sync = Path.open, runner.sync_directory
+    before = strict(sandbox.custody.read_bytes())
+    assert before["status"] == disclosure.status
+
+    @contextmanager
+    def interrupt_open(path, *args, **kwargs):
+        with original_open(path, *args, **kwargs) as stream:
+            def partial_write(data):
+                stream.write(data[:3])
+                raise OSError("write_md")
+            yield SimpleNamespace(write=partial_write) if path == stage/"report.md" else stream
+
+    def interrupt_sync(path):
+        if path == (stage if failure == "sync_stage" else location):
+            raise OSError(failure)
+        sync(path)
+
+    with sandbox.open() as log:
+        with monkeypatch.context() as guard:
+            if failure == "write_md":
+                guard.setattr(Path, "open", interrupt_open)
+            else:
+                guard.setattr(runner, "sync_directory", interrupt_sync)
+            with pytest.raises(OSError, match=failure):
+                runner._report(development, log, gate.DRY)
+        assert not log.staged and not log.disclosed
+        log.verify(full=True)
+    assert strict(sandbox.custody.read_bytes()) == before
+    assert not os.path.lexists(disclosure.published)
+    leftover = dict(disclosure.expected)
+    if failure == "write_md":
+        leftover["report.md"] = leftover["report.md"][:3]
+    assert {p.name: p.read_bytes() for p in stage.iterdir()} == leftover
+
+    synced = []
+
+    def observe_sync(path):
+        synced.append((path, stage.exists()))
+        sync(path)
+
+    monkeypatch.setattr(runner, "sync_directory", observe_sync)
+    _disclose_once(sandbox, development, disclosure)
+    assert synced == [(location, False), (stage, True), (location, True), (location, False)]
+
+
+@pytest.mark.parametrize("invalid", ["stage_symlink", "file_symlink", "directory", "unknown", "published"])
+def test_report_rejects_unsafe_unjournaled_stage(sandbox, development, disclosure, invalid):
+    stage = disclosure.stage
+    target = stage.with_name("other") if invalid == "stage_symlink" else stage
+    target.mkdir()
+    (target/"report.json").write_bytes(b"preserve")
+    if invalid == "stage_symlink":
+        stage.symlink_to(target)
+    elif invalid == "file_symlink":
+        (stage/"report.md").symlink_to(target/"report.json")
+    elif invalid == "directory":
+        (stage/"report.md").mkdir()
+    elif invalid == "unknown":
+        (stage/"unknown").touch()
+    else:
+        disclosure.published.mkdir()
+    with sandbox.open() as log:
+        with pytest.raises(ValueError, match="invalid unjournaled|already disclosed"):
+            runner._report(development, log, gate.DRY)
+        assert not log.staged and not log.disclosed
+        log.verify(full=True)
+    assert (target/"report.json").read_bytes() == b"preserve"
+
+
+@pytest.mark.parametrize("after_rename", [False, True])
+def test_report_recovers_exact_staged_bytes_once(sandbox, development, monkeypatch, disclosure, after_rename):
+    stage, published, expected = disclosure.stage, disclosure.published, disclosure.expected
     rename = os.rename
 
     def interrupt(source, destination):
@@ -390,8 +509,6 @@ def test_report_recovers_exact_staged_bytes_once(sandbox, development, monkeypat
             rename(source, destination)
         raise OSError("interrupted rename")
 
-    monkeypatch.setattr(runner, "reconcile", lambda *a: {})
-    monkeypatch.setattr(runner, "reduce_and_verify", lambda *a: (result, text))
     with sandbox.open() as log:
         with monkeypatch.context() as guard:
             guard.setattr(os, "rename", interrupt)
@@ -411,6 +528,25 @@ def test_report_recovers_exact_staged_bytes_once(sandbox, development, monkeypat
         pytest.fail("recovery must use the original bytes")
 
     monkeypatch.setattr(runner, "_prepare_disclosure", forbid)
+    moved = directory.with_name("original")
+    directory.rename(moved)
+    with sandbox.open() as log:
+        with pytest.raises(ValueError, match="missing or ambiguous disclosure"):
+            runner._report(development, log, gate.DRY)
+    directory.symlink_to(moved)
+    with sandbox.open() as log:
+        with pytest.raises(ValueError, match="invalid disclosure directory"):
+            runner._report(development, log, gate.DRY)
+    assert strict(sandbox.custody.read_bytes()) == record
+    directory.unlink()
+    moved.rename(directory)
+    other = stage if after_rename else published
+    other.mkdir()
+    with sandbox.open() as log:
+        with pytest.raises(ValueError, match="missing or ambiguous disclosure"):
+            runner._report(development, log, gate.DRY)
+    assert strict(sandbox.custody.read_bytes()) == record
+    other.rmdir()
     for name in expected:
         (directory/name).write_bytes(expected[name] + b" ")
         with sandbox.open() as log:
@@ -418,20 +554,10 @@ def test_report_recovers_exact_staged_bytes_once(sandbox, development, monkeypat
                 runner._report(development, log, gate.DRY)
         assert strict(sandbox.custody.read_bytes()) == record
         (directory/name).write_bytes(expected[name])
-    with sandbox.open() as log:
-        runner._report(development, log, gate.DRY)
-        assert log.disclosed and not log.retry_allowed
-        log.verify(full=True)
-    assert not stage.exists() and {p.name: p.read_bytes() for p in published.iterdir()} == expected
+    _disclose_once(sandbox, development, disclosure)
     final = strict(sandbox.custody.read_bytes())
-    assert final["status"] == "DISCLOSED"
-    records = [strict(line) for line in sandbox.path.read_bytes().splitlines()]
-    assert [r["event"] for r in records] == ["consume", "complete", "disclosure_staged", "disclosure"]
-    for name, field in (("report.json", "report_sha256"), ("report.md", "markdown_sha256")):
-        assert records[-1][field] == records[-2][field] == record[field] == final[field] == file_sha(published/name)
-    with pytest.raises(ValueError, match="consumed attempt"):
-        with sandbox.open():
-            pass
+    for field in ("report_sha256", "markdown_sha256"):
+        assert final[field] == record[field]
 
 
 def test_freeze_and_cli_are_permanently_retired(monkeypatch):

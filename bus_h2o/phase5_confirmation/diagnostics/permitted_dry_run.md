@@ -1,6 +1,6 @@
 # Phase 5 permitted-day verification
 
-Scientific JSON SHA-256 `f431da3a3c558880a3a034af32c167e3e6354f81bda9151a6f2b04a3b803ba4a`
+Scientific JSON SHA-256 `0366110241e5c9f15d3f8a1d23d0a2746a50dd918bbf7dcb032d6525835443ec`
 
 Contract SHA-256 `7b5f762b43c8ce23c23af60e8bfceb9286291d879954c40c655e74a1cf4b466c`
 

@@ -1,6 +1,6 @@
 """Independent scalar reconstruction from a complete set of integer episode records."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from contextvars import ContextVar
 from functools import lru_cache
 from fractions import Fraction
@@ -9,6 +9,7 @@ from statistics import mean, stdev
 
 from scipy.stats import t
 
+from . import attestation
 from .contract_gate import B0, B1, CELLS, FITS, M0, M1, O4, REFS, SEEDS, STRESS, TREE
 from .ledger import logical
 from .provenance import MANIFEST_PIN, PIN, canonical, digest, is_sha256, require, strict
@@ -21,6 +22,7 @@ DEVELOPMENT_FIELDS = {"runner_sha256", "runtime_sha256"}
 CONFIRMATION_FIELDS = {"primary", "companions", "safety", "scalar_checks", "deployment_veto",
                        "retention", "fits", "point_passes", "failures", "fit_summary"}
 SCREENS = ("portfolio", *map(str, SEEDS))
+RETENTION_GROUPS = ("Stressed", "H360", "H600")
 # Independent of the renderer and the reducer's labels.
 CORE_TESTS = ("A(M0−M1)", "A(B0−B1)", "1+A(M1−B1)", "A(O4−B1)", "S(M0−M1)",
               "S(B0−B1−0.8M)", "S(M0−B1−0.8M)")
@@ -83,11 +85,11 @@ def _compare(a, b):
     if type(a) is float:
         require(type(b) is float and isfinite(b) and abs(a-b) <= 1e-9, "aggregate drift")
     elif isinstance(a, dict):
-        require(a.keys() == b.keys(), "field mismatch")
+        require(type(b) is dict and a.keys() == b.keys(), "field mismatch")
         for k in a:
             _compare(a[k], b[k])
     elif isinstance(a, list):
-        require(len(a) == len(b), "length mismatch")
+        require(type(b) is list and len(a) == len(b), "length mismatch")
         for x, y in zip(a, b):
             _compare(x, y)
     else:
@@ -250,10 +252,29 @@ def verify(rows, days, mini, m, report):
     _verified_report.set(digest(report))
 
 
+def _confirmation_census(report):
+    """Check the enclosing maps before comparing their individual scientific results."""
+    require(set(report["companions"]) == set(METRICS) - {"Y_core"}, "companion coverage")
+    require(set(report["fits"]) == set(map(str, SEEDS))
+            and type(report["fit_summary"]) is list and len(report["fit_summary"]) == 7,
+            "fit coverage")
+    require(set(report["retention"]) == set(SCREENS), "retention coverage")
+    require(set(report["safety"]) == {*SCREENS, "overall_veto"}, "safety coverage")
+    for key in SCREENS:
+        require(set(report["retention"][key]) == set(RETENTION_GROUPS), "retention group coverage")
+        require(set(report["safety"][key]) == {"rows", "strict_core", "veto", "worst_harm", "worst_loss"},
+                "safety field coverage")
+
+
 def _verify(rows, days, mini, m, report):
     """Reconstruct from scalar passenger sums without importing the reducer."""
     _scope(report, mini)
     require(report["days"] == list(days), "report day sequence")
+    if mini:
+        signed = attestation.verify(attestation.RECEIPT)
+        require(all(report[k] == signed[k] for k in DEVELOPMENT_FIELDS), "development provenance")
+    else:
+        _confirmation_census(report)
     reconcile(rows, days, mini, m)
     require(report["records_sha256"] == digest([digest(rows[k]) for k in sorted(rows)]),
             "report records digest")
@@ -349,7 +370,6 @@ def _verify(rows, days, mini, m, report):
             compare(row, actual)
 
     checks, veto, failures, points = 0, False, [], []
-    require(set(report["safety"]) == {*SCREENS, "overall_veto"}, "safety coverage")
     for key in SCREENS:
         seeds = SEEDS if key == "portfolio" else [int(key)]
         block = report["safety"][key]
@@ -388,7 +408,7 @@ def _verify(rows, days, mini, m, report):
             points.append(values)
             if not passed:
                 failures.append(key)
-        for g in ("Stressed", "H360", "H600"):
+        for g in RETENTION_GROUPS:
             a, b, x, y = [mean(daily(n, g, "Y_core")) for n in (M0, M1, B0+suf, B1+suf)]
             delta = a-b
             compare(dict(denominator=float(delta), sign=int(delta > 0)-int(delta < 0),
@@ -422,10 +442,21 @@ def _table(lines, header):
     return rows
 
 
+def _number(value):
+    return "undefined" if value is None else format(value, ".9g")
+
+
 def _confirmation_sections(report, lines):
     require(lines.count("## Ordered core tests") == 1, "missing ordered tests")
     tests = _table(lines, "| Test | Mean and marginal 95% interval | p | Adjusted p | Status |")
-    require(tuple(row[0] for row in tests) == CORE_TESTS, "ordered test sequence")
+    expected_tests = []
+    for name, row in zip(CORE_TESTS, report["primary"]):
+        status = "exploratory" if row["exploratory"] else "passed" if row["formal"] else "failed"
+        if row["constant"]:
+            status += ", audit constant days"
+        interval = "{mean:.6f} [{lower:.6f}, {upper:.6f}]".format_map(row)
+        expected_tests.append((name, interval, _number(row["p"]), _number(row["adjusted_p"]), status))
+    require(tests == expected_tests, "ordered test sequence or values")
     safety = report["safety"]
     require(set(safety) == {*SCREENS, "overall_veto"}, "safety coverage")
     veto = any(safety[k]["veto"] for k in SCREENS)
@@ -434,13 +465,20 @@ def _confirmation_sections(report, lines):
             and [s for s in lines if s.startswith("Deployment status ")]
             == [f"Deployment status **{decision}**"], "deployment status")
     fits = _table(lines, "| Fit | Seven means in order | Veto | Zero loss in every core comparison |")
-    expected = {k: "VETO" if safety[k]["veto"] else "CLEAR" for k in SCREENS}
-    require(len(fits) == len(expected) and {row[0]: row[2] for row in fits} == expected,
-            "fit safety status")
     rows = _table(lines, "| Vetoed fit | Cell | Reference | Cohort | Harm s | Loss pp |")
-    vetoes = Counter((k, str(r["cell"]), r["reference"], r["cohort"])
-                     for k in SCREENS for r in safety[k]["rows"] if r["harm_veto"] or r["completion_veto"])
-    require(Counter(row[:4] for row in rows) == vetoes
+    expected_fits, vetoes = [], []
+    for key in sorted(SCREENS):
+        block = safety[key]
+        means = ([r["mean"] for r in report["primary"]] if key == "portfolio"
+                 else report["fits"][key]["means"])
+        expected_fits.append((key, ", ".join(map(_number, means)), "VETO" if block["veto"] else "CLEAR",
+                              "yes" if block["strict_core"] else "no"))
+        for r in block["rows"]:
+            if r["harm_veto"] or r["completion_veto"]:
+                vetoes.append((key, str(r["cell"]), r["reference"], r["cohort"],
+                               _number(r["harm_s"]), _number(r["comp_loss_pp"])))
+    require(fits == expected_fits, "fit safety values")
+    require(rows == vetoes
             and {row[0] for row in rows} == {k for k in SCREENS if safety[k]["veto"]},
             "missing or changed veto rows")
 
