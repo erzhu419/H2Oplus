@@ -14,6 +14,7 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 import torch
 
 from . import protocol
+from .checks import bind_training, verify_training
 from .offline_data import archives
 from .opponents import tune_penalties
 from .trainer import ARTIFACTS, load_policies, train_replicates
@@ -48,7 +49,7 @@ def main():
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     saved = ARTIFACTS / "training.json"
     if args.evaluate_only:
-        fit = json.loads(saved.read_text())
+        fit = verify_training(saved)
         if [t["seed"] for t in fit["training"]] != args.seeds:
             parser.error("training seeds do not match saved run")
     else:
@@ -62,7 +63,8 @@ def main():
             write_json(ARTIFACTS / "trajectory_training.json", fit)
         from .arch_b import train_branches
         train_branches(fit["training"], args.workers)
-        write_json(saved, fit)
+        write_json(saved, bind_training(fit))
+        fit = verify_training(saved)
     from .evaluate import evaluate
     from .report import render
     report = dict(fit, trials=[], source_sha256=fingerprint(), torch=torch.__version__,

@@ -14,6 +14,18 @@ python -m pytest -q bus_h2o/network_b/test_network_b.py bus_h2o/network_b_pilot1
 
 The trainer fixes the synthetic behavior archive at seed 42 across replicates. Each replicate has its own weight initialization, exploration and optimization stream. `--evaluate-only` reads the matching training manifest from the local artifacts directory and verifies the selected checkpoint hashes. Running again replaces the generated results. The Torch and OpenMP thread counts are one per worker. The default worker count is 16 and can be changed with `--workers`.
 
+## P2-3E-01 encoder verification
+
+Before loading any checkpoint or opening an evaluation day, `checks.verify_training(path)` compares the saved contract and its SHA-256 with a fresh `canonical_encoder_contract()`. A separate digest binds the complete training records, including fitted scales and checkpoint identities, to that contract. Missing, malformed and stale manifests raise `ValueError`. The only simulator input used by the verifier is the assigned offline training day 11001. Its fixture hashes the restricted and live arrays, including shapes, types, padded actions and reference indices, at the first stop 3 decision after 2,300 seconds under `own_skip6`.
+
+The encoder sorts each line's candidates by absolute offset and then the complete row. The model sums embeddings of valid selected tokens and separately averages all embeddings tied at the minimum **signed** offset across both lines. A recent future forecast can win the absolute ranking while an earlier departure determines the second pooled vector.
+
+For an untouched copy of the original Round 3E artifact directory, `python -m bus_h2o.network_b_pilot1c.bind_round3e` performs an explicit one-time upgrade. It requires the exact original manifest, frozen report, archived data, checkpoint files, encoder source digests and canonical fixture. It replaces only the local `training.json`. Evaluation never attempts migration. This worktree has already passed the upgrade. To verify the binding without running the legacy evaluation or rewriting its report, run
+
+```bash
+python -c 'from bus_h2o.network_b_pilot1c.checks import verify_training; from bus_h2o.network_b_pilot1c.trainer import ARTIFACTS; print(verify_training(ARTIFACTS / "training.json")["contract_sha256"])'
+```
+
 ## Round 3E audit corrections
 
 - **P0-01** The three training archives and all learned policies use an 8 × 7 vehicle tensor. Slots 0–3 hold own-line tokens and slots 4–7 hold rival tokens. Each line ranks candidates independently by absolute normalized ETA, breaking ties by the complete row. Unused slots stay zero and masked. At every learned placebo decision, the evaluation checks the local vector, own-line bytes and validity bits against the live and timetable views of that same recipient state. The JSON records the number checked per arm in `own_token_checks`.
