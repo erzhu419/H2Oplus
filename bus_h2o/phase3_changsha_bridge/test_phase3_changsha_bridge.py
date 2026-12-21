@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 import gzip
 import json
 import math
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace as NS
 
 import pytest
@@ -14,7 +19,7 @@ from bus_h2o.route_a_control_screen import run_changsha_screen as screen
 from bus_h2o.route_a_control_screen.features import Corridor, Stop, Z
 from bus_h2o.route_a_control_screen.rolling_mpc import RollingMPC
 from . import j385_forensics as forensic
-from . import lineage
+from . import lineage, report, verify_route_a
 from . import tdag059_overlap_bridge as bridge
 from .turnaround import matching
 
@@ -160,7 +165,7 @@ def test_read_only_fingerprints_fail_closed(tmp_path):
     if parent['matches_pre_phase3']:
         assert lineage.verify_siblings() == actual
     else:
-        assert (parent['matches_initial_parent'] or parent['gitlink_only_h2oplus']) and parent['sumo_files']['matches_initial']
+        assert parent['gitlink_only_h2oplus'] and parent['sumo_files']['matches_initial']
         with pytest.raises(AssertionError, match='parent fingerprint mismatch'):
             lineage.verify_siblings()
     bad = json.loads(lineage.reference_path().read_text())
@@ -169,6 +174,141 @@ def test_read_only_fingerprints_fail_closed(tmp_path):
     fixture.write_text(json.dumps(bad))
     with pytest.raises(AssertionError, match='fingerprint mismatch'):
         lineage.verify_siblings(fixture, strict=False)
+
+
+def test_preflight_and_render_follow_the_checked_out_head(tmp_path, monkeypatch):
+    history = report._load('lineage.json')
+    parent = 'SUMO_ruiguang_parent'
+    old = history['before'][parent]['gitlink_diff']
+    target = '1234567890abcdef' * 2 + '12345678'
+    previous = lineage.gitlink_target(old)
+    patch = old.replace(previous, target).replace(previous[:7], target[:7])
+    root = Path(json.loads(lineage.reference_path().read_bytes())['repos'][parent]['path'])
+    git = lineage._git
+
+    def observe(repo, *args):
+        if repo == root / 'H2Oplus' and args == ('rev-parse', 'HEAD'):
+            return target.encode()
+        if repo == root and args == ('diff', '--binary'):
+            return patch.encode()
+        if repo == root and args == ('diff', '--name-only'):
+            return b'H2Oplus\n'
+        return git(repo, *args)
+
+    monkeypatch.setattr(lineage, '_git', observe)
+    monkeypatch.setattr(report, 'CACHE', tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['report', '--preflight'])
+    report.main()
+    current = json.loads((tmp_path / 'preflight.json').read_bytes())
+    assert current[parent]['gitlink_only_h2oplus'] and not current[parent]['matches_initial_parent']
+    report._check_siblings(history, current, deepcopy(current))
+    text = report._sibling_result(dict(fingerprints=current, strict_manifest_error='parent mismatch'))
+    assert target[:8] in text and previous[:8] not in text
+    assert '**no** | yes |' in report._fingerprints(current, current)
+    with pytest.raises(ValueError, match='since preflight'):
+        report._check_siblings(history, current, history['before'])
+    with pytest.raises(ValueError, match='historical lineage'):
+        report._check_siblings(dict(history, after=current), current, current)
+
+    # Even the original parent digest is invalid if it points to a stale HEAD.
+    patch = old
+    with pytest.raises(AssertionError, match='parent fingerprint mismatch'):
+        report.main()
+
+
+def test_gitlink_requires_one_exact_mode_and_commit():
+    diff = report._load('lineage.json')['before']['SUMO_ruiguang_parent']['gitlink_diff']
+    target = lineage.gitlink_target(diff)
+    assert target and lineage.gitlink_target(diff.rstrip() + '-dirty\n') == target
+    for bad in (diff + diff, diff.replace('160000', '100644'), diff.replace('H2Oplus', 'other'),
+                diff.replace(lineage.FROZEN_MASTER, '0' * 40), diff.rstrip() + '0\n'):
+        assert lineage.gitlink_target(bad) is None
+
+
+def test_preflight_rejects_changed_untracked_sumo_bytes(tmp_path, monkeypatch):
+    tree = tmp_path / 'SUMO_ruiguang'
+    tree.mkdir()
+    for index in range(165):
+        (tree / str(index)).write_bytes(b'original')
+    inventory = lineage._sumo_files
+    monkeypatch.setattr(lineage, 'INITIAL_SUMO_FILES', inventory(tree)['tree_sha256'])
+    monkeypatch.setattr(lineage, '_sumo_files', lambda root: inventory(tree))
+    (tree / '42').write_bytes(b'modified')
+    monkeypatch.setattr(report, 'CACHE', tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['report', '--preflight'])
+    with pytest.raises(AssertionError, match='SUMO files changed'):
+        report.main()
+    assert not (tmp_path / 'preflight.json').exists()
+
+
+@pytest.mark.parametrize('name,field', [
+    ('offline-sumo', 'head'), (lineage.CATEGORICAL, 'unstaged_diff_sha256'),
+    ('SUMO_ruiguang_parent', 'scoped'), ('SUMO_ruiguang_parent', 'sumo_files'),
+])
+def test_preflight_and_build_reject_changed_invariants(tmp_path, monkeypatch, name, field):
+    history = report._load('lineage.json')
+    drift = deepcopy(history['before'])
+    if field == 'sumo_files':
+        drift[name][field]['tree_sha256'] = '0' * 64
+    elif field == 'scoped':
+        drift[name][field]['unstaged_diff_bytes'] += 1
+    else:
+        drift[name][field] = 'changed'
+    monkeypatch.setattr(report, 'CACHE', tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['report', '--preflight'])
+    monkeypatch.setattr(lineage, 'verify_siblings', lambda *, strict: drift)
+    with pytest.raises(ValueError, match='lineage inventory'):
+        report.main()
+    assert not (tmp_path / 'preflight.json').exists()
+    with pytest.raises(ValueError, match='lineage inventory'):
+        report._check_siblings(history, drift, drift)
+
+
+def test_route_fixtures_isolate_existing_sidecar(tmp_path, monkeypatch):
+    root = tmp_path / 'checkout'
+    package = root / 'bus_h2o'
+    package.mkdir(parents=True)
+    for name in ('route_a', 'training_scenarios_v6', 'sumo_env'):
+        (package / name).symlink_to(verify_route_a.ROOT / 'bus_h2o' / name)
+    datasets = package / 'datasets_v7'
+    output = datasets / 'route_a_clean_210'
+    output.mkdir(parents=True)
+    original = output / 'manifest.json'
+    original.write_bytes(b'preserve me')
+    before = original.stat()
+    for name in ('formal_v2_behavior', 'formal_v2_zero', 'formal_v2_full'):
+        (datasets / name).symlink_to(verify_route_a.ROOT / 'bus_h2o/datasets_v7' / name)
+    monkeypatch.setattr(verify_route_a, 'CACHE', tmp_path / 'cache')
+    env = dict(os.environ, PYTHONPATH=str(verify_route_a.ROOT), PYTHONDONTWRITEBYTECODE='1')
+    monkeypatch.setattr(verify_route_a, 'ROOT', root)
+    with verify_route_a.route_fixtures() as workspace:
+        subprocess.run([sys.executable, '-c', """
+from pathlib import Path
+from bus_h2o.route_a import causal_offline_data as offline
+output, = offline.build_clean_210_sidecar.__defaults__
+assert output == offline.OUTPUT_DIR == Path.cwd() / 'bus_h2o/datasets_v7/route_a_clean_210'
+output.mkdir()
+(output / 'manifest.json').write_bytes(b'private')
+"""], cwd=workspace, env=env, check=True)
+        assert (workspace / output.relative_to(root) / 'manifest.json').read_bytes() == b'private'
+    assert not workspace.exists()
+    assert list(output.iterdir()) == [original] and original.read_bytes() == b'preserve me'
+    assert original.stat().st_ino == before.st_ino and original.stat().st_mtime_ns == before.st_mtime_ns
+
+
+def test_verification_distinguishes_full_and_non_live_runs(tmp_path):
+    path = tmp_path / 'pass2.log'
+    path.write_text('83 passed in 5.00s\n')
+    full = verify_route_a.suite_record(2, path)
+    assert full['passed'] == 83 and full['deselected'] == 0 and '-k' not in full['argv']
+    path.write_text('68 passed, 15 deselected in 4.20s\n')
+    limited = verify_route_a.suite_record(2, path, no_sumo=True)
+    assert limited['passed'] == 68 and limited['deselected'] == 15 and '-k' in limited['argv']
+    with pytest.raises(ValueError):
+        verify_route_a.suite_record(2, path)
+    path.write_text('67 passed, 1 skipped, 15 deselected in 4.20s\n')
+    with pytest.raises(ValueError):
+        verify_route_a.suite_record(2, path, no_sumo=True)
 
 
 def test_saved_training_evidence_matches_budget_and_tapes():

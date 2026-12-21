@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 import subprocess
 from tempfile import TemporaryDirectory
@@ -65,6 +66,23 @@ def reference_path():
 # inventory was first measured during the lineage audit, after track startup.
 INITIAL_PARENT = "c08697a33e8ff3c6b2df8757d893ca6d5e962db3d699cf4736143d6e73924969"
 INITIAL_SUMO_FILES = "2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685"
+FROZEN_MASTER = "e5f1f4fb2e1a8875e8fa5066ec004fe8740b2ddc"
+
+
+def gitlink_target(diff):
+    """Return the new commit only for a single H2Oplus gitlink patch from frozen master."""
+    match = re.fullmatch(
+        r"diff --git a/H2Oplus b/H2Oplus\n"
+        r"index ([0-9a-f]{4,40})\.\.([0-9a-f]{4,40}) 160000\n"
+        r"--- a/H2Oplus\n\+\+\+ b/H2Oplus\n@@ -1 \+1 @@\n"
+        rf"-Subproject commit {FROZEN_MASTER}\n"
+        # Git appends this marker for local edits inside the submodule.
+        r"\+Subproject commit ([0-9a-f]{40})(?:-dirty)?\n", diff)
+    if match:
+        old, new, target = match.groups()
+        if FROZEN_MASTER.startswith(old) and target.startswith(new) and target != FROZEN_MASTER:
+            return target
+    return None
 
 
 def _sumo_files(root):
@@ -81,48 +99,47 @@ def _state(root, pathspec=()):
         "branch": _git(root, "branch", "--show-current").decode().strip(),
         "head": _git(root, "rev-parse", "HEAD").decode().strip(),
     }
-    for label, args in (("unstaged", []), ("staged", ["--cached"])):
-        delta = _git(root, "diff", "--binary", *args, *pathspec)
+    unstaged = _git(root, "diff", "--binary", *pathspec)
+    staged = _git(root, "diff", "--binary", "--cached", *pathspec)
+    for label, delta in (("unstaged", unstaged), ("staged", staged)):
         actual[label + "_diff_sha256"] = hashlib.sha256(delta).hexdigest()
         actual[label + "_diff_bytes"] = len(delta)
-    return actual
+    return actual, unstaged
 
 
 def verify_siblings(reference=None, *, strict=True):
     """Require raw equality by default. Report the scoped SUMO observation too.
 
-    The sole non-strict exception is the exact H2Oplus gitlink delta measured
-    at preflight. A changed asset, even an untracked one, still fails.
+    The sole non-strict exception is the H2Oplus gitlink from frozen master
+    to the checked-out HEAD. The historical parent digest is descriptive only.
     """
     repos = json.loads(Path(reference or reference_path()).read_bytes())["repos"]
     observations = {}
     for name in SIBLINGS:
         root = Path(repos[name]["path"])
-        actual = _state(root)
+        actual, delta = _state(root)
         expected = {k: repos[name][k] for k in actual}
         row = dict(actual, expected=expected, matches_pre_phase3=actual == expected)
         scoped = actual
         if name == "SUMO_ruiguang_parent":
-            scoped = _state(root, ("--", "SUMO_ruiguang/"))
-            diff_text = _git(root, "diff", "--binary").decode()
+            scoped, _ = _state(root, ("--", "SUMO_ruiguang/"))
+            diff_text = delta.decode()
             h2o_head = _git(root / "H2Oplus", "rev-parse", "HEAD").decode().strip()
             gitlink_only = (
-                actual["staged_diff_sha256"] == expected["staged_diff_sha256"]
+                actual["branch"] == expected["branch"] and actual["head"] == expected["head"]
+                and actual["staged_diff_bytes"] == 0
+                and actual["staged_diff_sha256"] == expected["staged_diff_sha256"]
                 and _git(root, "diff", "--name-only") == b"H2Oplus\n"
-                and " 160000\n" in diff_text
-                and "\n-Subproject commit e5f1f4fb2e1a8875e8fa5066ec004fe8740b2ddc\n" in diff_text
-                and f"\n+Subproject commit {h2o_head}" in diff_text
+                and gitlink_target(diff_text) == h2o_head
             )
             row.update(pathspec="SUMO_ruiguang/", scoped=scoped,
                        initial_parent_sha256=INITIAL_PARENT, sumo_files=_sumo_files(root / "SUMO_ruiguang"),
                        matches_initial_parent=actual["unstaged_diff_sha256"] == INITIAL_PARENT,
                        gitlink_only_h2oplus=gitlink_only)
-            _check(row["sumo_files"]["matches_initial"], "SUMO files changed during audit")
+            _check(row["sumo_files"]["file_count"] == 165 and row["sumo_files"]["matches_initial"],
+                   "SUMO files changed during audit")
             if actual != expected:
-                _check(not strict and (row["matches_initial_parent"] or gitlink_only)
-                       and actual["staged_diff_sha256"] == expected["staged_diff_sha256"]
-                       and _git(root, "diff", "--name-only") == b"H2Oplus\n",
-                       "unscoped SUMO parent fingerprint mismatch")
+                _check(not strict and gitlink_only, "unscoped SUMO parent fingerprint mismatch")
                 row["gitlink_diff"] = diff_text
         row["scoped_matches_pre_phase3"] = scoped == expected
         _check(scoped == expected, f"pre-phase fingerprint mismatch for {name}")

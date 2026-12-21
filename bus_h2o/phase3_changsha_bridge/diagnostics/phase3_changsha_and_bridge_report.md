@@ -589,7 +589,7 @@ At 1.25×, A0’s active-rider sampler closed 924 legs. The subscription ledger 
 
 ## Reproduction and verification
 
-Use the pinned Python environment at the worktree root. The commands run sequentially, with one pool of at most six single-threaded workers. The Cython stage uses the system compiler with contraction disabled. The stored training artifacts are the default. Use `--refit` only to regenerate those train-only artifacts. Interrupted simulations resume from validated per-episode checkpoints in the private cache.
+To rebuild from the saved Track 3 diagnostics, run these commands from the worktree root. The historical lineage snapshots must agree with each other. Both current snapshots must also agree, including the H2Oplus gitlink. The two standalone repositories, scoped SUMO diff and file inventory must match across runs.
 
 ```bash
 export PATH=/home/erzhu419/anaconda3/envs/LSTM-RL/bin:$PATH
@@ -599,20 +599,19 @@ export CC=/usr/bin/gcc LDSHARED="/usr/bin/gcc -shared" CFLAGS="-O3 -ffp-contract
 module=bus_h2o.phase3_changsha_bridge
 cache="$PWD/bus_h2o/phase3_changsha_bridge/.cache"
 python -m "$module.report" --preflight
-LIBSUMO_AS_TRACI=1 python -m "$module.j385_forensics" --workers 6
-LIBSUMO_AS_TRACI=1 python -m "$module.changsha_cap180_refit" --workers 6 --compile-dir "$cache/fused"
-LIBSUMO_AS_TRACI=1 python -m "$module.tdag059_overlap_bridge" --workers 6 --reuse-archives --cap-cache-dir "$cache/cap180" --compile-dir "$cache/fused"
-python -m "$module.verify_route_a"
+ROUTE_A_NO_SUMO=1 python -m "$module.verify_route_a"
 python -m "$module.report"
 git diff --check
 ```
 
-The verification wrapper supplies missing read-only fixture links in the worktree, redirects the Route A sidecar to a temporary directory, and removes its links on exit. The two child processes execute these commands with bytecode disabled.
+The wrapper runs the control screen and Track 3 tests in the checkout. It runs the Route A tests with `LIBSUMO_AS_TRACI=1` in a temporary copy of the package under `.cache/`. Only input assets are linked. Pytest temporary files and the generated sidecar stay in the private cache. The joint JSON records both commands and log digests. This run excluded the Route A tests that start native SUMO. Omit `ROUTE_A_NO_SUMO=1` to include them.
+
+To regenerate the study diagnostics, insert the following commands after preflight. They run sequentially with at most six single-threaded workers. Use `--refit` only to regenerate the training artifacts. Interrupted simulations resume from validated per-episode checkpoints in the private cache.
 
 ```bash
-unset LIBSUMO_AS_TRACI
-PYTHONPATH=. python -m pytest -q bus_h2o/route_a_control_screen/test_control_screen.py bus_h2o/phase3_changsha_bridge/
-PYTHONPATH=. LIBSUMO_AS_TRACI=1 python -m pytest -q bus_h2o/route_a/
+LIBSUMO_AS_TRACI=1 python -m "$module.j385_forensics" --workers 6
+LIBSUMO_AS_TRACI=1 python -m "$module.changsha_cap180_refit" --workers 6 --compile-dir "$cache/fused"
+LIBSUMO_AS_TRACI=1 python -m "$module.tdag059_overlap_bridge" --workers 6 --reuse-archives --cap-cache-dir "$cache/cap180" --compile-dir "$cache/fused"
 ```
 
 The joint JSON contains the raw endpoints, contrasts, input and code digests, test summaries and evidence from the two road failures. Markdown is rendered again after reading the serialized JSON and checked byte for byte. Complete compressed trajectory logs remain local and can be regenerated using the commands above.
@@ -765,20 +764,20 @@ Equal weighting across all eight inherited A1 cells gives completion [66.30%, 97
 
 ### 4. Sibling and test verification
 
-The unscoped `git diff --binary` from inside SUMO_ruiguang resolves to its parent repository. The raw parent check **fails** against the empty manifest diff. Its only difference is the pre-existing H2Oplus gitlink from e5f1f4fb to c9acb2cf. This 221-byte difference was unchanged throughout the audit. The two standalone repositories and the diff restricted to `SUMO_ruiguang/` match the manifest. All staged diffs are empty. No reset or index update was performed. The independent SUMO inventory covers 165 files, including untracked assets. Its SHA-256 remained `2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685` from the first inventory through the final check. The original manifest has no untracked-file inventory.
+The unscoped `git diff --binary` resolves to the parent repository. Its only difference from the manifest is the H2Oplus gitlink from e5f1f4fb to a02e0dbc. The 227-byte diff was identical at preflight and postflight. Git marked the H2Oplus working tree as `-dirty` at both checks. The two standalone repositories and the diff restricted to `SUMO_ruiguang/` match the manifest. All staged diffs are empty. No reset or index update was performed. The independent SUMO inventory covers 165 files, including untracked assets. Its SHA-256 remained `2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685` from the first inventory through the final check. The original manifest has no untracked-file inventory.
 
-| Git diff scope | Bytes | Manifest SHA-256 | Observed SHA-256 | Manifest equal | Stable during audit |
+| Git diff scope | Bytes | Manifest SHA-256 | Observed SHA-256 | Manifest equal | Stable this run |
 | --- | --- | --- | --- | --- | --- |
 | offline-sumo | 21695419 | `978988835809d50b4152bd594887dd6bae26a52838c98c7887500efea62cb432` | `978988835809d50b4152bd594887dd6bae26a52838c98c7887500efea62cb432` | yes | yes |
 | Catetorical-Feature-SAC-in-bus-simulation | 11756142 | `80974e4a972862f339d915cc61a86fae6c5660d8a0badb23b98d04d43bb9a780` | `80974e4a972862f339d915cc61a86fae6c5660d8a0badb23b98d04d43bb9a780` | yes | yes |
-| SUMO_ruiguang_parent | 221 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `c08697a33e8ff3c6b2df8757d893ca6d5e962db3d699cf4736143d6e73924969` | **no** | yes |
+| SUMO_ruiguang_parent | 227 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `66e16391b199c362b40c5360a7d95714e63ed3a6185074afa66fca12bd46ad81` | **no** | yes |
 | SUMO_ruiguang/ only | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | yes | yes |
 
-The isolated pytest processes reported `45 passed, 3 warnings in 37.74s` and `83 passed, 3 warnings in 525.31s (0:08:45)`.
+The isolated pytest processes reported `54 passed, 3 warnings in 41.47s` and `68 passed, 15 deselected, 3 warnings in 168.07s (0:02:48)`.
 
-| Verification | Passed | Failed | Result |
-| --- | --- | --- | --- |
-| Control screen and Track 3, default TraCI | 45 | 0 | PASS |
-| Route A, LIBSUMO_AS_TRACI=1 | 83 | 0 | PASS |
-| All tests | 128 | 0 | 100% |
-| git diff --check | — | — | PASS |
+| Verification | Passed | Failed | Deselected | Result |
+| --- | --- | --- | --- | --- |
+| Control screen and Track 3, default TraCI | 54 | 0 | 0 | PASS |
+| Route A, LIBSUMO_AS_TRACI=1 | 68 | 0 | 15 | PASS (selected tests) |
+| Total | 122 | 0 | 15 | PASS (selected tests) |
+| git diff --check | — | — | — | PASS |

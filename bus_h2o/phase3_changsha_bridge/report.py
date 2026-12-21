@@ -13,7 +13,7 @@ from importlib.metadata import version
 
 from . import changsha_cap180_refit as cap
 from . import j385_forensics as j385
-from . import evidence, lineage
+from . import evidence, lineage, verify_route_a
 from . import tdag059_overlap_bridge as bridge
 
 OUT = cap.OUTPUT
@@ -234,20 +234,20 @@ def _cap_markdown(data):
     return '\n\n'.join(out)
 
 
-def _fingerprints(results):
+def _fingerprints(results, preflight):
     rows = []
     for name, item in results.items():
         expected, actual = item['expected'], item
         for label, state in ([(name, actual), ('SUMO_ruiguang/ only', item['scoped'])]
                              if 'scoped' in item else [(name, actual)]):
-            before = item.get('initial_parent_sha256') if label == name else None
+            before = preflight[name] if label == name else preflight[name]['scoped']
             digest = state['unstaged_diff_sha256']
             matched = item['matches_pre_phase3' if label == name else 'scoped_matches_pre_phase3']
             rows.append([label, state['unstaged_diff_bytes'], f"`{expected['unstaged_diff_sha256']}`",
                          f'`{digest}`', 'yes' if matched else '**no**',
-                         'yes' if digest == (before or expected['unstaged_diff_sha256']) else 'no'])
+                         'yes' if state == before else 'no'])
     return _table(['Git diff scope', 'Bytes', 'Manifest SHA-256', 'Observed SHA-256',
-                   'Manifest equal', 'Stable during audit'], rows)
+                   'Manifest equal', 'Stable this run'], rows)
 
 
 def _overlap(data):
@@ -454,6 +454,24 @@ def _check_cap_panel(study):
             raise ValueError('invalid cap comparison or budget frontier')
 
 
+def _check_siblings(history, preflight, fingerprints=None):
+    """Keep full snapshots stable within each run and compare read-only inputs across runs."""
+    if history['pre_phase3_reference_sha256'] != _digest(lineage.reference_path()):
+        raise ValueError('sibling manifest changed')
+    if history['before'] != history['after']:
+        raise ValueError('sibling fingerprints changed during the historical lineage audit')
+    if fingerprints is not None and preflight != fingerprints:
+        raise ValueError('sibling fingerprints changed since preflight')
+    for name in lineage.SIBLINGS:
+        original, current = history['before'][name], preflight[name]
+        if name == 'SUMO_ruiguang_parent':
+            for field in ('scoped', 'sumo_files'):
+                if original[field] != current[field]:
+                    raise ValueError(f'preflight differs from lineage inventory for {name}.{field}')
+        elif original != current:
+            raise ValueError(f'preflight differs from lineage inventory for {name}')
+
+
 def _cross_check(data):
     """The shared native twins must match the cap sentinel down to the actions."""
     for name, group in data['bridge']['engines'].items():
@@ -470,9 +488,7 @@ def _cross_check(data):
                     entry.get('actions_sha256') != trial.get('actions_sha256') or
                     entry.get('score') != trial.get('score')):
                 raise ValueError('native bridge and refit disagree')
-    history = data['lineage']
-    if not history['before'] == history['after'] == data['preflight'] == data['fingerprints']:
-        raise ValueError('sibling fingerprints changed during audit')
+    _check_siblings(data['lineage'], data['preflight'], data['fingerprints'])
     if set(data['bridge']['engines']) != {'calibrated', 'native'}:
         raise ValueError('bridge engine missing')
     evidence.verify_paths(data['bridge'])
@@ -486,8 +502,6 @@ def _cross_check(data):
                 raise ValueError(f'changed {fit} policy artifact {name}')
     if data['j385']['geometry'] != j385.geometry():
         raise ValueError('network geometry changed')
-    if data['lineage']['pre_phase3_reference_sha256'] != _digest(lineage.reference_path()):
-        raise ValueError('sibling manifest changed')
     if any(r['n'] != (24 if r['demand'] == 'all' else 8) for r in data['cap']['comparisons']):
         raise ValueError('incomplete fast comparison')
     if len(data['cap']['parity']) != 8 or any(r['n'] != 6 for r in data['cap']['frontier']):
@@ -500,9 +514,9 @@ def _cross_check(data):
                            ('j385_summary', j385._markdown(data['j385']))]:
         if original.strip() != (OUT / f'{name}.md').read_text().strip():
             raise ValueError(f'inconsistent report section {name}')
-    for index, record in enumerate(data['verification']['passes'], 1):
-        if (record['failed'] or record['passed'] <= 0 or record['libsumo'] != (index == 2)
-                or record['log_sha256'] != _digest(CACHE / f'pass{index}.log')):
+    verification = data['verification']
+    for index, record in enumerate(verification['passes'], 1):
+        if record != verify_route_a.suite_record(index, CACHE / f'pass{index}.log', verification['no_sumo']):
             raise ValueError('test evidence changed')
 
 
@@ -551,21 +565,26 @@ def _tests(data):
     verification = data['verification']
     groups = verification['passes']
     counts = [r['passed'] for r in groups]
-    return _table(['Verification', 'Passed', 'Failed', 'Result'], [
-        ['Control screen and Track 3, default TraCI', counts[0], groups[0]['failed'], 'PASS'],
-        ['Route A, LIBSUMO_AS_TRACI=1', counts[1], groups[1]['failed'], 'PASS'],
-        ['All tests', sum(counts), 0, '100%'],
-        ['git diff --check', '—', '—', 'PASS' if verification['diff_check'] else 'FAIL'],
+    excluded = groups[1]['deselected']
+    result = 'PASS (selected tests)' if excluded else 'PASS'
+    return _table(['Verification', 'Passed', 'Failed', 'Deselected', 'Result'], [
+        ['Control screen and Track 3, default TraCI', counts[0], groups[0]['failed'], 0, 'PASS'],
+        ['Route A, LIBSUMO_AS_TRACI=1', counts[1], groups[1]['failed'], excluded, result],
+        ['Total', sum(counts), 0, excluded, result],
+        ['git diff --check', '—', '—', '—', 'PASS' if verification['diff_check'] else 'FAIL'],
     ])
 
 
 def _verification(data):
+    no_sumo = data['verification']['no_sumo']
+    test_scope = ('This run excluded the Route A tests that start native SUMO. '
+                  'Omit `ROUTE_A_NO_SUMO=1` to include them.' if no_sumo else
+                  'The full Route A suite includes tests that start native SUMO.')
     return '\n\n'.join([
-        'Use the pinned Python environment at the worktree root. The commands run sequentially, '
-        'with one pool of at most six single-threaded workers. The Cython stage uses the system '
-        'compiler with contraction disabled. The stored training artifacts are the default. '
-        'Use `--refit` only to regenerate those train-only artifacts. Interrupted simulations '
-        'resume from validated per-episode checkpoints in the private cache.',
+        'To rebuild from the saved Track 3 diagnostics, run these commands from the worktree '
+        'root. The historical lineage snapshots must agree with each other. Both current '
+        'snapshots must also agree, including the H2Oplus gitlink. The two standalone '
+        'repositories, scoped SUMO diff and file inventory must match across runs.',
         '```bash\n'
         'export PATH=/home/erzhu419/anaconda3/envs/LSTM-RL/bin:$PATH\n'
         'export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 GIT_OPTIONAL_LOCKS=0\n'
@@ -574,20 +593,23 @@ def _verification(data):
         'module=bus_h2o.phase3_changsha_bridge\n'
         'cache="$PWD/bus_h2o/phase3_changsha_bridge/.cache"\n'
         'python -m "$module.report" --preflight\n'
+        f'{"ROUTE_A_NO_SUMO=1 " if no_sumo else ""}python -m "$module.verify_route_a"\n'
+        'python -m "$module.report"\n'
+        'git diff --check\n```',
+        'The wrapper runs the control screen and Track 3 tests in the checkout. It runs the '
+        'Route A tests with `LIBSUMO_AS_TRACI=1` in a temporary copy of the package under '
+        '`.cache/`. Only input assets are linked. Pytest temporary files and the generated '
+        'sidecar stay in the private cache. The joint JSON records both commands and log digests. '
+        + test_scope,
+        'To regenerate the study diagnostics, insert the following commands after preflight. '
+        'They run sequentially with at most six single-threaded workers. Use `--refit` only '
+        'to regenerate the training artifacts. Interrupted simulations resume from validated '
+        'per-episode checkpoints in the private cache.',
+        '```bash\n'
         'LIBSUMO_AS_TRACI=1 python -m "$module.j385_forensics" --workers 6\n'
         'LIBSUMO_AS_TRACI=1 python -m "$module.changsha_cap180_refit" --workers 6 --compile-dir "$cache/fused"\n'
         'LIBSUMO_AS_TRACI=1 python -m "$module.tdag059_overlap_bridge" --workers 6 --reuse-archives '
-        '--cap-cache-dir "$cache/cap180" --compile-dir "$cache/fused"\n'
-        'python -m "$module.verify_route_a"\n'
-        'python -m "$module.report"\n'
-        'git diff --check\n```',
-        'The verification wrapper supplies missing read-only fixture links in the worktree, '
-        'redirects the Route A sidecar to a temporary directory, and removes its links on exit. '
-        'The two child processes execute these commands with bytecode disabled.',
-        '```bash\nunset LIBSUMO_AS_TRACI\n'
-        'PYTHONPATH=. python -m pytest -q bus_h2o/route_a_control_screen/test_control_screen.py '
-        'bus_h2o/phase3_changsha_bridge/\n'
-        'PYTHONPATH=. LIBSUMO_AS_TRACI=1 python -m pytest -q bus_h2o/route_a/\n```',
+        '--cap-cache-dir "$cache/cap180" --compile-dir "$cache/fused"\n```',
         'The joint JSON contains the raw endpoints, contrasts, input and code digests, test '
         'summaries and evidence from the two road failures. Markdown is rendered again after '
         'reading the serialized JSON and checked byte for byte. Complete compressed trajectory '
@@ -597,12 +619,18 @@ def _verification(data):
 
 def _sibling_result(data):
     parent = data['fingerprints']['SUMO_ruiguang_parent']
-    explanation = (
-        'The unscoped `git diff --binary` from inside SUMO_ruiguang resolves to its parent '
-        'repository. The raw parent check **fails** against the empty manifest diff. Its only '
-        'difference is the pre-existing H2Oplus gitlink from e5f1f4fb to c9acb2cf. '
-        'This 221-byte difference was unchanged throughout the audit. '
-        if data['strict_manifest_error'] else 'The unscoped parent also matches. ')
+    explanation = 'The unscoped parent also matches. '
+    if data['strict_manifest_error']:
+        target = lineage.gitlink_target(parent['gitlink_diff'])
+        if not target:
+            raise ValueError('invalid H2Oplus gitlink diff')
+        explanation = (
+            'The unscoped `git diff --binary` resolves to the parent repository. Its only '
+            f'difference from the manifest is the H2Oplus gitlink from {lineage.FROZEN_MASTER[:8]} '
+            f'to {target[:8]}. The {parent["unstaged_diff_bytes"]}-byte diff was identical '
+            'at preflight and postflight. ')
+        if parent['gitlink_diff'].endswith('-dirty\n'):
+            explanation += 'Git marked the H2Oplus working tree as `-dirty` at both checks. '
     return (explanation + 'The two standalone repositories and the diff restricted to '
             '`SUMO_ruiguang/` match the manifest. All staged diffs are empty. '
             'No reset or index update was performed. '
@@ -644,7 +672,7 @@ def render(data):
                 for row in data['bridge']['engines']['native']['rows']]),
         bridge.executive(data['bridge']),
         '### 4. Sibling and test verification',
-        _sibling_result(data), _fingerprints(data['fingerprints']),
+        _sibling_result(data), _fingerprints(data['fingerprints'], data['preflight']),
         'The isolated pytest processes reported ' + ' and '.join(
             f"`{item['summary']}`" for item in data['verification']['passes']) + '.',
         _tests(data),
@@ -655,8 +683,7 @@ def main():
     if sys.argv[1:] == ['--preflight']:
         CACHE.mkdir(exist_ok=True)
         before = lineage.verify_siblings(strict=False)
-        if before != _load('lineage.json')['before']:
-            raise ValueError('preflight differs from lineage inventory')
+        _check_siblings(_load('lineage.json'), before)
         (CACHE / 'preflight.json').write_text(json.dumps(before))
         return
     strict_error = None
