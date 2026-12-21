@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 from .baselines import checked_hold
 from .manifest import NetworkBManifest, ServiceTracker, require_clean_service, summarize
-from .sumo_compiler import compile_scenario
+from .sumo_compiler import _speed, compile_scenario
 
 
 @dataclass
@@ -30,7 +30,9 @@ class _Episode:
     def __init__(self, api, manifest, policy, can_use_cross_line, forecast_mode: str = "launch"):
         self.api = api
         self.policy = policy
-        self.tracker = ServiceTracker(manifest, can_use_cross_line, forecast_mode=forecast_mode)
+        self.config = manifest.config
+        self.tracker = (forecast_mode(manifest, can_use_cross_line) if callable(forecast_mode)
+                        else ServiceTracker(manifest, can_use_cross_line, forecast_mode=forecast_mode))
         self.capacity = manifest.config.bus_capacity
         self.berths = manifest.config.berth_capacity
         self.berths_per_lane = manifest.config.berths_per_lane
@@ -68,7 +70,10 @@ class _Episode:
                 or record.arrival != t or bus in self.visits):
             raise RuntimeError(f"unexpected SUMO arrival for {bus} at {stop}")
         vehicle.setStopParameter(bus, 0, "duration", "3600.0")
-        if trip.delay_s and i == 2:
+        if hasattr(trip, "delay_link2_s") and i == 1:
+            spacing, base = self.config.stop_spacing_m, self.config.approach_time_s
+            vehicle.setSpeedFactor(bus, _speed(spacing, base + trip.delay_link2_s) / _speed(spacing, base))
+        if (trip.delay_s or hasattr(trip, "delay_link2_s")) and i == 2:
             vehicle.setSpeedFactor(bus, 1.0)
         # Read the previous load before SUMO's arrival-tick exchanges.
         self.tracker.arrive(trip, i, t, len(self.loads[bus]))

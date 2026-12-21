@@ -41,8 +41,8 @@ def _speed(distance, seconds):
     return 2 * distance / (t + sqrt(t * t - 4 * distance / 2.5))
 
 
-def _add_signal(lights, node, cycle):
-    light = ET.SubElement(lights, "tlLogic", id=node, type="static", programID="0", offset="0")
+def _add_signal(lights, node, cycle, offset):
+    light = ET.SubElement(lights, "tlLogic", id=node, type="static", programID="0", offset=str(offset))
     red = cycle / 3
     yellow = min(3, red)
     for state, duration in (("G", cycle - red - yellow), ("y", yellow), ("r", red)):
@@ -99,7 +99,7 @@ def _network(manifest, routes, directory):
             ET.SubElement(nodes, "node", id=node, x=str(x), y=str(y),
                           type="traffic_light" if signal else "priority")
             if signal:
-                _add_signal(lights, node, cfg.signal_cycle_s)
+                _add_signal(lights, node, cfg.signal_cycle_s, cfg.signal_offset(i) if hasattr(cfg, "signal_offset") else 0)
 
         for i, stop in enumerate(route):
             if stop in seen_edges:
@@ -139,18 +139,19 @@ def _demand(manifest, routes, directory):
                   boardingDuration="2.5", personCapacity=str(cfg.bus_capacity))
     for line, stops in routes.items():
         ET.SubElement(buses, "route", id=line, edges=" ".join(stops))
+    parking = getattr(cfg, "parking", cfg.generous_berth and not cfg.independent_lanes)
     base = _speed(cfg.stop_spacing_m, cfg.approach_time_s)
     for trip in sorted(manifest.trips, key=lambda t: t.depart_time):
         # The runner restores speedFactor=1 at the pre-merge platform, so
         # the signed shock affects only the two intervening approach links.
-        duration = cfg.approach_time_s + trip.delay_s / 2
+        duration = cfg.approach_time_s + getattr(trip, "delay_link1_s", trip.delay_s / 2)
         factor = _speed(cfg.stop_spacing_m, duration) / base
         bus = ET.SubElement(buses, "vehicle", id=trip.bus_id, type="bus", line=trip.line,
                             route=trip.line, depart=str(trip.depart_time), departPos="42.1",
                             speedFactor=str(factor))
         for stop in routes[trip.line]:
             ET.SubElement(bus, "stop", busStop=stop, duration="3600.0",
-                          parking="true" if cfg.generous_berth and not cfg.independent_lanes else "false")
+                          parking="true" if parking else "false")
     _write(directory / "bus_routes.rou.xml", buses)
 
     passengers = ET.Element("routes")
