@@ -301,7 +301,7 @@ def _record(arm, seed, training, native, hashes):
 def collect():
     tests = pytest_result((ARTIFACTS / "pytest.log").read_text())
     training = ev.frozen_records()
-    ev.verify_panel(training)
+    manifest = ev.verify_panel(training)
     native = _native(ev.native_arms(training))
     hashes = {}
     fits = {arm: [] for arm in ev.ARMS}
@@ -315,8 +315,8 @@ def collect():
         workers=MAX_WORKERS, cpu=cpu, torch=torch.__version__, threads_per_worker=1,
         forecast="link_one", control_stops=ev.CONTROL_STOPS, native_merge_priority=True,
         training_seeds=SEEDS, cells=CELLS, highlights=HIGHLIGHTS, offline_sha256=OFFLINE_SHA256,
-        prices=pilot_records()["prices"], allocation=dict(offline=OFFLINE, online=ONLINE,
-                                                           extra=MARL_EXTRA_TRAIN, validation=VAL_P3),
+        contract_sha256=manifest["contract_sha256"], prices=manifest["prices"],
+        allocation=dict(offline=OFFLINE, online=ONLINE, extra=MARL_EXTRA_TRAIN, validation=VAL_P3),
         partitions={k: dict(n=len(v), first=v[0], last=v[-1]) for k, v in PARTITIONS.items()},
         source_sha256={p.name: sha256(p.read_bytes()).hexdigest()
                        for p in sorted(Path(__file__).parent.glob("*.py"))}),

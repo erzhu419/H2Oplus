@@ -4,7 +4,6 @@ import gc
 import json
 import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
@@ -13,7 +12,7 @@ import numpy as np
 import torch
 
 from bus_h2o.network_b.fast_sim import FastSimulator
-from bus_h2o.network_b_pilot1c import trainer
+from bus_h2o.network_b_pilot1c import checks, trainer
 from bus_h2o.network_b_pilot1c.features import Encoder
 from bus_h2o.network_b_pilot1c.model import Actor, ResidualQ
 from .protocol_rl import CONTROL_STOPS, SEEDS, VAL_P3, make_tape
@@ -77,9 +76,9 @@ class Ledger:
                     gradient_updates=int(self.updates), wall_s=perf_counter() - self.start)
 
 
-@lru_cache(maxsize=1)
 def pilot_records():
-    return json.loads((trainer.ARTIFACTS / "training.json").read_text())
+    """Reverify the on-disk binding before each frozen checkpoint load."""
+    return checks.verify_training(trainer.ARTIFACTS / "training.json")
 
 
 def offline_data(ledger):

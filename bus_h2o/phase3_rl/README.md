@@ -2,6 +2,8 @@
 
 The [Markdown report](diagnostics/phase3_d3_d4_report.md) summarizes the paired development screen. The [JSON report](diagnostics/phase3_d3_d4_report.json) retains the selection histories, per-cell results, audit rows, latency samples and verification counts. Verify the published tables with `python -m bus_h2o.phase3_rl.report --verify` from the worktree root.
 
+The [D3 faithful comparison](diagnostics/phase3_d3_faithful_comparison.csv) compares the three-seed means at `d019361e1754` with the causal retrain on the same 256 day-cells. Each delta is the causal mean minus the old mean in seconds per passenger. Negative values indicate lower cost.
+
 ## Reproduce the experiment
 
 Use the pinned Python environment, Torch 2.4.1 and native SUMO 1.25.0. The read-only Pilot 1C inputs in `bus_h2o/network_b_pilot1c/diagnostics/artifacts/` must include `offline_42.npz`, `training.json`, the three seeds of RL1, live student and ArchB dropout checkpoints referenced there, and `evaluation_{42,43,44}.json` for checking the frozen Panel A forks. The archive and model files are checked against SHA-256 digests.
@@ -23,6 +25,8 @@ git diff --check
 ```
 
 Training and evaluation run sequentially. Each pool has at most eight processes, with single-threaded Torch and BLAS. Each wave releases its workers before garbage collection. Logs, weights and intermediate data are ignored under `diagnostics/artifacts/`. Use `--resume` only with the same inputs and experiment design. A changed frozen manifest requires a fresh evaluation.
+
+Track 2 verifies the Pilot 1C training manifest with `verify_training()` before loading frozen checkpoints. The panel identity and report retain the verified encoder `contract_sha256`. D3 faithful records must also carry `credit_assignment=latest_dependent_decision`. Earlier faithful checkpoints are incompatible with this training objective. The regression suite replays the seed-44 terminal hold and tests both directions on all 48 OFFLINE assignments for unchanged prefixes and conserved reward totals.
 
 ## Protocol and interpretation
 

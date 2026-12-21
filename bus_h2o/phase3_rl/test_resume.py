@@ -36,13 +36,17 @@ def test_checkpoint_digest_and_finite_weights(scratch, monkeypatch):
     model = d3.build(arm)
     path = scratch / f"42_{arm}.pt"
     common.finish(arm, 42, model, common.Ledger(), {})
+    with pytest.raises(ValueError, match="causal credit assignment"):
+        train._saved(arm, 42)
+    details = dict(credit_assignment=d3.FAITHFUL_CREDIT)
+    common.finish(arm, 42, model, common.Ledger(), details)
     assert train._saved(arm, 42)["checkpoint"] == path.name
     path.write_bytes(path.read_bytes()[:-1])
     with pytest.raises(ValueError, match="Invalid checkpoint"):
         train._saved(arm, 42)
     with torch.no_grad():
         next(model.parameters()).fill_(torch.nan)
-    common.finish(arm, 42, model, common.Ledger(), {})
+    common.finish(arm, 42, model, common.Ledger(), details)
     with pytest.raises(ValueError, match="Nonfinite"):
         train._saved(arm, 42)
 

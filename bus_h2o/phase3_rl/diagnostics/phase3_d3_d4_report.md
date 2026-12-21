@@ -8,7 +8,7 @@ The L1 intercept averaged **802.645 s** on the fresh core cohort, **-3.387 s** v
 
 **D4 standard offline and hybrid RL** had its lowest three-seed fresh core cost with `WSRL_hybrid` at 789.887 s per passenger (+12.333 s versus matched live MPC). 0 of 7 rows had lower mean cost than matched live MPC.
 
-**D3 at 72 episodes** had its lowest three-seed fresh core cost with `WangSun2021_AsyncGraph_faithful_72` at 793.299 s per passenger (+15.746 s versus matched live MPC). 0 of 6 rows had lower mean cost than matched live MPC.
+**D3 at 72 episodes** had its lowest three-seed fresh core cost with `WangSun2021_AsyncGraph_faithful_72` at 792.301 s per passenger (+14.748 s versus matched live MPC). 0 of 6 rows had lower mean cost than matched live MPC.
 
 **D3 at the 240-episode cap** had its lowest three-seed fresh core cost with `WangSun2021_AsyncGraph_welfare_240` at 790.074 s per passenger (+12.520 s versus matched live MPC). 0 of 6 rows had lower mean cost than matched live MPC.
 
@@ -16,7 +16,7 @@ The lowest seed-42 D4 validation cost (785.631200 s) was shared by IQL_offline a
 
 WSRL retained its offline IQL checkpoint for seeds 42, 44. All three WSRL fits used the full 24-day online budget. Only validation improvements replaced the initial checkpoint.
 
-Of the 18 D3 fits capped at 240 episodes, 7 stopped early. The resource table reports the actual episodes collected and the episode selected on VAL_P3.
+Of the 18 D3 fits capped at 240 episodes, 11 stopped early. The resource table reports the actual episodes collected and the episode selected on VAL_P3.
 
 These descriptive rankings use the frozen development panel. Native verification uses separate seed-42 validation rankings established before the screen. Shared traffic days pair the controllers. Training seeds measure variation across fits on the same 16 traffic days.
 
@@ -25,6 +25,8 @@ These descriptive rankings use the frozen development panel. Native verification
 The 12 disjoint partitions include the eight Pilot 1C partitions. The sealed range is excluded from every simulator allowlist. The two disjoint eight-day blocks form the 16-day panel. Block 1 covers 13001–13008 and Block 2 covers 13009–13016. Each day crosses all 16 cells. The pilot stressed subset fixes ρ = 0.5 and pressure = 1.0 for H360/σ75 and H600/σ120. The JSON also pools each stress regime over all four load combinations.
 
 Every new checkpoint minimizes mean core cost on VAL_P3, two passes over the 16 cells. The pooled and separate fresh blocks have no role in fitting, early stopping or parity selection. All controllers use the same one-second menu, stops 2–5, mandatory service, physical merge priority and causal link_one tracker. All learned deployments share the 19 local inputs and four own plus four rival slots. L0 substitutes published rival times. The matched planners retain the pilot's shared price of 4.
+
+Track 2 calls Pilot 1C `verify_training()` before loading frozen weights. It checks the training digest and the encoder contract against the current sources and training-day fixture. The panel identity in `checkpoints.json` binds the verified `contract_sha256` value `e6aa492f855b0a4aad1daa42d54227ef7e71341c135f474a9148eb1f3ee35300` alongside checkpoint digests, planner prices and native selections.
 
 Frozen behavior archive SHA-256 `f44b207221490c59b1dcba16ccc6393662202e26e9e6fae3c1cf4d8909978d3f`. Its 48 days contain 21,504 decisions. The intercept adds one four-output linear head on the stationary actor representation. It fits b_ψ(o) + d_θ(o,a) to the pilot trace minus continuation, retaining d_θ(o,r) = 0 exactly. Only d_θ ranks the menu. Both conservative weights receive 10,000 updates, with 500-step target refreshes, followed by six online batches of 150 updates. The lower expectile centers offline and older rows. The newest online batch uses the mean.
 
@@ -38,6 +40,8 @@ All ten controls reuse the ResidualQ vehicle and trunk networks. Behavior BC use
 
 The faithful suffix identifies the requested reward family. The categorical menu, observation budget and clipped shared-policy updates are Phase 3 adaptations. [Wang and Sun 2020](https://lijunsun.github.io/files/papers/2020-TRC-Bus.pdf) motivates a critic that tracks earlier peer actions. The regularity cost uses the absolute front–back gap divided by H plus a holding penalty. [Wang and Sun 2021](https://ijcai.org/proceedings/2021/60) motivates the asynchronous event critic. It attends to all active same-direction buses on both lines during training and uses normalized headway variance plus dwell cost. [Li et al. 2026](https://doi.org/10.1016/j.tre.2025.104603) motivates multi-line graph control. Vehicle messages pass through a shared stop using causal headway and queue features. The regularity objective adds queue pressure and interline imbalance. Privileged state and joint action history stay in the critic. Welfare rows use negative directional core increments plus background increments weighted by N_bg/N_core, with the negative sign applying to both.
 
+For all three faithful rewards, each headway term enters the directional reward stream at the latest decision among the visit and its available departure neighbors. A missing neighbor contributes a nominal gap. Single-berth service prevents a later decision from changing those departures. Holding and dwell penalties stay with the current decision, as does Li's queue pressure measured just before the next directional action (zero at the tail). This preserves the directional total and includes every affected headway term in the acting bus's forward GAE calculation.
+
 All D3 rows collect on-policy experience on the 48 + 24 assigned days. The capped row continues the same fit for up to 168 extra days, completing 15 passes over the factorial at the full cap. It stops after two consecutive validation checks without improvement after episode 72. Each row charges its full prefix. Actual episode counts appear below.
 
 ### Units and scope
@@ -45,8 +49,6 @@ All D3 rows collect on-policy experience on the 48 + 24 assigned days. The cappe
 Y = 2 × waiting + riding in seconds per passenger. Core and background use equal day-cell weights as in Pilot 1C. Y_all divides the sum of integer passenger-seconds across both cohorts and the entire slice by the corresponding passenger count. The tables also give passenger-weighted costs for each cohort. A pooled Y_all can fall outside the two equal-cell means because higher-volume cells carry more weight. It lies between the two passenger-weighted cohort costs. The JSON includes all integer numerators and denominators. Denials and bus-hours are per day-cell. Completion uses summed counts. Lower cost is better. Signed differences are row minus comparator. SD is the sample SD over three training seeds.
 
 CPU measurements used AMD Ryzen 9 7945HX with Radeon Graphics, Torch 2.4.1, one Torch thread per worker and a cap of 8 workers on resumed runs. Batch-one times in ms include the causal observation read and action selection on 1,000 common requests after one warm-up. Host contention affects wall times and latency. Fit time includes validation. Total wall time sums completed job durations including timing requests. It excludes interrupted attempts, queueing and report generation. Vehicle-seconds and controlled decisions include charged data, validation, fresh evaluation, audit replays and both native and fast verification. Microbenchmark prefixes are timed separately. The pilot policies and fixed planners have zero new training cost. Their historical fitting is excluded. The fixed planners are evaluated once and shared across seeds. The two D3 caps share the first 72 episodes. Summing both caps counts that prefix twice.
-
-Resuming WangSun2020_PPO_faithful_240 seed 43, WangSun2020_PPO_faithful_240 seed 44 required rebuilding the optimizer state through episode 72. The original 72-episode reports and checkpoints remain intact. The longer fits include reconstruction time and reuse the validated prefix scores.
 
 ## Paired core differences and optimization variation
 
@@ -72,16 +74,16 @@ Each difference is the mean change in pooled core cost against the named compara
 | RLPD_hybrid | 808.593 ± 7.773 | +31.039 | +28.874 | +29.149 | +2.561 | +30.690 | +28.059 |
 | Ensemble_SAC_hybrid | 800.128 ± 2.067 | +22.575 | +20.409 | +20.685 | -5.903 | +22.226 | +19.594 |
 | Distributional_QR_hybrid | 804.777 ± 3.200 | +27.223 | +25.058 | +25.333 | -1.254 | +26.875 | +24.243 |
-| WangSun2020_PPO_faithful_72 | 802.299 ± 13.502 | +24.745 | +22.580 | +22.855 | -3.733 | +24.396 | +21.765 |
-| WangSun2020_PPO_faithful_240 | 794.353 ± 0.923 | +16.800 | +14.634 | +14.910 | -11.678 | +16.451 | +13.819 |
+| WangSun2020_PPO_faithful_72 | 794.571 ± 0.364 | +17.017 | +14.852 | +15.127 | -11.461 | +16.668 | +14.037 |
+| WangSun2020_PPO_faithful_240 | 794.571 ± 0.364 | +17.017 | +14.852 | +15.127 | -11.461 | +16.668 | +14.037 |
 | WangSun2020_PPO_welfare_72 | 815.307 ± 2.749 | +37.754 | +35.589 | +35.864 | +9.276 | +37.405 | +34.773 |
 | WangSun2020_PPO_welfare_240 | 792.836 ± 0.991 | +15.282 | +13.117 | +13.392 | -13.196 | +14.933 | +12.301 |
-| WangSun2021_AsyncGraph_faithful_72 | 793.299 ± 0.331 | +15.746 | +13.580 | +13.856 | -12.732 | +15.397 | +12.765 |
-| WangSun2021_AsyncGraph_faithful_240 | 791.303 ± 2.206 | +13.750 | +11.585 | +11.860 | -14.728 | +13.401 | +10.769 |
+| WangSun2021_AsyncGraph_faithful_72 | 792.301 ± 1.323 | +14.748 | +12.582 | +12.858 | -13.730 | +14.399 | +11.767 |
+| WangSun2021_AsyncGraph_faithful_240 | 791.043 ± 1.718 | +13.489 | +11.324 | +11.599 | -14.989 | +13.140 | +10.509 |
 | WangSun2021_AsyncGraph_welfare_72 | 830.362 ± 62.952 | +52.808 | +50.643 | +50.918 | +24.331 | +52.460 | +49.828 |
 | WangSun2021_AsyncGraph_welfare_240 | 790.074 ± 2.763 | +12.520 | +10.355 | +10.630 | -15.958 | +12.171 | +9.539 |
-| Li2026_GraphMultiLine_faithful_72 | 821.023 ± 22.813 | +43.470 | +41.305 | +41.580 | +14.992 | +43.121 | +40.489 |
-| Li2026_GraphMultiLine_faithful_240 | 815.453 ± 18.748 | +37.899 | +35.734 | +36.009 | +9.421 | +37.550 | +34.918 |
+| Li2026_GraphMultiLine_faithful_72 | 808.715 ± 12.039 | +31.162 | +28.997 | +29.272 | +2.684 | +30.813 | +28.181 |
+| Li2026_GraphMultiLine_faithful_240 | 808.028 ± 11.326 | +30.474 | +28.309 | +28.584 | +1.996 | +30.125 | +27.494 |
 | Li2026_GraphMultiLine_welfare_72 | 828.003 ± 48.859 | +50.449 | +48.284 | +48.559 | +21.971 | +50.100 | +47.469 |
 | Li2026_GraphMultiLine_welfare_240 | 792.908 ± 0.442 | +15.355 | +13.190 | +13.465 | -13.123 | +15.006 | +12.374 |
 
@@ -164,36 +166,36 @@ C, B and A denote Y_core, Y_background and Y_all. H360 and H600 give separate st
 | Distributional_QR_hybrid | 42 | 803.914 | 840.831 | 796.964 | 799.338 | 845.067 | 795.463 | 801.626 | 842.949 | 796.214 | 743.217 | 768.558 | 730.140 | 644.172 | 842.263 | 14.496 | 21.559 | 100.0000 | 98.6730 | 25.3038 |
 | Distributional_QR_hybrid | 43 | 810.882 | 838.596 | 801.103 | 805.168 | 842.720 | 799.042 | 808.025 | 840.658 | 800.072 | 752.281 | 766.897 | 734.598 | 652.950 | 851.613 | 17.180 | 20.641 | 100.0000 | 98.6730 | 25.4213 |
 | Distributional_QR_hybrid | 44 | 807.223 | 835.509 | 795.498 | 802.137 | 839.384 | 793.560 | 804.680 | 837.446 | 794.529 | 753.301 | 765.087 | 732.185 | 641.767 | 864.836 | 15.109 | 19.504 | 100.0000 | 98.6674 | 25.2417 |
-| WangSun2020_PPO_faithful_72 | 42 | 795.479 | 828.772 | 786.685 | 791.098 | 832.122 | 784.953 | 793.289 | 830.447 | 785.819 | 728.978 | 754.315 | 715.977 | 630.793 | 827.163 | 8.883 | 17.559 | 100.0000 | 98.6669 | 25.1201 |
-| WangSun2020_PPO_faithful_72 | 43 | 818.019 | 867.428 | 815.712 | 817.627 | 873.092 | 817.181 | 817.823 | 870.260 | 816.447 | 743.119 | 787.536 | 738.386 | 646.349 | 839.889 | 8.469 | 20.371 | 100.0000 | 98.6847 | 26.8882 |
-| WangSun2020_PPO_faithful_72 | 44 | 798.003 | 826.424 | 786.978 | 793.567 | 828.879 | 785.194 | 795.785 | 827.651 | 786.086 | 731.850 | 752.957 | 716.575 | 631.022 | 832.677 | 8.859 | 17.176 | 100.0000 | 98.6628 | 25.1170 |
-| WangSun2020_PPO_faithful_240 | 42 | 795.479 | 828.772 | 786.685 | 791.098 | 832.122 | 784.953 | 793.289 | 830.447 | 785.819 | 728.978 | 754.315 | 715.977 | 630.793 | 827.163 | 8.883 | 17.559 | 100.0000 | 98.6669 | 25.1201 |
-| WangSun2020_PPO_faithful_240 | 43 | 795.974 | 826.171 | 785.779 | 793.904 | 830.498 | 785.710 | 794.939 | 828.335 | 785.744 | 726.722 | 752.199 | 713.831 | 628.574 | 824.869 | 7.137 | 16.516 | 100.0000 | 98.6669 | 25.2823 |
-| WangSun2020_PPO_faithful_240 | 44 | 795.908 | 828.211 | 786.512 | 793.755 | 832.271 | 786.280 | 794.832 | 830.241 | 786.396 | 726.714 | 753.429 | 714.343 | 628.583 | 824.845 | 7.137 | 17.344 | 100.0000 | 98.6669 | 25.3111 |
+| WangSun2020_PPO_faithful_72 | 42 | 796.922 | 831.448 | 788.926 | 791.872 | 834.832 | 786.852 | 794.397 | 833.140 | 787.889 | 735.640 | 757.502 | 720.838 | 636.325 | 834.955 | 11.797 | 18.227 | 100.0000 | 98.6677 | 25.0215 |
+| WangSun2020_PPO_faithful_72 | 43 | 796.832 | 845.716 | 794.466 | 791.821 | 849.493 | 792.658 | 794.327 | 847.605 | 793.562 | 735.975 | 769.543 | 725.738 | 636.326 | 835.625 | 12.289 | 17.879 | 100.0000 | 98.6847 | 25.2780 |
+| WangSun2020_PPO_faithful_72 | 44 | 795.349 | 833.176 | 788.713 | 794.629 | 838.100 | 789.469 | 794.989 | 835.638 | 789.091 | 725.346 | 758.408 | 715.806 | 627.180 | 823.512 | 6.812 | 20.309 | 100.0000 | 98.6669 | 25.4649 |
+| WangSun2020_PPO_faithful_240 | 42 | 796.922 | 831.448 | 788.926 | 791.872 | 834.832 | 786.852 | 794.397 | 833.140 | 787.889 | 735.640 | 757.502 | 720.838 | 636.325 | 834.955 | 11.797 | 18.227 | 100.0000 | 98.6677 | 25.0215 |
+| WangSun2020_PPO_faithful_240 | 43 | 796.832 | 845.716 | 794.466 | 791.821 | 849.493 | 792.658 | 794.327 | 847.605 | 793.562 | 735.975 | 769.543 | 725.738 | 636.326 | 835.625 | 12.289 | 17.879 | 100.0000 | 98.6847 | 25.2780 |
+| WangSun2020_PPO_faithful_240 | 44 | 795.349 | 833.176 | 788.713 | 794.629 | 838.100 | 789.469 | 794.989 | 835.638 | 789.091 | 725.346 | 758.408 | 715.806 | 627.180 | 823.512 | 6.812 | 20.309 | 100.0000 | 98.6669 | 25.4649 |
 | WangSun2020_PPO_welfare_72 | 42 | 819.411 | 829.308 | 803.245 | 814.584 | 831.323 | 801.226 | 816.997 | 830.315 | 802.235 | 778.537 | 767.984 | 751.002 | 684.882 | 872.192 | 37.055 | 21.867 | 100.0000 | 98.6699 | 24.8288 |
 | WangSun2020_PPO_welfare_72 | 43 | 811.580 | 860.881 | 809.866 | 812.690 | 866.348 | 811.926 | 812.135 | 863.615 | 810.896 | 739.947 | 781.072 | 733.619 | 643.148 | 836.747 | 9.992 | 21.219 | 100.0000 | 98.6847 | 26.6618 |
 | WangSun2020_PPO_welfare_72 | 44 | 819.204 | 828.723 | 802.861 | 814.376 | 830.653 | 800.786 | 816.790 | 829.688 | 801.824 | 777.761 | 767.956 | 750.501 | 683.646 | 871.876 | 36.703 | 21.863 | 100.0000 | 98.6643 | 24.8234 |
 | WangSun2020_PPO_welfare_240 | 42 | 795.801 | 820.157 | 784.702 | 790.693 | 821.939 | 782.208 | 793.247 | 821.048 | 783.455 | 752.587 | 754.058 | 729.615 | 657.446 | 847.727 | 24.309 | 17.543 | 100.0000 | 98.6628 | 24.2034 |
 | WangSun2020_PPO_welfare_240 | 43 | 794.384 | 847.966 | 795.450 | 789.026 | 851.052 | 793.192 | 791.705 | 849.509 | 794.321 | 750.161 | 775.983 | 737.527 | 656.210 | 844.112 | 23.895 | 18.852 | 100.0000 | 98.6847 | 24.9011 |
 | WangSun2020_PPO_welfare_240 | 44 | 795.803 | 825.648 | 786.816 | 791.307 | 827.472 | 784.603 | 793.555 | 826.560 | 785.709 | 752.361 | 755.692 | 730.198 | 656.926 | 847.795 | 23.629 | 17.855 | 100.0000 | 98.6661 | 24.4144 |
-| WangSun2021_AsyncGraph_faithful_72 | 42 | 795.974 | 826.288 | 787.126 | 791.144 | 828.171 | 784.738 | 793.559 | 827.230 | 785.932 | 752.518 | 756.487 | 730.628 | 657.225 | 847.811 | 24.094 | 18.293 | 100.0000 | 98.6664 | 24.3999 |
-| WangSun2021_AsyncGraph_faithful_72 | 43 | 795.970 | 841.929 | 793.454 | 790.855 | 844.010 | 791.090 | 793.412 | 842.969 | 792.272 | 753.264 | 772.195 | 737.213 | 658.203 | 848.325 | 24.707 | 17.707 | 100.0000 | 98.6847 | 24.6311 |
-| WangSun2021_AsyncGraph_faithful_72 | 44 | 795.239 | 827.227 | 786.989 | 790.614 | 829.224 | 784.741 | 792.926 | 828.225 | 785.865 | 749.269 | 756.577 | 728.573 | 652.344 | 846.194 | 22.609 | 18.508 | 100.0000 | 98.6661 | 24.4508 |
-| WangSun2021_AsyncGraph_faithful_240 | 42 | 791.819 | 819.206 | 781.822 | 785.764 | 820.905 | 778.770 | 788.792 | 820.055 | 780.296 | 738.451 | 752.385 | 720.676 | 641.851 | 835.051 | 17.117 | 17.309 | 100.0000 | 98.6628 | 24.3324 |
-| WangSun2021_AsyncGraph_faithful_240 | 43 | 795.122 | 821.123 | 784.346 | 789.263 | 823.653 | 781.692 | 792.192 | 822.388 | 783.019 | 743.615 | 754.432 | 724.437 | 646.889 | 840.341 | 18.715 | 16.977 | 100.0000 | 98.6699 | 24.4419 |
-| WangSun2021_AsyncGraph_faithful_240 | 44 | 795.239 | 827.227 | 786.989 | 790.614 | 829.224 | 784.741 | 792.926 | 828.225 | 785.865 | 749.269 | 756.577 | 728.573 | 652.344 | 846.194 | 22.609 | 18.508 | 100.0000 | 98.6661 | 24.4508 |
+| WangSun2021_AsyncGraph_faithful_72 | 42 | 795.797 | 821.326 | 785.217 | 790.686 | 822.731 | 782.589 | 793.241 | 822.028 | 783.903 | 752.556 | 754.786 | 729.921 | 657.385 | 847.727 | 24.305 | 18.066 | 100.0000 | 98.6628 | 24.2138 |
+| WangSun2021_AsyncGraph_faithful_72 | 43 | 792.359 | 848.834 | 792.976 | 789.218 | 852.591 | 792.057 | 790.788 | 850.712 | 792.517 | 726.118 | 772.057 | 721.393 | 627.874 | 824.362 | 8.273 | 17.746 | 100.0000 | 98.6847 | 25.4850 |
+| WangSun2021_AsyncGraph_faithful_72 | 44 | 795.480 | 828.339 | 787.540 | 790.269 | 830.157 | 784.898 | 792.874 | 829.248 | 786.219 | 750.847 | 756.241 | 729.452 | 654.563 | 847.132 | 22.719 | 18.484 | 100.0000 | 98.6669 | 24.4936 |
+| WangSun2021_AsyncGraph_faithful_240 | 42 | 792.346 | 818.703 | 781.980 | 786.586 | 820.400 | 779.048 | 789.466 | 819.552 | 780.514 | 740.882 | 751.976 | 721.890 | 644.161 | 837.604 | 18.672 | 16.988 | 100.0000 | 98.6628 | 24.2838 |
+| WangSun2021_AsyncGraph_faithful_240 | 43 | 792.359 | 848.834 | 792.976 | 789.218 | 852.591 | 792.057 | 790.788 | 850.712 | 792.517 | 726.118 | 772.057 | 721.393 | 627.874 | 824.362 | 8.273 | 17.746 | 100.0000 | 98.6847 | 25.4850 |
+| WangSun2021_AsyncGraph_faithful_240 | 44 | 795.480 | 828.339 | 787.540 | 790.269 | 830.157 | 784.898 | 792.874 | 829.248 | 786.219 | 750.847 | 756.241 | 729.452 | 654.563 | 847.132 | 22.719 | 18.484 | 100.0000 | 98.6669 | 24.4936 |
 | WangSun2021_AsyncGraph_welfare_72 | 42 | 904.419 | 957.391 | 906.882 | 901.674 | 955.687 | 903.867 | 903.047 | 956.539 | 905.375 | 815.838 | 873.687 | 818.316 | 720.869 | 910.808 | 20.043 | 50.746 | 100.0000 | 98.6847 | 31.2317 |
 | WangSun2021_AsyncGraph_welfare_72 | 43 | 795.861 | 851.941 | 795.903 | 793.727 | 855.403 | 795.524 | 794.794 | 853.672 | 795.714 | 726.358 | 770.924 | 721.177 | 628.327 | 824.388 | 7.078 | 17.656 | 100.0000 | 98.6847 | 25.7746 |
 | WangSun2021_AsyncGraph_welfare_72 | 44 | 795.801 | 819.284 | 784.427 | 790.688 | 820.922 | 781.876 | 793.245 | 820.103 | 783.152 | 752.587 | 753.417 | 729.389 | 657.446 | 847.727 | 24.309 | 17.543 | 100.0000 | 98.6628 | 24.1868 |
 | WangSun2021_AsyncGraph_welfare_240 | 42 | 789.913 | 841.886 | 789.743 | 784.605 | 844.113 | 787.253 | 787.259 | 843.000 | 788.498 | 735.121 | 770.190 | 725.773 | 637.410 | 832.831 | 15.770 | 16.859 | 100.0000 | 98.6847 | 24.7662 |
 | WangSun2021_AsyncGraph_welfare_240 | 43 | 795.057 | 855.744 | 797.681 | 790.508 | 857.931 | 795.444 | 792.782 | 856.837 | 796.562 | 733.590 | 777.850 | 728.134 | 635.124 | 832.056 | 11.840 | 18.758 | 100.0000 | 98.6847 | 25.4676 |
 | WangSun2021_AsyncGraph_welfare_240 | 44 | 791.686 | 831.271 | 785.915 | 788.674 | 835.235 | 785.130 | 790.180 | 833.253 | 785.523 | 725.888 | 756.149 | 715.138 | 628.677 | 823.098 | 9.535 | 17.820 | 100.0000 | 98.6725 | 25.1100 |
-| Li2026_GraphMultiLine_faithful_72 | 42 | 832.576 | 895.595 | 835.273 | 833.337 | 899.806 | 836.402 | 832.957 | 897.700 | 835.837 | 738.661 | 810.632 | 745.169 | 638.951 | 838.371 | 3.152 | 33.777 | 100.0000 | 98.6847 | 28.2722 |
-| Li2026_GraphMultiLine_faithful_72 | 43 | 834.769 | 889.954 | 834.577 | 836.019 | 894.423 | 835.953 | 835.394 | 892.189 | 835.265 | 737.785 | 802.024 | 741.763 | 638.922 | 836.648 | 2.613 | 25.199 | 100.0000 | 98.6847 | 28.3805 |
-| Li2026_GraphMultiLine_faithful_72 | 44 | 795.744 | 833.437 | 788.893 | 793.694 | 837.236 | 788.559 | 794.719 | 835.337 | 788.726 | 726.200 | 760.814 | 717.189 | 628.466 | 823.935 | 7.098 | 21.422 | 100.0000 | 98.6669 | 25.3827 |
-| Li2026_GraphMultiLine_faithful_240 | 42 | 819.050 | 878.495 | 821.085 | 821.802 | 883.793 | 823.768 | 820.426 | 881.144 | 822.426 | 723.032 | 792.662 | 730.415 | 628.749 | 817.314 | 1.578 | 29.988 | 100.0000 | 98.6781 | 27.7291 |
-| Li2026_GraphMultiLine_faithful_240 | 43 | 830.366 | 887.882 | 831.970 | 832.059 | 893.163 | 834.064 | 831.213 | 890.523 | 833.017 | 733.720 | 803.208 | 740.264 | 636.889 | 830.551 | 1.539 | 29.980 | 100.0000 | 98.6760 | 28.1913 |
-| Li2026_GraphMultiLine_faithful_240 | 44 | 795.744 | 833.437 | 788.893 | 793.694 | 837.236 | 788.559 | 794.719 | 835.337 | 788.726 | 726.200 | 760.814 | 717.189 | 628.466 | 823.935 | 7.098 | 21.422 | 100.0000 | 98.6669 | 25.3827 |
+| Li2026_GraphMultiLine_faithful_72 | 42 | 818.021 | 861.895 | 813.672 | 816.951 | 867.869 | 815.001 | 817.486 | 864.882 | 814.337 | 745.342 | 784.170 | 738.102 | 647.349 | 843.335 | 9.762 | 24.504 | 100.0000 | 98.6811 | 26.6621 |
+| Li2026_GraphMultiLine_faithful_72 | 43 | 814.311 | 852.347 | 807.662 | 813.030 | 856.723 | 808.009 | 813.671 | 854.535 | 807.836 | 741.461 | 774.507 | 731.646 | 644.480 | 838.442 | 9.840 | 19.465 | 100.0000 | 98.6847 | 26.3063 |
+| Li2026_GraphMultiLine_faithful_72 | 44 | 796.091 | 828.255 | 786.674 | 793.888 | 832.345 | 786.404 | 794.989 | 830.300 | 786.539 | 727.408 | 753.652 | 714.878 | 629.564 | 825.253 | 6.707 | 17.285 | 100.0000 | 98.6669 | 25.3143 |
+| Li2026_GraphMultiLine_faithful_240 | 42 | 813.655 | 864.485 | 810.891 | 817.191 | 870.950 | 814.684 | 815.423 | 867.717 | 812.787 | 723.005 | 780.452 | 724.058 | 625.103 | 820.907 | 1.727 | 25.703 | 100.0000 | 98.6725 | 27.2365 |
+| Li2026_GraphMultiLine_faithful_240 | 43 | 814.311 | 852.347 | 807.662 | 813.030 | 856.723 | 808.009 | 813.671 | 854.535 | 807.836 | 741.461 | 774.507 | 731.646 | 644.480 | 838.442 | 9.840 | 19.465 | 100.0000 | 98.6847 | 26.3063 |
+| Li2026_GraphMultiLine_faithful_240 | 44 | 796.091 | 828.255 | 786.674 | 793.888 | 832.345 | 786.404 | 794.989 | 830.300 | 786.539 | 727.408 | 753.652 | 714.878 | 629.564 | 825.253 | 6.707 | 17.285 | 100.0000 | 98.6669 | 25.3143 |
 | Li2026_GraphMultiLine_welfare_72 | 42 | 883.561 | 947.599 | 888.021 | 883.854 | 946.531 | 887.305 | 883.708 | 947.065 | 887.663 | 772.954 | 849.946 | 783.519 | 677.870 | 868.037 | 5.293 | 36.008 | 100.0000 | 98.6847 | 30.5383 |
 | Li2026_GraphMultiLine_welfare_72 | 43 | 807.891 | 865.149 | 810.041 | 807.889 | 871.787 | 812.117 | 807.890 | 868.468 | 811.079 | 741.092 | 785.939 | 736.711 | 644.777 | 837.406 | 13.520 | 23.293 | 100.0000 | 98.6847 | 26.5231 |
 | Li2026_GraphMultiLine_welfare_72 | 44 | 794.970 | 824.829 | 785.660 | 789.851 | 827.227 | 783.319 | 792.411 | 826.028 | 784.489 | 747.536 | 753.833 | 726.475 | 650.825 | 844.248 | 20.270 | 17.828 | 100.0000 | 98.6649 | 24.4655 |
@@ -279,14 +281,14 @@ Each weighted cost divides total integer passenger-seconds by total passengers i
 | Distributional_QR_hybrid | Block 2 | 779.714 | 817.766 | 796.022 | 13.448 | 19.495 | 100.0000 | 98.5762 | 25.3183 |
 | Distributional_QR_hybrid | Pooled | 782.153 | 816.652 | 796.939 | 15.595 | 20.568 | 100.0000 | 98.6711 | 25.3223 |
 | Distributional_QR_hybrid | Stressed | 723.774 | 743.686 | 732.308 | 79.250 | 77.500 | 100.0000 | 99.0354 | 26.5932 |
-| WangSun2020_PPO_faithful_72 | Block 1 | 781.078 | 816.966 | 796.459 | 9.779 | 19.383 | 100.0000 | 98.7627 | 25.7181 |
-| WangSun2020_PPO_faithful_72 | Block 2 | 778.124 | 819.311 | 795.776 | 7.695 | 17.354 | 100.0000 | 98.5803 | 25.6988 |
-| WangSun2020_PPO_faithful_72 | Pooled | 779.601 | 818.139 | 796.117 | 8.737 | 18.368 | 100.0000 | 98.6715 | 25.7084 |
-| WangSun2020_PPO_faithful_72 | Stressed | 710.000 | 741.840 | 723.646 | 46.740 | 69.188 | 100.0000 | 99.0348 | 26.9418 |
-| WangSun2020_PPO_faithful_240 | Block 1 | 773.031 | 804.051 | 786.326 | 8.549 | 18.013 | 100.0000 | 98.7590 | 25.2527 |
-| WangSun2020_PPO_faithful_240 | Block 2 | 770.207 | 806.234 | 785.647 | 6.888 | 16.266 | 100.0000 | 98.5748 | 25.2229 |
-| WangSun2020_PPO_faithful_240 | Pooled | 771.619 | 805.143 | 785.986 | 7.719 | 17.139 | 100.0000 | 98.6669 | 25.2378 |
-| WangSun2020_PPO_faithful_240 | Stressed | 702.933 | 730.429 | 714.717 | 41.312 | 64.719 | 100.0000 | 99.0267 | 26.4828 |
+| WangSun2020_PPO_faithful_72 | Block 1 | 774.025 | 812.938 | 790.702 | 11.685 | 19.786 | 100.0000 | 98.7639 | 25.2636 |
+| WangSun2020_PPO_faithful_72 | Block 2 | 770.476 | 815.238 | 789.660 | 8.914 | 17.823 | 100.0000 | 98.5823 | 25.2460 |
+| WangSun2020_PPO_faithful_72 | Pooled | 772.250 | 814.088 | 790.181 | 10.299 | 18.805 | 100.0000 | 98.6731 | 25.2548 |
+| WangSun2020_PPO_faithful_72 | Stressed | 707.559 | 738.440 | 720.794 | 54.875 | 70.812 | 100.0000 | 99.0359 | 26.4797 |
+| WangSun2020_PPO_faithful_240 | Block 1 | 774.025 | 812.938 | 790.702 | 11.685 | 19.786 | 100.0000 | 98.7639 | 25.2636 |
+| WangSun2020_PPO_faithful_240 | Block 2 | 770.476 | 815.238 | 789.660 | 8.914 | 17.823 | 100.0000 | 98.5823 | 25.2460 |
+| WangSun2020_PPO_faithful_240 | Pooled | 772.250 | 814.088 | 790.181 | 10.299 | 18.805 | 100.0000 | 98.6731 | 25.2548 |
+| WangSun2020_PPO_faithful_240 | Stressed | 707.559 | 738.440 | 720.794 | 54.875 | 70.812 | 100.0000 | 99.0359 | 26.4797 |
 | WangSun2020_PPO_welfare_72 | Block 1 | 796.026 | 817.721 | 805.324 | 29.932 | 22.531 | 100.0000 | 98.7651 | 25.4441 |
 | WangSun2020_PPO_welfare_72 | Block 2 | 793.266 | 819.820 | 804.646 | 25.901 | 20.768 | 100.0000 | 98.5809 | 25.4319 |
 | WangSun2020_PPO_welfare_72 | Pooled | 794.646 | 818.770 | 804.985 | 27.917 | 21.650 | 100.0000 | 98.6730 | 25.4380 |
@@ -295,14 +297,14 @@ Each weighted cost divides total integer passenger-seconds by total passengers i
 | WangSun2020_PPO_welfare_240 | Block 2 | 769.799 | 809.158 | 786.667 | 20.938 | 17.422 | 100.0000 | 98.5797 | 24.5017 |
 | WangSun2020_PPO_welfare_240 | Pooled | 772.280 | 808.559 | 787.828 | 23.944 | 18.083 | 100.0000 | 98.6712 | 24.5063 |
 | WangSun2020_PPO_welfare_240 | Stressed | 727.992 | 738.386 | 732.447 | 116.979 | 69.823 | 100.0000 | 99.0348 | 25.9389 |
-| WangSun2021_AsyncGraph_faithful_72 | Block 1 | 775.017 | 808.086 | 789.190 | 26.779 | 18.753 | 100.0000 | 98.7634 | 24.4944 |
-| WangSun2021_AsyncGraph_faithful_72 | Block 2 | 770.188 | 809.081 | 786.856 | 20.828 | 17.586 | 100.0000 | 98.5814 | 24.4935 |
-| WangSun2021_AsyncGraph_faithful_72 | Pooled | 772.603 | 808.583 | 788.023 | 23.803 | 18.169 | 100.0000 | 98.6724 | 24.4939 |
-| WangSun2021_AsyncGraph_faithful_72 | Stressed | 727.744 | 737.997 | 732.138 | 115.635 | 69.771 | 100.0000 | 99.0354 | 25.8859 |
-| WangSun2021_AsyncGraph_faithful_240 | Block 1 | 772.901 | 799.698 | 784.386 | 22.326 | 18.307 | 100.0000 | 98.7600 | 24.4117 |
-| WangSun2021_AsyncGraph_faithful_240 | Block 2 | 767.467 | 800.758 | 781.734 | 16.635 | 16.888 | 100.0000 | 98.5726 | 24.4050 |
-| WangSun2021_AsyncGraph_faithful_240 | Pooled | 770.184 | 800.228 | 783.060 | 19.480 | 17.598 | 100.0000 | 98.6663 | 24.4084 |
-| WangSun2021_AsyncGraph_faithful_240 | Stressed | 719.591 | 731.191 | 724.562 | 95.062 | 67.188 | 100.0000 | 99.0272 | 25.8246 |
+| WangSun2021_AsyncGraph_faithful_72 | Block 1 | 773.212 | 809.065 | 788.578 | 20.839 | 18.818 | 100.0000 | 98.7627 | 24.7370 |
+| WangSun2021_AsyncGraph_faithful_72 | Block 2 | 768.717 | 810.246 | 786.515 | 16.026 | 17.380 | 100.0000 | 98.5803 | 24.7246 |
+| WangSun2021_AsyncGraph_faithful_72 | Pooled | 770.964 | 809.656 | 787.546 | 18.432 | 18.099 | 100.0000 | 98.6715 | 24.7308 |
+| WangSun2021_AsyncGraph_faithful_72 | Stressed | 719.032 | 737.441 | 726.922 | 88.729 | 68.750 | 100.0000 | 99.0348 | 26.1144 |
+| WangSun2021_AsyncGraph_faithful_240 | Block 1 | 771.925 | 808.264 | 787.499 | 18.898 | 18.490 | 100.0000 | 98.7627 | 24.7613 |
+| WangSun2021_AsyncGraph_faithful_240 | Block 2 | 767.204 | 809.508 | 785.334 | 14.211 | 16.990 | 100.0000 | 98.5803 | 24.7470 |
+| WangSun2021_AsyncGraph_faithful_240 | Pooled | 769.565 | 808.886 | 786.416 | 16.555 | 17.740 | 100.0000 | 98.6715 | 24.7541 |
+| WangSun2021_AsyncGraph_faithful_240 | Stressed | 715.012 | 736.555 | 724.245 | 79.323 | 67.333 | 100.0000 | 99.0348 | 26.1437 |
 | WangSun2021_AsyncGraph_welfare_72 | Block 1 | 810.549 | 853.767 | 829.071 | 19.034 | 29.872 | 100.0000 | 98.7671 | 27.0732 |
 | WangSun2021_AsyncGraph_welfare_72 | Block 2 | 807.086 | 853.760 | 827.089 | 15.253 | 27.424 | 100.0000 | 98.5877 | 27.0555 |
 | WangSun2021_AsyncGraph_welfare_72 | Pooled | 808.818 | 853.763 | 828.080 | 17.143 | 28.648 | 100.0000 | 98.6774 | 27.0644 |
@@ -311,14 +313,14 @@ Each weighted cost divides total integer passenger-seconds by total passengers i
 | WangSun2021_AsyncGraph_welfare_240 | Block 2 | 766.116 | 820.155 | 789.276 | 10.461 | 17.036 | 100.0000 | 98.5908 | 25.1093 |
 | WangSun2021_AsyncGraph_welfare_240 | Pooled | 768.276 | 819.418 | 790.194 | 12.382 | 17.812 | 100.0000 | 98.6806 | 25.1146 |
 | WangSun2021_AsyncGraph_welfare_240 | Stressed | 707.084 | 744.256 | 723.015 | 61.531 | 67.438 | 100.0000 | 99.0479 | 26.4529 |
-| Li2026_GraphMultiLine_faithful_72 | Block 1 | 797.097 | 849.560 | 819.581 | 4.667 | 28.276 | 100.0000 | 98.7678 | 27.3549 |
-| Li2026_GraphMultiLine_faithful_72 | Block 2 | 796.665 | 851.824 | 820.305 | 3.909 | 25.323 | 100.0000 | 98.5897 | 27.3354 |
-| Li2026_GraphMultiLine_faithful_72 | Pooled | 796.881 | 850.692 | 819.943 | 4.288 | 26.799 | 100.0000 | 98.6788 | 27.3451 |
-| Li2026_GraphMultiLine_faithful_72 | Stressed | 709.523 | 768.285 | 734.707 | 24.760 | 98.188 | 100.0000 | 99.0441 | 28.3211 |
-| Li2026_GraphMultiLine_faithful_240 | Block 1 | 791.652 | 843.758 | 813.983 | 3.714 | 28.531 | 100.0000 | 98.7661 | 27.1070 |
-| Li2026_GraphMultiLine_faithful_240 | Block 2 | 791.993 | 846.758 | 815.464 | 3.096 | 25.729 | 100.0000 | 98.5813 | 27.0950 |
-| Li2026_GraphMultiLine_faithful_240 | Pooled | 791.822 | 845.258 | 814.723 | 3.405 | 27.130 | 100.0000 | 98.6737 | 27.1010 |
-| Li2026_GraphMultiLine_faithful_240 | Stressed | 703.580 | 763.568 | 729.289 | 19.823 | 99.021 | 100.0000 | 99.0359 | 28.0258 |
+| Li2026_GraphMultiLine_faithful_72 | Block 1 | 786.870 | 823.735 | 802.669 | 9.404 | 21.547 | 100.0000 | 98.7674 | 26.1064 |
+| Li2026_GraphMultiLine_faithful_72 | Block 2 | 785.263 | 826.973 | 803.138 | 8.135 | 19.289 | 100.0000 | 98.5877 | 26.0820 |
+| Li2026_GraphMultiLine_faithful_72 | Pooled | 786.066 | 825.354 | 802.904 | 8.770 | 20.418 | 100.0000 | 98.6776 | 26.0942 |
+| Li2026_GraphMultiLine_faithful_72 | Stressed | 713.669 | 747.594 | 728.208 | 45.792 | 75.979 | 100.0000 | 99.0424 | 27.2958 |
+| Li2026_GraphMultiLine_faithful_240 | Block 1 | 784.764 | 824.380 | 801.742 | 6.484 | 21.849 | 100.0000 | 98.7661 | 26.2957 |
+| Li2026_GraphMultiLine_faithful_240 | Block 2 | 784.511 | 827.728 | 803.032 | 5.698 | 19.786 | 100.0000 | 98.5833 | 26.2756 |
+| Li2026_GraphMultiLine_faithful_240 | Pooled | 784.637 | 826.054 | 802.387 | 6.091 | 20.818 | 100.0000 | 98.6747 | 26.2857 |
+| Li2026_GraphMultiLine_faithful_240 | Stressed | 706.231 | 746.589 | 723.527 | 31.792 | 77.250 | 100.0000 | 99.0392 | 27.3941 |
 | Li2026_GraphMultiLine_welfare_72 | Block 1 | 806.496 | 856.457 | 827.908 | 14.302 | 26.638 | 100.0000 | 98.7671 | 27.1708 |
 | Li2026_GraphMultiLine_welfare_72 | Block 2 | 804.788 | 857.970 | 827.580 | 11.753 | 24.781 | 100.0000 | 98.5891 | 27.1805 |
 | Li2026_GraphMultiLine_welfare_72 | Pooled | 805.642 | 857.213 | 827.744 | 13.027 | 25.710 | 100.0000 | 98.6781 | 27.1757 |
@@ -373,16 +375,16 @@ C, B and A denote Y_core, Y_background and Y_all in seconds per passenger. Block
 | RLPD_hybrid | 809.208 | 852.587 | 805.323 | 807.977 | 857.635 | 806.025 | 808.593 | 855.111 | 805.674 | 736.585 | 778.210 | 730.948 |
 | Ensemble_SAC_hybrid | 801.341 | 840.547 | 795.626 | 798.915 | 844.755 | 795.350 | 800.128 | 842.651 | 795.488 | 734.072 | 766.995 | 725.111 |
 | Distributional_QR_hybrid | 807.340 | 838.312 | 797.855 | 802.214 | 842.390 | 796.022 | 804.777 | 840.351 | 796.939 | 749.600 | 766.847 | 732.308 |
-| WangSun2020_PPO_faithful_72 | 803.834 | 840.875 | 796.459 | 800.764 | 844.698 | 795.776 | 802.299 | 842.786 | 796.117 | 734.649 | 764.936 | 723.646 |
-| WangSun2020_PPO_faithful_240 | 795.787 | 827.718 | 786.326 | 792.919 | 831.630 | 785.647 | 794.353 | 829.674 | 785.986 | 727.471 | 753.314 | 714.717 |
+| WangSun2020_PPO_faithful_72 | 796.368 | 836.780 | 790.702 | 792.774 | 840.808 | 789.660 | 794.571 | 838.794 | 790.181 | 732.320 | 761.818 | 720.794 |
+| WangSun2020_PPO_faithful_240 | 796.368 | 836.780 | 790.702 | 792.774 | 840.808 | 789.660 | 794.571 | 838.794 | 790.181 | 732.320 | 761.818 | 720.794 |
 | WangSun2020_PPO_welfare_72 | 816.732 | 839.637 | 805.324 | 813.883 | 842.775 | 804.646 | 815.307 | 841.206 | 804.985 | 765.415 | 772.338 | 745.041 |
 | WangSun2020_PPO_welfare_240 | 795.329 | 831.257 | 788.989 | 790.342 | 833.487 | 786.667 | 792.836 | 832.372 | 787.828 | 751.703 | 761.911 | 732.447 |
-| WangSun2021_AsyncGraph_faithful_72 | 795.728 | 831.815 | 789.190 | 790.871 | 833.802 | 786.856 | 793.299 | 832.808 | 788.023 | 751.684 | 761.753 | 732.138 |
-| WangSun2021_AsyncGraph_faithful_240 | 794.060 | 822.518 | 784.386 | 788.547 | 824.594 | 781.734 | 791.303 | 823.556 | 783.060 | 743.778 | 754.465 | 724.562 |
+| WangSun2021_AsyncGraph_faithful_72 | 794.545 | 832.833 | 788.578 | 790.057 | 835.159 | 786.515 | 792.301 | 833.996 | 787.546 | 743.174 | 761.028 | 726.922 |
+| WangSun2021_AsyncGraph_faithful_240 | 793.395 | 831.959 | 787.499 | 788.691 | 834.383 | 785.334 | 791.043 | 833.171 | 786.416 | 739.283 | 760.091 | 724.245 |
 | WangSun2021_AsyncGraph_welfare_72 | 832.027 | 876.205 | 829.071 | 828.697 | 877.337 | 827.089 | 830.362 | 876.771 | 828.080 | 764.927 | 799.343 | 756.294 |
 | WangSun2021_AsyncGraph_welfare_240 | 792.218 | 842.967 | 791.113 | 787.929 | 845.759 | 789.276 | 790.074 | 844.363 | 790.194 | 731.533 | 768.063 | 723.015 |
-| Li2026_GraphMultiLine_faithful_72 | 821.030 | 872.996 | 819.581 | 821.017 | 877.155 | 820.305 | 821.023 | 875.075 | 819.943 | 734.215 | 791.157 | 734.707 |
-| Li2026_GraphMultiLine_faithful_240 | 815.054 | 866.605 | 813.983 | 815.852 | 871.397 | 815.464 | 815.453 | 869.001 | 814.723 | 727.651 | 785.562 | 729.289 |
+| Li2026_GraphMultiLine_faithful_72 | 809.474 | 847.499 | 802.669 | 807.957 | 852.312 | 803.138 | 808.715 | 849.906 | 802.904 | 738.070 | 770.776 | 728.208 |
+| Li2026_GraphMultiLine_faithful_240 | 808.019 | 848.362 | 801.742 | 808.037 | 853.339 | 803.032 | 808.028 | 850.851 | 802.387 | 730.625 | 769.537 | 723.527 |
 | Li2026_GraphMultiLine_welfare_72 | 828.808 | 879.192 | 827.908 | 827.198 | 881.848 | 827.580 | 828.003 | 880.520 | 827.744 | 753.861 | 796.573 | 748.902 |
 | Li2026_GraphMultiLine_welfare_240 | 794.898 | 834.812 | 789.497 | 790.919 | 837.374 | 787.815 | 792.908 | 836.093 | 788.656 | 741.279 | 762.793 | 726.594 |
 
@@ -440,36 +442,36 @@ Val core gives the selected VAL_P3 cost. Selected identifies the deployed checkp
 | Distributional_QR_hybrid | 42 | 800.677 | episode 24 | 48 | 24 | 128 | 256 | 0 | 18456928 | 89600 | 4688 | 104.5 | 41776923 | 204288 | 195.1 | 1.0062 | 2.5573 | 3.3480 |
 | Distributional_QR_hybrid | 43 | 807.191 | episode 8 | 48 | 24 | 128 | 256 | 0 | 18473652 | 89600 | 4688 | 104.3 | 41901925 | 204288 | 216.6 | 0.9663 | 2.4131 | 3.4734 |
 | Distributional_QR_hybrid | 44 | 803.733 | episode 24 | 48 | 24 | 128 | 256 | 0 | 18451459 | 89600 | 4688 | 104.8 | 41714201 | 204288 | 199.8 | 0.9881 | 2.5232 | 3.3091 |
-| WangSun2020_PPO_faithful_72 | 42 | 791.556 | episode 48 | 0 | 72 | 96 | 256 | 0 | 15702991 | 75264 | 504 | 893.4 | 38853698 | 189952 | 981.3 | 0.7385 | 1.9515 | 2.3240 |
-| WangSun2020_PPO_faithful_72 | 43 | 815.039 | episode 72 | 0 | 72 | 96 | 256 | 0 | 16566839 | 75264 | 504 | 924.2 | 41347043 | 189952 | 1021.2 | 0.6186 | 1.5613 | 1.9910 |
-| WangSun2020_PPO_faithful_72 | 44 | 793.855 | episode 72 | 0 | 72 | 96 | 256 | 0 | 15710301 | 75264 | 504 | 903.6 | 38858084 | 189952 | 1010.2 | 0.6347 | 1.5557 | 1.8998 |
-| WangSun2020_PPO_faithful_240 | 42 | 791.556 | episode 48 | 0 | 168 | 160 | 256 | 256 | 30483329 | 146944 | 1176 | 1569.2 | 53634036 | 261632 | 1570.6 | 0.5919 | 1.5841 | 1.9390 |
-| WangSun2020_PPO_faithful_240 | 43 | 793.416 | episode 216 | 0 | 240 | 224 | 256 | 0 | 44360064 | 207872 | 1680 | 220.0 | 67660193 | 322560 | 343.5 | 0.6086 | 1.3030 | 1.7385 |
-| WangSun2020_PPO_faithful_240 | 44 | 793.414 | episode 240 | 0 | 240 | 224 | 256 | 0 | 43020339 | 207872 | 1680 | 219.6 | 66347004 | 322560 | 332.0 | 0.5709 | 1.2114 | 1.5901 |
+| WangSun2020_PPO_faithful_72 | 42 | 793.334 | episode 48 | 0 | 72 | 96 | 256 | 0 | 15775125 | 75264 | 504 | 75.9 | 38834949 | 189952 | 163.7 | 0.4528 | 0.6926 | 0.7826 |
+| WangSun2020_PPO_faithful_72 | 43 | 792.762 | episode 48 | 0 | 72 | 96 | 256 | 0 | 15729304 | 75264 | 504 | 77.0 | 39025518 | 189952 | 151.1 | 0.4559 | 0.6877 | 0.8062 |
+| WangSun2020_PPO_faithful_72 | 44 | 792.842 | episode 48 | 0 | 72 | 96 | 256 | 0 | 15954587 | 75264 | 504 | 77.8 | 39423045 | 189952 | 147.4 | 0.4596 | 0.7203 | 0.7912 |
+| WangSun2020_PPO_faithful_240 | 42 | 793.334 | episode 48 | 0 | 168 | 160 | 256 | 256 | 30490801 | 146944 | 1176 | 152.3 | 53550625 | 261632 | 153.2 | 0.4509 | 0.6058 | 0.6711 |
+| WangSun2020_PPO_faithful_240 | 43 | 792.762 | episode 48 | 0 | 168 | 160 | 256 | 256 | 30438035 | 146944 | 1176 | 154.7 | 53734249 | 261632 | 155.6 | 0.4516 | 0.6463 | 0.7617 |
+| WangSun2020_PPO_faithful_240 | 44 | 792.842 | episode 48 | 0 | 168 | 160 | 256 | 256 | 30925881 | 146944 | 1176 | 150.9 | 54394339 | 261632 | 151.9 | 0.4558 | 0.7426 | 0.8504 |
 | WangSun2020_PPO_welfare_72 | 42 | 817.013 | episode 72 | 0 | 72 | 96 | 256 | 0 | 16755396 | 75264 | 504 | 91.2 | 39637588 | 189952 | 189.2 | 0.5982 | 1.2057 | 1.5423 |
 | WangSun2020_PPO_welfare_72 | 43 | 809.843 | episode 48 | 0 | 72 | 96 | 256 | 0 | 16277972 | 75264 | 504 | 88.2 | 40849495 | 189952 | 183.4 | 0.6236 | 1.1971 | 1.6036 |
 | WangSun2020_PPO_welfare_72 | 44 | 816.822 | episode 72 | 0 | 72 | 96 | 256 | 0 | 15710137 | 75264 | 504 | 90.1 | 38587352 | 189952 | 191.1 | 0.5518 | 0.7845 | 0.8677 |
 | WangSun2020_PPO_welfare_240 | 42 | 792.365 | episode 120 | 0 | 216 | 192 | 256 | 0 | 38709688 | 182784 | 1512 | 216.7 | 61015511 | 297472 | 314.2 | 0.5650 | 0.8824 | 1.1045 |
 | WangSun2020_PPO_welfare_240 | 43 | 790.215 | episode 216 | 0 | 240 | 224 | 256 | 0 | 43800878 | 207872 | 1680 | 237.9 | 66749691 | 322560 | 332.6 | 0.5124 | 0.7971 | 1.0266 |
 | WangSun2020_PPO_welfare_240 | 44 | 792.313 | episode 120 | 0 | 216 | 192 | 256 | 0 | 37725910 | 182784 | 1512 | 213.4 | 60226240 | 297472 | 312.1 | 0.5995 | 1.0825 | 1.4469 |
-| WangSun2021_AsyncGraph_faithful_72 | 42 | 792.364 | episode 24 | 0 | 72 | 96 | 256 | 0 | 15385939 | 75264 | 504 | 111.4 | 37872846 | 189952 | 212.0 | 0.5740 | 1.1017 | 1.4320 |
-| WangSun2021_AsyncGraph_faithful_72 | 43 | 792.522 | episode 72 | 0 | 72 | 96 | 256 | 0 | 15532160 | 75264 | 504 | 85.5 | 38232221 | 189952 | 193.3 | 0.5822 | 0.9658 | 1.2020 |
-| WangSun2021_AsyncGraph_faithful_72 | 44 | 791.460 | episode 24 | 0 | 72 | 96 | 256 | 0 | 15222545 | 75264 | 504 | 89.1 | 37756437 | 189952 | 206.6 | 0.7039 | 1.2465 | 1.4783 |
-| WangSun2021_AsyncGraph_faithful_240 | 42 | 787.418 | episode 240 | 0 | 240 | 224 | 256 | 0 | 41597432 | 207872 | 1680 | 270.4 | 64022182 | 322560 | 391.6 | 0.7045 | 1.1321 | 1.3422 |
-| WangSun2021_AsyncGraph_faithful_240 | 43 | 791.077 | episode 168 | 0 | 240 | 224 | 256 | 0 | 41730300 | 207872 | 1680 | 236.1 | 64255961 | 322560 | 349.9 | 0.7902 | 1.3002 | 1.4775 |
-| WangSun2021_AsyncGraph_faithful_240 | 44 | 791.460 | episode 24 | 0 | 168 | 160 | 256 | 256 | 29291480 | 146944 | 1176 | 177.7 | 51825372 | 261632 | 179.1 | 0.7823 | 1.2575 | 1.4484 |
+| WangSun2021_AsyncGraph_faithful_72 | 42 | 792.338 | episode 72 | 0 | 72 | 96 | 256 | 0 | 15494561 | 75264 | 504 | 75.7 | 37809960 | 189952 | 148.1 | 0.4649 | 0.7455 | 0.8222 |
+| WangSun2021_AsyncGraph_faithful_72 | 43 | 789.028 | episode 48 | 0 | 72 | 96 | 256 | 0 | 15561080 | 75264 | 504 | 76.7 | 39048015 | 189952 | 146.2 | 0.4630 | 0.7095 | 0.7598 |
+| WangSun2021_AsyncGraph_faithful_72 | 44 | 791.511 | episode 48 | 0 | 72 | 96 | 256 | 0 | 15336887 | 75264 | 504 | 75.2 | 37910213 | 189952 | 146.2 | 0.4391 | 0.5213 | 0.6048 |
+| WangSun2021_AsyncGraph_faithful_240 | 42 | 787.856 | episode 216 | 0 | 240 | 224 | 256 | 0 | 41576492 | 207872 | 1680 | 217.8 | 63956419 | 322560 | 287.4 | 0.4430 | 0.5344 | 0.6878 |
+| WangSun2021_AsyncGraph_faithful_240 | 43 | 789.028 | episode 48 | 0 | 168 | 160 | 256 | 256 | 29879528 | 146944 | 1176 | 154.3 | 53366463 | 261632 | 155.2 | 0.4546 | 0.5646 | 0.6359 |
+| WangSun2021_AsyncGraph_faithful_240 | 44 | 791.511 | episode 48 | 0 | 168 | 160 | 256 | 256 | 29470255 | 146944 | 1176 | 151.3 | 52043581 | 261632 | 152.1 | 0.4338 | 0.5051 | 0.5698 |
 | WangSun2021_AsyncGraph_welfare_72 | 42 | 903.437 | episode 72 | 0 | 72 | 96 | 256 | 0 | 17785736 | 75264 | 504 | 176.1 | 46568911 | 189952 | 287.4 | 0.7982 | 1.3096 | 1.5623 |
 | WangSun2021_AsyncGraph_welfare_72 | 43 | 793.376 | episode 48 | 0 | 72 | 96 | 256 | 0 | 16714627 | 75264 | 504 | 123.3 | 40468507 | 189952 | 235.7 | 0.7513 | 1.2547 | 1.4876 |
 | WangSun2021_AsyncGraph_welfare_72 | 44 | 792.365 | episode 24 | 0 | 72 | 96 | 256 | 0 | 15625377 | 75264 | 504 | 121.2 | 37915897 | 189952 | 240.9 | 0.7474 | 1.2722 | 1.4478 |
 | WangSun2021_AsyncGraph_welfare_240 | 42 | 785.507 | episode 120 | 0 | 216 | 192 | 256 | 0 | 40361204 | 182784 | 1512 | 500.4 | 63947194 | 301056 | 633.2 | 0.7341 | 1.2859 | 1.6096 |
 | WangSun2021_AsyncGraph_welfare_240 | 43 | 790.855 | episode 168 | 0 | 240 | 224 | 256 | 0 | 44977346 | 207872 | 1680 | 282.4 | 68448259 | 322560 | 396.9 | 0.6539 | 1.2175 | 1.4098 |
 | WangSun2021_AsyncGraph_welfare_240 | 44 | 788.491 | episode 240 | 0 | 240 | 224 | 256 | 0 | 43096340 | 207872 | 1680 | 283.7 | 66237724 | 322560 | 405.3 | 0.6399 | 1.2538 | 1.5351 |
-| Li2026_GraphMultiLine_faithful_72 | 42 | 832.416 | episode 72 | 0 | 72 | 96 | 256 | 0 | 17395636 | 75264 | 504 | 214.6 | 43451286 | 189952 | 351.3 | 0.6221 | 0.8785 | 1.1057 |
-| Li2026_GraphMultiLine_faithful_72 | 43 | 834.686 | episode 72 | 0 | 72 | 96 | 256 | 0 | 17166556 | 75264 | 504 | 217.5 | 43321999 | 189952 | 345.7 | 0.6107 | 0.9302 | 1.0277 |
-| Li2026_GraphMultiLine_faithful_72 | 44 | 793.294 | episode 24 | 0 | 72 | 96 | 256 | 0 | 16042063 | 75264 | 504 | 217.5 | 39434740 | 189952 | 355.5 | 0.6359 | 1.0099 | 1.1373 |
-| Li2026_GraphMultiLine_faithful_240 | 42 | 819.600 | episode 240 | 0 | 240 | 224 | 256 | 0 | 47249221 | 207872 | 1680 | 601.8 | 72804354 | 322560 | 718.7 | 0.6301 | 0.9621 | 1.1019 |
-| Li2026_GraphMultiLine_faithful_240 | 43 | 830.784 | episode 168 | 0 | 240 | 224 | 256 | 0 | 47540741 | 207872 | 1680 | 603.4 | 73521836 | 322560 | 729.1 | 0.6381 | 0.9841 | 1.0806 |
-| Li2026_GraphMultiLine_faithful_240 | 44 | 793.294 | episode 24 | 0 | 168 | 160 | 256 | 256 | 31642532 | 146944 | 1176 | 485.6 | 55035209 | 261632 | 486.7 | 0.6366 | 0.9875 | 1.1510 |
+| Li2026_GraphMultiLine_faithful_72 | 42 | 815.426 | episode 48 | 0 | 72 | 96 | 256 | 0 | 16942868 | 75264 | 504 | 91.3 | 41514638 | 189952 | 169.3 | 0.5856 | 0.7060 | 0.8019 |
+| Li2026_GraphMultiLine_faithful_72 | 43 | 811.604 | episode 48 | 0 | 72 | 96 | 256 | 0 | 16447010 | 75264 | 504 | 93.0 | 40690862 | 189952 | 174.3 | 0.5860 | 0.6950 | 0.9018 |
+| Li2026_GraphMultiLine_faithful_72 | 44 | 793.632 | episode 24 | 0 | 72 | 96 | 256 | 0 | 16164933 | 75264 | 504 | 91.4 | 39494579 | 189952 | 170.5 | 0.5841 | 0.7082 | 0.8569 |
+| Li2026_GraphMultiLine_faithful_240 | 42 | 814.467 | episode 216 | 0 | 240 | 224 | 256 | 0 | 46151011 | 207872 | 1680 | 260.4 | 71252170 | 322560 | 338.9 | 0.5781 | 0.6671 | 0.7205 |
+| Li2026_GraphMultiLine_faithful_240 | 43 | 811.604 | episode 48 | 0 | 168 | 160 | 256 | 256 | 32210674 | 146944 | 1176 | 188.4 | 56454526 | 261632 | 189.4 | 0.5948 | 0.7112 | 0.8246 |
+| Li2026_GraphMultiLine_faithful_240 | 44 | 793.632 | episode 24 | 0 | 168 | 160 | 256 | 256 | 31754020 | 146944 | 1176 | 184.9 | 55083666 | 261632 | 185.9 | 0.5955 | 0.6976 | 0.8005 |
 | Li2026_GraphMultiLine_welfare_72 | 42 | 883.816 | episode 72 | 0 | 72 | 96 | 256 | 0 | 17500965 | 75264 | 504 | 205.3 | 45645105 | 189952 | 370.9 | 0.6146 | 0.9131 | 1.0379 |
 | Li2026_GraphMultiLine_welfare_72 | 43 | 807.114 | episode 72 | 0 | 72 | 96 | 256 | 0 | 16791337 | 75264 | 504 | 212.1 | 41235005 | 189952 | 350.8 | 0.6098 | 1.0202 | 1.1203 |
 | Li2026_GraphMultiLine_welfare_72 | 44 | 791.168 | episode 72 | 0 | 72 | 96 | 256 | 0 | 15506135 | 75264 | 504 | 216.1 | 38053577 | 189952 | 356.3 | 0.6071 | 0.8318 | 1.0006 |
@@ -503,4 +505,4 @@ Maximum |ΔY_core| = 0.000000000. The recorded test command was `PYTHONPATH=. py
 | Check | Passed | Total | Failed | Visit diffs | Passenger diffs | Max abs ΔY_core |
 |---|---|---|---|---|---|---|
 | Native SUMO 1.25.0 | 12 | 12 | 0 | 0 | 0 | 0.000000000 |
-| Track 2 pytest | 83 | 83 | 0 | — | — | — |
+| Track 2 pytest | 138 | 138 | 0 | — | — | — |

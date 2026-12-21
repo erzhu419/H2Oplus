@@ -166,6 +166,12 @@ def markdown(data):
         "inputs and four own plus four rival slots. L0 substitutes published rival times. "
         "The matched planners retain the pilot's shared price of 4.",
         "",
+        "Track 2 calls Pilot 1C `verify_training()` before loading frozen weights. "
+        "It checks the training digest and the encoder contract against the current sources "
+        "and training-day fixture. The panel identity in `checkpoints.json` binds the verified "
+        f"`contract_sha256` value `{protocol['contract_sha256']}` alongside checkpoint digests, "
+        "planner prices and native selections.",
+        "",
         f"Frozen behavior archive SHA-256 `{protocol['offline_sha256']}`. "
         "Its 48 days contain 21,504 decisions. "
         "The intercept adds one four-output linear head on the stationary actor representation. "
@@ -210,6 +216,14 @@ def markdown(data):
         "Privileged state and joint action history stay in the critic. Welfare rows use negative "
         "directional core increments plus background increments weighted by N_bg/N_core, "
         "with the negative sign applying to both.",
+        "",
+        "For all three faithful rewards, each headway term enters the directional reward "
+        "stream at the latest decision among the visit and its available departure neighbors. "
+        "A missing neighbor contributes a nominal gap. Single-berth service prevents a later "
+        "decision from changing those departures. Holding and dwell penalties stay with the "
+        "current decision, as does Li's queue pressure measured just before the next directional "
+        "action (zero at the tail). This preserves the directional total and includes every "
+        "affected headway term in the acting bus's forward GAE calculation.",
         "",
         "All D3 rows collect on-policy experience on the 48 + 24 assigned days. The capped row "
         "continues the same fit for up to 168 extra days, completing 15 passes over the factorial "
@@ -411,7 +425,10 @@ def main():
         write_json(json_path, data)
         md_path.write_text(text)
     saved = json.loads(json_path.read_text())
-    counts = verify_tables(saved, md_path.read_text())
+    text = md_path.read_text()
+    counts = verify_tables(saved, text)
+    if text != markdown(saved):
+        raise ValueError("Markdown report differs from the saved JSON")
     if counts != saved["markdown_reconciliation"]:
         raise ValueError("Stored verification counts differ from the Markdown")
     print(f"Reconciled {counts['tables']} tables, {counts['rows']} rows, {counts['cells']} cells.")

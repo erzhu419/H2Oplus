@@ -1,15 +1,59 @@
-"""Screen coverage, restart integrity and timing without simulation workloads."""
+"""Screen coverage, encoder binding, restart integrity and timing."""
 
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 import torch
 
+from bus_h2o.network_b_pilot1c import checks
 from . import evaluate as ev
+
+
+@pytest.mark.parametrize("defect", ["unbound", "encoder", "contract_digest", "training_digest"])
+def test_frozen_load_rejects_invalid_binding_before_weights(monkeypatch, defect):
+    arm = "RL1_hybrid"
+    legacy = dict(prices={}, training=[dict(seed=42, checkpoints={arm: {"file": "unused.pt"}})])
+    bound = checks.bind_training(legacy)
+    load = Mock(side_effect=AssertionError("Unverified checkpoint load"))
+    monkeypatch.setattr(ev.trainer, "_load", load)
+    ev.ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=ev.ARTIFACTS) as folder:
+        monkeypatch.setattr(ev.trainer, "ARTIFACTS", Path(folder))
+        path = Path(folder) / "training.json"
+        ev.write_json(path, bound)
+        assert ev.pilot_records() == bound
+        # Replace the very same file after a good read to catch stale caches.
+        if defect == "unbound":
+            bound = legacy
+        elif defect == "encoder":
+            bound["encoder_contract"]["slots"]["K_RIVAL"] += 1
+            # Even an internally consistent manifest must match the live encoder.
+            bound["contract_sha256"] = checks._digest(bound["encoder_contract"])
+            del bound["training_sha256"]
+            bound["training_sha256"] = checks._digest(bound)
+        elif defect == "contract_digest":
+            bound["contract_sha256"] = "0" * 64
+        else:
+            bound["training_sha256"] = "0" * 64
+        ev.write_json(path, bound)
+        with pytest.raises(ValueError, match="encoder contract"):
+            ev.load_model(arm, 42)
+        with pytest.raises(ValueError, match="encoder contract"):
+            ev.panel_manifest({})
+        load.assert_not_called()
+
+
+def test_panel_identity_includes_verified_contract(monkeypatch):
+    monkeypatch.setattr(ev, "native_arms", lambda training: ())
+    pilot = ev.pilot_records()
+    manifest = ev.panel_manifest({})
+    assert manifest["contract_sha256"] == pilot["contract_sha256"]
+    assert ev._generation(manifest) != ev._generation(dict(manifest, contract_sha256="0" * 64))
 
 
 def test_frozen_roster_and_task_coverage():
@@ -57,7 +101,7 @@ def test_resume_checks_each_result_and_frozen_input(monkeypatch):
         assert workers == 2
         return map(fn, batches)
 
-    manifest = dict(native_arms=[short], prices={"matched": .25})
+    manifest = dict(native_arms=[short], prices={"matched": .25}, contract_sha256="a" * 64)
     monkeypatch.setattr(ev, "panel_manifest", lambda training: manifest)
     monkeypatch.setattr(ev, "frozen_records", dict)
     monkeypatch.setattr(ev, "_same_caps", lambda training: {(long, 42): short})
@@ -79,6 +123,10 @@ def test_resume_checks_each_result_and_frozen_input(monkeypatch):
             ev.verify_panel({})
         ev.evaluate(workers=2, resume=True)
         assert calls == [] and json.loads(path.read_text())[0]["seconds_core"] == 100
+        manifest["contract_sha256"] = "b" * 64
+        with pytest.raises(ValueError, match="Frozen inputs changed"):
+            ev.evaluate(workers=2, resume=True)
+        manifest["contract_sha256"] = "a" * 64
         manifest["prices"]["matched"] = 1.
         with pytest.raises(ValueError, match="Frozen inputs changed"):
             ev.evaluate(workers=2, resume=True)

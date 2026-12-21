@@ -33,6 +33,7 @@ LI = "Li2026_GraphMultiLine"
 D3_NAMES = tuple(f"{method}_{reward}" for method in (PPO, ASYNC, LI)
                  for reward in ("faithful", "welfare"))
 CHECKS = (24, 48, 72, 120, 168, 216, 240)
+FAITHFUL_CREDIT = "latest_dependent_decision"
 REWARDS = {
     PPO: "-abs(front-back)/H - 0.1*hold/60",
     ASYNC: "-variance(front,back)/H^2 - dwell/H",
@@ -176,9 +177,14 @@ def _pressure(sim, direction):
 
 
 def _regularity(method, visits, pressure):
-    """Retrospective departure gaps. Use a nominal gap at service endpoints."""
+    """Charge each two-sided gap to the last decision that can affect it.
+
+    On these single-berth tapes, a stop cannot admit another bus until the
+    current one departs. Decisions elsewhere cannot change its local service.
+    Endpoints use a nominal gap and need no decision beyond the service tail.
+    """
     groups = defaultdict(list)
-    rewards = np.empty(len(visits))
+    rewards = np.zeros(len(visits), dtype=float)
     for i, visit in enumerate(visits):
         key = visit["stop_id"] if method == LI else (visit["line"], visit["stop_id"])
         groups[key].append(i)
@@ -192,12 +198,16 @@ def _regularity(method, visits, pressure):
             f = t - visits[indices[j-1]]["departure_time"] if j else h
             b = visits[indices[j+1]]["departure_time"] - t if j+1 < len(indices) else h
             if method == PPO:
-                rewards[i] = -abs(f-b) / h - .1 * visit["hold"] / 60
+                rewards[i] -= .1 * visit["hold"] / 60
             elif method == ASYNC:
-                rewards[i] = -((f-b) / (2*h))**2 - (t-visit["arrival_time"]) / h
+                rewards[i] -= (t - visit["arrival_time"]) / h
             else:
+                # Sampled before the next directional action in _episode.
                 next_queue = pressure[i+1] if i+1 < len(pressure) else 0.
-                rewards[i] = -abs(f-b) / h - .1 * next_queue
+                rewards[i] -= .1 * next_queue
+            realize_idx = max(indices[max(0, j - 1):j + 2])
+            rewards[realize_idx] += (-((f - b) / (2 * h)) ** 2 if method == ASYNC
+                                     else -abs(f - b) / h)
     return rewards
 
 
@@ -365,6 +375,8 @@ def train(name, seed, *, prefix=None, stop_at_prefix=False):
                            training="on-policy; the 240 row includes the shared 72-day prefix")
             if reconstruction:
                 details["reconstruction"] = reconstruction
+            if reward == "faithful":
+                details["credit_assignment"] = FAITHFUL_CREDIT
             results.append(finish(f"{name}_{cap}", seed, best_actor, deepcopy(ledger), details))
             if cap == 240 or stop_at_prefix:
                 break

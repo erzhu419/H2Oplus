@@ -194,15 +194,16 @@ def path_for(func, args):
 
 def panel_manifest(training):
     """Include frozen input hashes, planner prices and the prespecified native choices."""
+    pilot = pilot_records()
     checkpoints = {record["checkpoint"]: record["sha256"] for record in training.values()}
-    for t in pilot_records()["training"]:
+    for t in pilot["training"]:
         for key in FROZEN.values():
             ck = t["checkpoints"][key]
             if sha256((trainer.ARTIFACTS / ck["file"]).read_bytes()).hexdigest() != ck["sha256"]:
                 raise ValueError(f"Pilot checkpoint mismatch for {key}")
             checkpoints[ck["file"]] = ck["sha256"]
-    return dict(checkpoints=checkpoints, prices=pilot_records()["prices"],
-                native_arms=list(native_arms(training)))
+    return dict(checkpoints=checkpoints, prices=pilot["prices"],
+                contract_sha256=pilot["contract_sha256"], native_arms=list(native_arms(training)))
 
 
 def _same_caps(training):
@@ -246,6 +247,7 @@ def verify_panel(training):
         path = path_for(fn, args)
         if not _complete(path, generation):
             raise ValueError(f"Missing or invalid panel result {path.name}")
+    return manifest
 
 
 def _run(batch):

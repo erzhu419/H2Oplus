@@ -24,6 +24,9 @@ def read_record(arm, seed):
             or record["checkpoint"] != path.with_suffix(".pt").name
             or record["sha256"] != sha256(path.with_suffix(".pt").read_bytes()).hexdigest()):
         raise ValueError(f"Invalid checkpoint for {seed} {arm}")
+    if (arm in D3 and "_faithful_" in arm
+            and record["details"].get("credit_assignment") != d3.FAITHFUL_CREDIT):
+        raise ValueError(f"Missing causal credit assignment for {seed} {arm}")
     return record
 
 

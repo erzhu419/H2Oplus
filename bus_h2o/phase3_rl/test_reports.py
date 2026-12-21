@@ -79,9 +79,11 @@ def test_table_roundtrip_and_tampering():
     native = dict(trials=[trial], d4_candidates=ev.NATIVE_D4, exact=1, episodes=1,
                   max_abs_delta_Y_core=0., visit_differences=0, passenger_differences=0)
     data = dict(fits=fits, aggregate=results._aggregate(fits), native=native, paired_day_cells=256,
-                protocol=dict(offline_sha256="fixture", workers=1, torch="test", cpu="test"),
+                protocol=dict(offline_sha256="fixture", contract_sha256="a" * 64,
+                              workers=1, torch="test", cpu="test"),
                 pytest=results.pytest_result("1 passed in 0.10s"))
     text = report.markdown(data)
+    assert "verify_training()" in text and data["protocol"]["contract_sha256"] in text
     assert f"candidate order selected `{ev.NATIVE_D4[0]}`" in text
     assert "WSRL retained its offline IQL checkpoint" in text
     saved = json.loads(json.dumps(data))
