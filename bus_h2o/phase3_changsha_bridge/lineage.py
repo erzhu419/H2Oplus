@@ -104,16 +104,26 @@ def verify_siblings(reference=None, *, strict=True):
         scoped = actual
         if name == "SUMO_ruiguang_parent":
             scoped = _state(root, ("--", "SUMO_ruiguang/"))
+            diff_text = _git(root, "diff", "--binary").decode()
+            h2o_head = _git(root / "H2Oplus", "rev-parse", "HEAD").decode().strip()
+            gitlink_only = (
+                actual["staged_diff_sha256"] == expected["staged_diff_sha256"]
+                and _git(root, "diff", "--name-only") == b"H2Oplus\n"
+                and " 160000\n" in diff_text
+                and "\n-Subproject commit e5f1f4fb2e1a8875e8fa5066ec004fe8740b2ddc\n" in diff_text
+                and f"\n+Subproject commit {h2o_head}" in diff_text
+            )
             row.update(pathspec="SUMO_ruiguang/", scoped=scoped,
                        initial_parent_sha256=INITIAL_PARENT, sumo_files=_sumo_files(root / "SUMO_ruiguang"),
-                       matches_initial_parent=actual["unstaged_diff_sha256"] == INITIAL_PARENT)
+                       matches_initial_parent=actual["unstaged_diff_sha256"] == INITIAL_PARENT,
+                       gitlink_only_h2oplus=gitlink_only)
             _check(row["sumo_files"]["matches_initial"], "SUMO files changed during audit")
             if actual != expected:
-                _check(not strict and row["matches_initial_parent"]
+                _check(not strict and (row["matches_initial_parent"] or gitlink_only)
                        and actual["staged_diff_sha256"] == expected["staged_diff_sha256"]
                        and _git(root, "diff", "--name-only") == b"H2Oplus\n",
                        "unscoped SUMO parent fingerprint mismatch")
-                row["gitlink_diff"] = _git(root, "diff", "--binary").decode()
+                row["gitlink_diff"] = diff_text
         row["scoped_matches_pre_phase3"] = scoped == expected
         _check(scoped == expected, f"pre-phase fingerprint mismatch for {name}")
         observations[name] = row

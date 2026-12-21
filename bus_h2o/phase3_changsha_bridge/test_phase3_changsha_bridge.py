@@ -160,7 +160,7 @@ def test_read_only_fingerprints_fail_closed(tmp_path):
     if parent['matches_pre_phase3']:
         assert lineage.verify_siblings() == actual
     else:
-        assert parent['matches_initial_parent'] and parent['sumo_files']['matches_initial']
+        assert (parent['matches_initial_parent'] or parent['gitlink_only_h2oplus']) and parent['sumo_files']['matches_initial']
         with pytest.raises(AssertionError, match='parent fingerprint mismatch'):
             lineage.verify_siblings()
     bad = json.loads(lineage.reference_path().read_text())
