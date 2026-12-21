@@ -120,7 +120,7 @@ def file_sha(path):
 def frozen_inputs(load=False):
     """P2-3E-01 precedes all checkpoint reads, even on warm starts."""
     pilot = verify_training(TRAINING)
-    stage = json.loads((DIAGNOSTICS / "stage41_physics_native_report.json").read_text())
+    stage = json.loads((DIAGNOSTICS / "stage41_physics_native_report.json").read_text())["scientific_evidence"]
     if (pilot["contract_sha256"] != stage["pilot_contract"]
             or pilot["training_sha256"] != stage["pilot_training"]):
         raise ValueError("Pilot contract or training changed since Stage 4.1")

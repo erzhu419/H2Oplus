@@ -56,7 +56,8 @@ PLAN = {c: tuple(schedule(c)) for c in (Design(*cell[:4], k)
 
 def frozen_calibration():
     """Use only the archived Stage 4.1 OFFLINE + VAL_P4 fits."""
-    audit = json.loads((DIAGNOSTICS / "stage41_physics_native_report.json").read_bytes())["audit"]
+    evidence = json.loads((DIAGNOSTICS / "stage41_physics_native_report.json").read_bytes())["scientific_evidence"]
+    audit = evidence["audit"]
     fits = {r["kappa"]: r for r in audit["fits"]}
     if tuple(fits) != KAPPAS or any(r["n"] != 5120 or r["validation_sha256"] != VAL_SHA256
                                     for r in fits.values()):

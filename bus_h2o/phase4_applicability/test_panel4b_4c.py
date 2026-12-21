@@ -1,12 +1,13 @@
 """Stage 4.3 design, physical, statistical, causal and publication checks."""
 
 from dataclasses import replace
+from fractions import Fraction
 from itertools import product
 import json
 
-from . import panel4a as a, panel4b as b, panel4c as c, physics, preregister_p5 as p5
+from . import multi_berth as mb, panel4a as a, panel4b as b, panel4c as c, physics, preregister_p5 as p5
 from . import protocol_p4 as registry, report_panel4b_4c as r
-from .audit_panel4b_4c import check_ci, independent_errors
+from .audit_panel4b_4c import check_ci, independent_errors, qualification
 from .forecasts import Sensor
 from bus_h2o.network_b_pilot1c.features import Encoder
 
@@ -95,6 +96,79 @@ def test_occupancy_guard_releases_before_admissions():
     assert b.guard(windows, 2) == 2
     with pytest.raises(RuntimeError, match="occupancy"):
         b.guard({"a": windows["a"]+[(1, 1), (3, -1)]}, 2)
+
+
+def test_native_plan_and_worker_limits():
+    expected = [(day, b.Design(360, 75, .5, 1., f, cap), key)
+                for day, (f, cap), key in product(
+                    range(14001, 14005), (*r.CORNERS, (.7, 2), (.35, 2)),
+                    (a.M0, a.M1, a.B0+"@42", a.B1+"@42", a.D0+"@42", a.D1+"@42"))]
+    expected.extend((14003, b.Design(360, 75, .5, .85, .7, 4), key)
+                    for key in (a.M0, a.M1, a.B0+"@44", a.B1+"@44"))
+    expected.extend((14005, b.Design(360, 75, .5, 1., 0., cap), key)
+                    for cap, key in product((2, 4), ("zero", a.M0, a.M1)))
+    assert len(mb.PLAN) == len(set(mb.PLAN)) == 154
+    assert set(mb.PLAN) == set(expected)
+    assert all(key in b.PLAN[cell] for _, cell, key in expected)
+    for workers in (True, 0, 7):
+        with pytest.raises(ValueError, match="workers"):
+            mb.run(workers)
+    with pytest.raises(ValueError, match="unassigned"):
+        mb._replay((14005, b.Design(360, 75, .5, 1., 0., 1), "zero"))
+
+
+@pytest.mark.parametrize("capacity,numerator", ((2, -28), (4, -26)))
+def test_live_unqueued_zero_sentinels(monkeypatch, capacity, numerator):
+    monkeypatch.setattr(mb, "_models", {}, raising=False)
+    record = mb._replay((14005, b.Design(360, 75, .5, 1., 0., capacity), "zero"))
+    assert record["version"] == "SUMO 1.25.0" and not any(record["safety"].values())
+    assert mb.cost(record, "native", "core")-mb.cost(record, "fast", "core") == Fraction(numerator, 3200)
+    assert record["different_actions"] == record["differences"]["carrier"] == 0
+
+
+def test_direct_native_interactions_and_auditor_gain():
+    report = json.loads(r.DEST.with_suffix(".json").read_bytes())
+    raw = r.decode(report["evidence"]["B"])
+    index, _ = r.index_panel(b, raw, a.digest(report["cache_inputs"]["B"]))
+    data = report["multi_berth"]
+    assert qualification(index, data) == 154
+    assert data["direct_episodes"] == 144 and data["sentinel_episodes"] == 10
+    assert data["direct_differences"] == dict(boarding=0, alighting=0, carrier=0, denial=4)
+    assert data["different_actions"] == data["carrier_switches"] == 0
+    assert data["max_abs_delta_Y"] == {"core": .00875, "all": .005}
+    assert data["max_abs_delta_G"] == {"core": 12/2720, "all": 12/4760}
+    assert data["max_abs_delta_I"] == {"core": 0., "all": 0.}
+    for (_, key), expected in zip(mb.PAIRS, (5.64609375, -1.313515625, 4.335)):
+        assert data["interactions"][key]["core"]["interaction"] == dict(fast=expected, native=expected, delta=0.)
+    gain, = (g for g in data["sentinel_gains"] if g["live"] == a.B1+"@44")
+    assert gain["core"] == dict(fast=7127/2720, native=7139/2720, delta=12/2720)
+    data["records"][0]["fast"]["core"][0] += 1
+    with pytest.raises(ValueError, match="contrast mismatch"):
+        qualification(index, data)
+
+
+def test_donor_provenance_and_distinct_berth_measures():
+    report = json.loads(r.DEST.with_suffix(".json").read_bytes())
+    donors = [x for x in report["saturation_checks"] if x["donor"]]
+    assert [(x["day"], x["key"], x["executed_day"], x["donor_role"], x["executed_policy"])
+            for x in donors] == [(14012, a.BS+"@"+s, 14912, "donor", a.B1+"@"+s) for s in ("42", "43")]
+    raw = r.decode(report["evidence"]["B"])
+    index, _ = r.index_panel(b, raw, a.digest(report["cache_inputs"]["B"]))
+    row = index[14012, b.Design(360, 75, .5, 1., .35, 2)][1]["zero"]
+    assert (row[11], row[14], len(row[-3])) == (0, 38, 1)
+    assert sum(bool(x[-3]) and x[14] == 0 for _, rows in index.values() for x in rows.values()) == 2
+
+
+def test_student_intervals_use_absolute_tolerance():
+    from scipy.stats import t
+    for n in (8, 16):
+        x = np.arange(n, dtype=float)*500
+        record = r.estimate(x[:, None], ("test",))["test"]
+        assert record[2] == x.mean() + t.ppf(.975, n-1)*x.std(ddof=1)/np.sqrt(n)
+        check_ci(record, x.tolist())
+        record[2] += 1.1e-9
+        with pytest.raises(ValueError):
+            check_ci(record, x.tolist())
 
 
 def test_interaction_curvature_and_day_intervals():

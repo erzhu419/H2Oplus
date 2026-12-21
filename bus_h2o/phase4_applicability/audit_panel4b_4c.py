@@ -7,13 +7,15 @@ import json
 import math
 from statistics import mean, stdev
 
+from . import age_sensitivity as age, multi_berth as mb, verify_b2
 from . import panel4a as a, panel4b as b, panel4c as c, preregister_p5 as p5
 from . import report_panel4a as ra, report_panel4b_4c as r
 
 import numpy as np
+from scipy.stats import t
 
 # Independent t quantiles, df 7 and 15.
-T = {8: 2.3646242515927844, 16: 2.131449545559323}
+T = {n: float(t.ppf(.975, n-1)) for n in (8, 16)}
 
 
 def require(test, what):
@@ -22,10 +24,11 @@ def require(test, what):
 
 
 def close(value, expected):
-    require(math.isclose(value, expected, abs_tol=2e-8, rel_tol=1e-11), (value, expected))
+    require(math.isclose(value, expected, abs_tol=1e-9, rel_tol=0.), (value, expected))
 
 
 def check_ci(record, values):
+    require(len(record) == 3, "expected a mean and both CI endpoints")
     center = mean(values)
     delta = T[len(values)]*stdev(values)/math.sqrt(len(values))
     for x, y in zip(record, (center, center-delta, center+delta)):
@@ -178,6 +181,54 @@ def bridge(index):
     return count
 
 
+def qualification(index, evidence):
+    """Check the paired native replays against Panel 4B and independent signed costs."""
+    rows = evidence["records"]
+    require(len(rows) == len(set(mb.PLAN)) == 154, "native qualification coverage")
+    require(evidence == dict(records=rows, **mb.summarize(rows)), "native contrast mismatch")
+    for x, (day, design, policy) in zip(rows, mb.PLAN):
+        info, ledgers = index[day, design]
+        n, m, wc, wb, vc, vb = ledgers[policy][:6]
+        require(x["manifest_sha256"] == info["manifest_sha256"] and x["passengers"] == n+m
+                and x["fast"] == dict(core=[2*wc+vc, n], all=[2*(wc+wb)+vc+vb, n+m]),
+                "native pair disagrees with scored fast episode")
+        require(x["version"] == "SUMO 1.25.0" and x["visits"] == 1400 and 1 <= x["peak"] <= design.b
+                and set(x["safety"]) == set(mb.native.CHECKS) and not any(x["safety"].values()),
+                "unqualified SUMO run")
+        require(not ledgers[policy][-3] and bool(ledgers[policy][14]) == (design.b == 1)
+                and ledgers[policy][-4] == x["peak"] == min(design.b, 2),
+                "changed parking exposure in the direct sample")
+        for tag in mb.OUTCOMES:
+            total, count = x["native"][tag]
+            require(type(total) is int and total >= 0 and count == x["fast"][tag][1], "native totals")
+        differences = list(x["differences"].values())
+        require(0 <= x["different_actions"] <= x["different_visits"] <= x["visits"]
+                and 0 <= x["different_clocks"] <= x["different_visits"]
+                and max(differences) <= x["different_passengers"] <= min(n+m, sum(differences))
+                and (x["different_passengers"] == 0) == (x["fast_digest"] == x["native_digest"])
+                and (x["different_passengers"] or x["fast"] == x["native"]), "native difference counts")
+
+    for restricted, live in mb.PAIRS:
+        for tag, engine in product(mb.OUTCOMES, mb.ENGINES):
+            daily = []
+            for day in mb.DAYS:
+                signed = []
+                for x in rows:
+                    _, _, _, p, f, capacity, _ = x["cell"]
+                    if (x["day"] == day and p == 1 and capacity in (1, 4)
+                            and x["key"] in (restricted, live)):
+                        sign = 1 if (f, capacity) in ((.7, 1), (0., 4)) else -1
+                        numerator, denominator = x[engine][tag]
+                        signed.append((1 if x["key"] == restricted else -1)*sign*numerator/denominator)
+                require(len(signed) == 8, "missing native corner")
+                daily.append(math.fsum(signed))
+            actual = evidence["interactions"][live][tag]
+            close(actual["interaction"][engine], mean(daily))
+            for record, value in zip(actual["daily"], daily):
+                close(record["interaction"][engine], value)
+    return len(rows)
+
+
 def audit(cache=False, native=False):
     a.worker_init()
     raw = r.DEST.with_suffix(".json").read_bytes()
@@ -192,9 +243,23 @@ def audit(cache=False, native=False):
     if cache:
         require(frozen == a.frozen_inputs()[1], "unverified deployment")
     require(inputs == c.inputs(frozen), "stale runner sources or fits")
+    regression = report["b2_regression"]
+    training = regression["training"]
+    require(training["teacher"] == 144 and training["validation"] == 1152 and training["changed"] == 0
+            and training["teacher_sha256"] == verify_b2.TEACHER_SHA256
+            and training["validation_sha256"] == verify_b2.VALIDATION_SHA256
+            and regression["rows_sha256"] == verify_b2.ROWS_SHA256
+            and training["fast_sha256"] == frozen["source_sha256"]["phase4_applicability/fast.py"]
+            and regression["panel"] == dict(reference=verify_b2.REFERENCE, generation=a.digest(b.inputs(frozen)),
+                                            recipients=13056, donors=768, changes=[]), "B2 regression evidence")
+    if cache:
+        require(regression == verify_b2.receipts(frozen), "B2 regression cache drift")
     checks = {}
     for label, module, reduce in (("B", b, r.panel_b), ("C", c, r.panel_c)):
-        binding = module.inputs(frozen)
+        current = module.inputs(frozen)
+        binding = report["cache_inputs"][label]
+        require(binding == current or a.digest(binding) == ra.ARCHIVED.get(a.digest(current)),
+                "unverified ledger generation")
         data = r.decode(report["evidence"][label])
         if cache:
             require(data == r.read_cache(module, binding), "local cache mismatch")
@@ -203,8 +268,10 @@ def audit(cache=False, native=False):
         require(reduce(index) == report[label], "estimates, paired CIs or diagnostics disagree")
         checks[label+"_scores"] = coverage["scored"]
         if module is b:
+            verify_b2.check_panel_reference(index)
             checks["interaction_CIs"] = independent_b(index, report[label])
             checks["B2_guards"] = coverage["guarded_B2"]
+            checks["native_qualification"] = qualification(index, report["multi_berth"])
             cases = report["saturation_checks"]
             expected = list(r.saturation_cases(index))
             require(len(cases) == len(expected) == coverage["saturated_runs"], "saturation coverage")
@@ -219,11 +286,13 @@ def audit(cache=False, native=False):
                             and (x["different_passengers"] == 0) == (x["fast_digest"] == x["native_digest"]),
                             "native occupancy evidence")
             if native:
+                require(mb.run() == report["multi_berth"]["records"], "different native qualification replay")
                 require(cases == r.saturation_checks(index), "different native saturation replay")
             checks["native_probes"] = len(cases)
         else:
             checks["lead_summaries"] = independent_c(index, report[label])
             checks["Panel4A_matches"] = bridge(index)
+            checks["age_clamped_pairs"] = age.audit(report["age_sensitivity"], index, frozen, cache)
         del data, index
         gc.collect()
     require(r.render(report).encode() == r.DEST.with_suffix(".md").read_bytes(), "Markdown drift")

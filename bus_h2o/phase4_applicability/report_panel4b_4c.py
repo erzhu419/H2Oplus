@@ -9,6 +9,7 @@ import json
 import math
 import zlib
 
+from . import age_sensitivity as age, multi_berth as mb, verify_b2
 from . import panel4a as a, panel4b as b, panel4c as c, preregister_p5 as p5, report_panel4a as ra
 import numpy as np
 
@@ -58,6 +59,21 @@ def protocol():
                 errors=["n", "sum_absolute", "sum_squared", "order_pairs", "order_errors"],
                 B_cell=["H", "sigma", "rho", "p", "f", "B", "layout"],
                 C_cell=["H", "sigma", "rho", "p", "kappa"],
+                parking_qualification=dict(
+                    version="SUMO 1.25.0", paired_days=list(mb.DAYS),
+                    cells_f_B=list(map(list, mb.CELLS)), restricted_live_pairs=list(map(list, mb.PAIRS)),
+                    totals=["integer passenger seconds (2W+V)", "entrants"],
+                    delta="native minus fast", gain="restricted minus live",
+                    interaction="G(.70,1) - G(.70,4) - G(0,1) + G(0,4)",
+                    domain="Tick identity restricted to tested inline B=1. Shared parking B=2,4 "
+                           "is a microscopic approximation, including unqueued service.",
+                    limitations=["reinsertion blocking despite follower braking",
+                                 "rear-first 14.5 m versus assumed 29 m refill",
+                                 "same-tick departure and passenger exchange ordering"]),
+                berth_diagnostics=dict(
+                    berth_delay_s="legacy charged approach delay, including clearance",
+                    berth_wait_s="berth_wait_seconds integrates full occupancy between free approach and admission",
+                    queued_at_full_pair="saturation_events record arrivals queuing behind two admitted buses"),
                 designs={label: [[list(cell), list(keys)] for cell, keys in module.PLAN.items()]
                          for module, label in ((b, "B"), (c, "C"))})
 
@@ -217,12 +233,12 @@ def daily(x, weights):
 
 def estimate(x, fields=COSTS, blocks=False):
     def one(v):
-        return {k: [round(y, 9) for y in ra.ci(v[:, j])] for j, k in enumerate(fields)}
+        return {k: ra.ci(v[:, j]) for j, k in enumerate(fields)}
     return {name: one(x[s]) for name, s in BLOCKS.items()} if blocks else one(x)
 
 
 def means(x, fields):
-    return {key: round(float(v), 9) for key, v in zip(fields, x.mean(axis=0))}
+    return {key: float(v) for key, v in zip(fields, x.mean(axis=0))}
 
 
 class Group:
@@ -420,6 +436,9 @@ def saturation_cases(index):
             for donor, events in ((False, row[-3]), (True, row[-1])):
                 if events:
                     yield dict(day=day, cell=list(cell), key=key, donor=donor, events=events,
+                               executed_day=info["donor_day"] if donor else day,
+                               donor_role="donor" if donor else "recipient",
+                               executed_policy=key.replace(a.SHUFFLE, "") if donor else key,
                                manifest_sha256=info["donor_sha256" if donor else "manifest_sha256"])
 
 
@@ -460,7 +479,11 @@ def saturation_checks(index):
             comparison = native_p4._compare(tape, fast, native)
             case["comparison"] = {k: comparison[k] for k in (
                 "version", "safety", "visits", "different_visits", "different_clocks", "different_actions",
-                "different_passengers", "passengers", "fast_digest", "native_digest", "peak", "delta_Y_core")}
+                "different_passengers", "passengers", "differences", "fast_digest", "native_digest", "peak")}
+            totals = dict(fast=mb.totals(fast), native=mb.totals(native))
+            for tag in mb.OUTCOMES:
+                case["comparison"]["delta_Y_"+tag] = float(
+                    mb.cost(totals, "native", tag)-mb.cost(totals, "fast", tag))
             if not case["donor"]:
                 row = index[d, cell][1][key]
                 if abs(fast["Y_core"]-(2*row[2]+row[4])/row[0]) > 1e-9:
@@ -477,19 +500,84 @@ def render_saturation(out, cases):
             "Every fast replay with a full-pair queue triggered an additional native SUMO 1.25.0 check. "
             "The stop, second and arriving vehicle identify each event. ΔY is native minus fast core cost. "
             "Disagreements limit native interpretation of these cases. Rejected native trajectories have "
-            "no native score. These diagnostics leave the complete fast factorial intact."]
+            "no native score. Donor days run the ordinary live policy to supply the rival history for the "
+            "recipient shuffle. These diagnostics leave the complete fast factorial intact."]
     rows = []
     for case in cases:
         h, _, rho, p, f, _, _ = case["cell"]
         name = f"H{h} ρ{rho:g} p{p:g} f{f:g}"
-        day = case["day"] + 900*case["donor"]
         events = ", ".join(f"{stop} {tick} {bus}" for stop, tick, bus in case["events"])
         x = case.get("comparison")
         extra = ([x["peak"], x["different_visits"], x["different_passengers"], x["different_actions"],
-                  f"{x['delta_Y_core']:+.5f}"] if x else [case["rejected"], "—", "—", "—", "—"])
-        rows.append([day, name, case["key"], events, *extra])
-    table(out, ["Day", "Design", "Policy", "Queued arrival", "Peak", "Visits Δ", "Riders Δ",
-                "Actions Δ", "ΔY"], rows)
+                  f"{x['delta_Y_core']:+.8f}", f"{x['delta_Y_all']:+.8f}"] if x
+                 else [case["rejected"], "—", "—", "—", "—", "—"])
+        rows.append([case["executed_day"], case["donor_role"], name, case["executed_policy"],
+                     f"{case['day']} {case['key']}", events, *extra])
+    table(out, ["Day", "Role", "Design", "Executed policy", "Recipient day and key", "Queued arrival",
+                "Peak", "Visits Δ", "Riders Δ", "Actions Δ", "ΔY core", "ΔY all"], rows)
+    accepted = [case["comparison"] for case in cases if "comparison" in case]
+    if accepted:
+        count = sum(bool(x["different_visits"] or x["different_passengers"]) for x in accepted)
+        out += [f"Of {len(accepted)} admissible runs, {count} differed on visits or passengers. "
+                f"Maximum absolute ΔY was {max(abs(x['delta_Y_core']) for x in accepted):.9f} core and "
+                f"{max(abs(x['delta_Y_all']) for x in accepted):.9f} all. "
+                f"Changed actions totaled {sum(x['different_actions'] for x in accepted)} and carrier "
+                f"switches totaled {sum(x['differences']['carrier'] for x in accepted)}.", ""]
+
+
+def render_qualification(out, data):
+    out += ["### Paired native interaction and unqueued parking checks", "",
+            "The 150 Stage 4.1 replays on two development days matched exactly across their mixed "
+            "regimes. We restrict tick-by-tick identity claims to the tested inline B=1 domain. "
+            "Shared parking at B=2 and B=4 is a microscopic approximation, even without a full-pair "
+            "queue. The observed maxima below describe these tapes and policies only.", "",
+            "Both engines independently chose holds in SUMO 1.25.0 and fast replays at H360/σ75, ρ=0.5. "
+            "The main comparison crosses days 14001–14004 at p=1 with four interaction corners and "
+            "(f,B) = (0.70,2) and (0.35,2). Six policy executions per cell give 144 runs. "
+            "Each live policy uses its own matched L0. Δ means native minus fast. The table averages "
+            "daily I across four days. Maxima use individual executions for Y, paired cells for G "
+            "and whole days for I. Counts cover both masks and all six cells. All 48 B=1 runs had "
+            "positive full-occupancy waiting. The B=2 and B=4 runs had zero such waiting."]
+    table(out, ["Live policy", "Outcome", "I fast", "I native", "ΔI", "Max abs ΔY", "Max abs ΔG",
+                "Max abs ΔI", "Actions Δ", "Carrier switches"],
+          ([key, tag, *(f"{x['interaction'][k]:+.12f}" for k in (*mb.ENGINES, "delta")),
+            *(f"{x['max_abs_delta_'+k]:.12f}" for k in "YGI"), result["actions"], result["carriers"]]
+           for _, key in mb.PAIRS for result in [data["interactions"][key]]
+           for tag in mb.OUTCOMES for x in [result[tag]]))
+    out += ["Daily gains at all six designs and the integer cost totals for each execution are in the "
+            "JSON. Each pair below gives fast / native daily interactions in seconds per entrant."]
+    table(out, ["Day", "Live policy", "Core I fast / native", "All I fast / native"],
+          ([day, key, *(f"{v['fast']:+.9f} / {v['native']:+.9f}" for tag in mb.OUTCOMES
+                        for v in [data["interactions"][key][tag]["daily"][j]["interaction"]])]
+           for j, day in enumerate(mb.DAYS) for _, key in mb.PAIRS))
+    out += ["#### Unqueued regression sentinels", "",
+            "The additional ten runs use the same headway, noise and ρ. Zero has no paired gain."]
+    table(out, ["Day", "p", "f", "B", "Executed policy", "ΔY core", "ΔY all", "Visits Δ",
+                "Riders Δ", "Actions Δ", "Carrier switches"],
+          ([row["day"], *row["cell"][3:6], row["key"],
+            *(f"{float(mb.cost(row, 'native', tag)-mb.cost(row, 'fast', tag)):+.12f}" for tag in mb.OUTCOMES),
+            row["different_visits"], row["different_passengers"], row["different_actions"],
+            row["differences"]["carrier"]] for row in data["records"] if row["day"] not in mb.DAYS
+           or row["cell"][3] != 1.))
+    table(out, ["Day", "B", "Live policy", "G core fast", "G core native", "G all fast", "G all native"],
+          ([x["day"], x["cell"][5], x["live"],
+            *(f"{x[tag][e]:+.12f}" for tag in mb.OUTCOMES for e in mb.ENGINES)] for x in data["sentinel_gains"]))
+    out += [f"Across {data['episodes']} runs, {data['different_visits']} visits and "
+            f"{data['different_passengers']} passenger records differed, with {data['different_actions']} "
+            f"changed holds and {data['carrier_switches']} changes of boarding vehicle. "
+            f"The four-day grid had {data['direct_differences']['denial']} denial differences, "
+            f"{data['direct_differences']['boarding']} boarding and "
+            f"{data['direct_differences']['alighting']} alighting differences. "
+            "The following maxima include the ten sentinels for Y and their matched pairs for G. "
+            "Only the four complete days supply I."]
+    table(out, ["Outcome", "Max abs ΔY", "Max abs ΔG", "Max abs ΔI"],
+          ([tag, *(f"{data['max_abs_delta_'+k][tag]:.12f}" for k in "YGI")] for tag in mb.OUTCOMES))
+    out += ["Three parking approximations explain the observed limits. The five-second follower check "
+            "can defer front-bus reinsertion even when a follower has braked or stopped. A queued refill "
+            "assumes 29 m and seven seconds, although a rear-first opening can require only 14.5 m and "
+            "about five seconds. On a shared tick, SUMO can exchange passengers before a neighboring "
+            "bus departs, while fast service order can count a denial first. The 27 queue-triggered "
+            "comparisons below measure a separate exposure. Neither sample bounds individual rider errors.", ""]
 
 
 def build():
@@ -498,18 +586,25 @@ def build():
     contract = p5.verify(archives=True)
     inputs = c.inputs(frozen)
     report = dict(protocol=protocol(), contract_sha256=contract, inputs=inputs,
-                  evidence={}, coverage={})
+                  evidence={}, coverage={}, cache_inputs={})
     for label, module, process in (("B", b, panel_b), ("C", c, panel_c)):
-        binding = module.inputs(frozen)
+        binding = ra.cache_inputs(module.CACHE, module.inputs(frozen))
+        report["cache_inputs"][label] = binding
         ledger = read_cache(module, binding)
         index, counts = index_panel(module, ledger, a.digest(binding))
         report["coverage"][label] = counts
         report["evidence"][label] = encode(ledger)
         report[label] = process(index)
         if module is b:
+            verify_b2.check_panel_reference(index)
+            rows = mb.run()
+            report["multi_berth"] = dict(records=rows, **mb.summarize(rows))
             report["saturation_checks"] = saturation_checks(index)
+        else:
+            report["age_sensitivity"] = age.build(index, frozen)
         del ledger, index
         gc.collect()
+    report["b2_regression"] = verify_b2.receipts(frozen)
     return report
 
 
@@ -566,7 +661,8 @@ def render_b(out, data, count):
             f"half-open occupancy check. Peak occupancy was {count['B2_peak']}. "
             f"{count['saturation_events']} arrivals queued at a full pair in {count['saturated_runs']} runs. "
             "An excess admission aborts scoring. The prior native saturation counterexample remains outside "
-            "the validated domain. All factorial estimates use fast simulation.", "",
+            "the validated domain. All factorial estimates use fast simulation. The four-day native "
+            "qualification below includes unqueued B=2 and B=4 discrepancies.", "",
             "### Interaction", "",
             "G is restricted minus live cost. I = [G(0.70,1) − G(0.70,4)] − [G(0,1) − G(0,4)]. "
             "Positive I means flexibility increases the value of sensing more at one berth. The placebo "
@@ -619,8 +715,15 @@ def render_b(out, data, count):
             f"bus seconds and core denials from {restricted['denials_core']:.2f} to {live['denials_core']:.2f}. "
             f"Average reassignments change from {restricted['flexible_reassignments']:.2f} to "
             f"{live['flexible_reassignments']:.2f}. The totals alone cannot identify which riders switched.", "",
-            "Wait integrates full occupancy between free approach and admission in bus seconds. Blocked "
-            "counts visits with positive wait. Order counts reversals from arrival to departure. Schedule "
+            "Legacy `berth_delay_s` accumulates approach delays charged by the motion engine, including "
+            "clearance. Some parking paths bypass this counter. Mechanism `berth_wait_s` (Wait, stored "
+            "as `berth_wait_bus_s` and exported as `berth_wait_seconds`) integrates full occupancy from "
+            "projected free approach to admission in bus-seconds. Blocked counts visits with positive wait. "
+            "`queued_at_full_pair` is an event captured in `saturation_events` when a new B=2 arrival joins "
+            "a queue behind two admitted buses. Its trigger can precede the projected free approach. "
+            "For zero on day 14012 at H360, ρ=0.5, p=1, f=0.35, B=2 the legacy counter is zero and Wait "
+            "is 38. Two triggered recipient runs have zero Wait.", "",
+            "Order counts reversals from arrival to departure. Schedule "
             "counts launch-to-arrival inversions. Reassigned counts flexible riders boarding a different "
             "carrier from their captive assignment. These are trajectory diagnostics. They do not estimate "
             "causal mediation. The JSON includes paired differences, sentinel ledgers and every controller."]
@@ -722,8 +825,21 @@ def render(report):
              "The [JSON report](panel4b_4c_report.json) contains the per-seed results, all paired estimates "
              "and compressed audit ledgers. No confirmation traffic was generated.", ""]
     render_b(lines, report["B"], report["coverage"]["B"])
+    training, panel = (report["b2_regression"][k] for k in ("training", "panel"))
+    lines += ["### Fast capacity regression", "",
+              "A delayed entry reserves capacity until the atomic admission check, including when the "
+              "mechanism ledger is disabled. Occupancy uses [arrival, departure). The four-launch "
+              "0/20/30/71 s fixture peaks at two in both modes. The separate four-bus SUMO failure "
+              "at tick 378 remains excluded.", "",
+              f"Replays matched {training['teacher']:,} B=2 teacher episodes byte-for-byte on features "
+              f"and labels and {training['validation']:,} saved validation costs exactly. "
+              f"All {panel['recipients']:,} recipient rows and {panel['donors']:,} donor occupancy "
+              "records matched, with zero cached result changes. The original generations and checksums "
+              "are preserved in cache_inputs. The verification sources are in inputs.", ""]
+    render_qualification(lines, report["multi_berth"])
     render_saturation(lines, report["saturation_checks"])
     render_c(lines, report["C"], report["coverage"]["C"], report["inputs"]["fits"])
+    age.render(lines, report["age_sensitivity"], table)
     lines += ["## Phase 5 registration", "",
               "The [metadata-only contract](phase5_preregistration_contract.json) keeps the original BC pair, "
               "100-day budget, seven ordered one-sided tests, per-fit safety vetoes and native sentinels. "

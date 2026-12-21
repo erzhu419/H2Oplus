@@ -51,7 +51,24 @@ def table(headers, rows):
         "| " + " | ".join(str(v) for v in row) + " |" for row in rows]
 
 
-def render(data):
+def separate_runtime(data):
+    """Keep measured wall times and pool sizes out of scientific comparisons."""
+    evidence, runtime = dict(data), {}
+    for name in ("native", "training", "repeat"):
+        if name not in data:
+            continue
+        record = evidence[name] = dict(data[name])
+        runtime[name] = {k: record.pop(k) for k in ("workers", "teacher_s", "validation_s", "total_s")
+                         if k in record}
+        if "fits" in record:
+            record["fits"] = [dict(f) for f in record["fits"]]
+            runtime[name]["fits"] = [dict(seed=f["seed"], train_s=f.pop("train_s")) for f in record["fits"]]
+    return dict(scientific_evidence=evidence, runtime_metadata=runtime)
+
+
+def render(report):
+    data, runtime = report["scientific_evidence"], report["runtime_metadata"]
+    timing = runtime["training"]
     results, audit, train = data["summary"], data["audit"], data["training"]
     golden = audit["golden"]
     total = {k: sum(r[k] for r in results) for k in ("episodes", "different_visits", "visits",
@@ -190,14 +207,14 @@ def render(data):
                    [(fit["seed"], c["step"], f'{c["Y_core_L0"]:.4f}', f'{c["Y_core_L1"]:.4f}',
                      f'{c["mean"]:.4f}', "yes" if c["step"] == fit["selected"] else "")
                     for fit in train["fits"] for c in fit["curve"]])
-    lines += ["", f'Torch {train["torch_version"]}, one thread, {train["workers"]} workers, batch size 256, '
-              f'3,000 AdamW steps per seed. Teacher collection took {train["teacher_s"]:.1f} s, '
-              f'fitting took {sum(f["train_s"] for f in train["fits"]):.1f} s and '
-              f'{train["validation_episodes"]:,} validation episodes took {train["validation_s"]:.1f} s. '
+    lines += ["", f'Torch {train["torch_version"]}, one thread, {timing["workers"]} workers, batch size 256, '
+              f'3,000 AdamW steps per seed. Teacher collection took {timing["teacher_s"]:.1f} s, '
+              f'fitting took {sum(f["train_s"] for f in timing["fits"]):.1f} s and '
+              f'{train["validation_episodes"]:,} validation episodes took {timing["validation_s"]:.1f} s. '
               "The JSON includes per-episode row counts, validation curves, checkpoint hashes and capacity-aware "
               "MPC smoke runs. Checkpoints and caches remain local.", ""]
     if data.get("repeat"):
-        repeat = data["repeat"]
+        repeat = runtime["repeat"]
         lines += [f'An independent {repeat["workers"]}-worker teacher collection and three repeat fits '
                   'reproduced all six checkpoint hashes and recorded minibatch losses exactly. '
                   'Repeat timings are separate in the JSON. The teacher rows follow the simulator event '
@@ -260,6 +277,7 @@ def run(test_logs=(), include_repeat=False):
             raise ValueError("repeat evidence belongs to another training run")
         data["repeat"] = repeat
     base = DIAGNOSTICS / "stage41_physics_native_report"
+    data = separate_runtime(data)
     base.with_suffix(".json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     base.with_suffix(".md").write_text(render(data), encoding="utf-8")
 

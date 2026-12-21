@@ -23,6 +23,7 @@ class FastSimulator(LegacySimulator):
         self.deep_check = {}
         self.bay_depth = {}
         self.refilling = {}
+        self.pending_refills = defaultdict(set)
         self.simultaneous_exit = {}
         self.deciding = False
         if forecast_mode == "link_one" and any(t.bus_id.startswith("recovery_") for t in manifest.trips):
@@ -34,8 +35,19 @@ class FastSimulator(LegacySimulator):
             self.tracker = forecast_mode(manifest, can_use_cross_line)
 
     def _schedule(self, when, event, key):
+        # The inherited approach and signal paths also schedule delayed entries.
+        if event == _ADMIT:
+            platform = self._platform(key)
+            reserved = self.pending_refills[platform]
+            if key in reserved or self._full(platform):
+                raise RuntimeError(f"invalid berth reservation at {platform} at {self.now}")
+            reserved.add(key)
         # A parked vehicle can board a new entry on the insertion tick.
         super()._schedule(when - int(self.parking and event == _PASSENGER), event, key)
+
+    def _full(self, platform):
+        return (len(self.berths[platform]) + len(self.pending_refills[platform])
+                >= self.manifest.config.berths_per_lane)
 
     def _travel(self, bus, index):
         cfg = self.manifest.config
@@ -132,6 +144,9 @@ class FastSimulator(LegacySimulator):
                 return
             rear.add(bus)
         platform = self._platform(bus)
+        if self._full(platform):
+            self.blocked[platform].append((bus, since))
+            return
         if (self.parking and self.manifest.config.berth_capacity == 2 and since < self.now
                 and bus in self.parked_rear and len(self.berths[platform]) == 1):
             # From rest behind a full pair, cover two berth spacings
@@ -174,10 +189,29 @@ class FastSimulator(LegacySimulator):
             super()._approach(bus, since)
 
     def _admit(self, bus):
+        # Convert the reservation into [arrival, departure) occupancy atomically.
+        # All entry paths, including immediate rear entries and ledger-free
+        # simulations, reach this check before the only append to berths.
+        platform = self._platform(bus)
+        reserved = self.pending_refills[platform]
+        scheduled = bus in reserved
+        if scheduled:
+            reserved.remove(bus)
+            if not reserved:
+                self.entering.discard(platform)
+        if self._full(platform):
+            queue = self.blocked[platform]
+            if scheduled:
+                queue.appendleft((bus, self.now))
+            else:
+                queue.append((bus, self.now))
+            return
         self.red_approach.discard(bus)
         self.from_rear.discard(bus)
-        self.approaching[self._platform(bus)].pop(bus, None)
+        self.approaching[platform].pop(bus, None)
         super()._admit(bus)
+        if reserved:
+            self.entering.add(platform)
 
     def _eligible(self, bus):
         eligible = super()._eligible(bus)

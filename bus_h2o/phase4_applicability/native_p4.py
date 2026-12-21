@@ -161,18 +161,19 @@ def fixture(b, parking, simultaneous=False):
     return result
 
 
-def run(workers=6):
+def run(workers=6, *, write=True):
     if type(workers) is not int or not 1 <= workers <= 6:
         raise ValueError("invalid native worker count")
     os.environ["LIBSUMO_AS_TRACI"] = "1"
     torch.set_num_threads(1)
-    ARTIFACTS.mkdir(exist_ok=True, parents=True)
     with ProcessPoolExecutor(max_workers=workers, initializer=_initialize) as pool:
         records = list(pool.map(_day, JOBS))
     fixtures = [fixture(b, park, simultaneous) for b, park in product((1, 2, 4), (False, True))
                 for simultaneous in ((False, True) if b > 1 else (False,))]
     result = dict(days=DAYS, workers=workers, frozen_seed=42, records=records, fixtures=fixtures)
-    (ARTIFACTS / "native.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
+    if write:
+        ARTIFACTS.mkdir(exist_ok=True, parents=True)
+        (ARTIFACTS / "native.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
     return result
 
 

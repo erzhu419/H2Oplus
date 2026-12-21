@@ -294,6 +294,59 @@ def test_live_counterfactual_prefix_and_speed_reset():
     assert trace(-30) == trace(60)
 
 
+@pytest.mark.parametrize("ledger", [False, True])
+def test_refill_reservation_prevents_rear_entry_at_capacity(ledger):
+    m = p.make_tape_p4(DAY, CELL, layout="panel4b", berth_capacity=2)
+    trips = tuple(Trip(f"{line}{i}", line, when, m.config.route(line))
+                  for i, (line, when) in enumerate(zip(("B_EB", "A_EB")*2, (0, 20, 30, 71))))
+    sim = FastSimulator(replace(m, trips=trips, passengers=()))
+    result = sim.run(lambda obs: 60 if obs["stop_id"] == "EB_trunk0" else 0, ledger=ledger)
+    rows = result["log"] + list(result["terminal_log"].values())
+    merge = [(v["bus_id"], v["arrival_time"], v["departure_time"]) for v in rows
+             if v["stop_id"] == "EB_trunk0"]
+    assert merge[:3] == [("B_EB0", 305, 370), ("A_EB1", 324, 389), ("B_EB2", 377, 442)]
+    assert merge[3][0] == "A_EB3" and merge[3][1] >= 389
+    assert not any(sim.pending_refills.values()) and not sim.entering
+    for stop in {v["stop_id"] for v in rows}:
+        intervals = [(v["arrival_time"], v["departure_time"]) for v in rows if v["stop_id"] == stop]
+        assert max(sum(a <= tick < d for a, d in intervals) for tick, _ in intervals) <= 2
+
+
+def test_refill_rechecks_before_service_if_capacity_was_lost():
+    sim = FastSimulator(p.make_tape_p4(DAY, CELL, layout="panel4b", berth_capacity=2))
+    bus = next(iter(sim.trips))
+    sim.position[bus] = 3
+    stop = sim._platform(bus)
+    sim.pending_refills[stop].add(bus)
+    sim.entering.add(stop)
+    sim.berths[stop] = ["front", "rear"]
+    sim._admit(bus)
+    assert sim.berths[stop] == ["front", "rear"] and bus not in sim.visits
+    assert not sim.pending_refills[stop] and stop not in sim.entering
+    assert list(sim.blocked[stop]) == [(bus, sim.now)]
+
+
+def test_b4_immediate_entry_preserves_pending_reservation():
+    from bus_h2o.network_b.fast_sim import _ADMIT
+
+    sim = FastSimulator(p.make_tape_p4(DAY, CELL, layout="panel4b", berth_capacity=4))
+    first, second = [t.bus_id for t in sim.trips.values() if t.line.endswith("_EB")][:2]
+    for bus in (first, second):
+        sim.position[bus] = 3
+        sim.riders[bus] = []
+    stop = sim._platform(first)
+    sim.entering.add(stop)
+    sim._schedule(sim.now + 5, _ADMIT, first)
+    sim.parked_rear.add(second)
+    sim._approach(second, sim.now)
+    assert sim.berths[stop] == [second] and stop in sim.entering
+    assert sim.pending_refills[stop] == {first}
+    sim.now += 5
+    sim._admit(first)
+    assert sim.berths[stop] == [second, first]
+    assert stop not in sim.entering and not sim.pending_refills[stop]
+
+
 @pytest.mark.parametrize("b,count", ((1, 4), (2, 3), (2, 4), (4, 4)))
 def test_live_occupancy_boundary(b, count):
     from .audit import saturation
@@ -309,7 +362,7 @@ def test_live_occupancy_boundary(b, count):
 
 def test_released_evidence_is_complete():
     path = p.DIAGNOSTICS / "stage41_physics_native_report.json"
-    evidence = json.loads(path.read_text())
+    evidence = json.loads(path.read_text())["scientific_evidence"]
     assert evidence["training"]["teacher_rows"] == sum(evidence["training"]["per_episode"]) == 193536
     assert evidence["training"]["validation_episodes"] == len(p.VAL_P4)*len(p.LAYOUTS)*2*2*3
     assert [f["seed"] for f in evidence["training"]["fits"]] == list(p.SEEDS)

@@ -22,7 +22,7 @@ def require(condition, message):
 
 
 def close(a, b):
-    require(math.isclose(a, b, rel_tol=2e-12, abs_tol=2e-10), f"estimate mismatch {a} versus {b}")
+    require(math.isclose(a, b, rel_tol=0., abs_tol=1e-9), f"estimate mismatch {a} versus {b}")
 
 
 def reconcile_gates(index, recorded):
@@ -61,7 +61,7 @@ def reconcile_gates(index, recorded):
 def independent_costs(index, results):
     """Check all cost means and paired intervals with scalar sums and daily t statistics."""
     # Two-sided .975 quantiles with 7 and 15 degrees of freedom.
-    critical = {n: float(t.isf(.025, n-1)) for n in (8, 16)}
+    critical = {n: float(t.ppf(.975, n-1)) for n in (8, 16)}
     fields = r.COSTS + r.REC_COSTS
 
     @lru_cache(None)
@@ -134,7 +134,7 @@ def native_overlap(index):
     previous = json.loads((p.DIAGNOSTICS / "stage41_physics_native_report.json").read_bytes())
     manifests = {item["manifest_sha256"]: item for item in index.values()}
     verified = 0
-    for run in previous["native"]["records"]:
+    for run in previous["scientific_evidence"]["native"]["records"]:
         for arm, trial in run["arms"].items():
             item = manifests.get(trial["manifest_sha256"])
             if item is None:
@@ -169,8 +169,8 @@ def audit(destination=r.DEST, cache=False, manifests=False, workers=8):
     inputs, ledger = data["inputs"], data["ledger"]
     if cache:
         _, frozen = p.frozen_inputs()
-        require(frozen == inputs, "checkpoint, simulator or generation drift")
-        require(ledger == r.read_ledgers(frozen), "integer rows differ from the raw JSONL files")
+        require(frozen == data["verification_inputs"], "checkpoint, simulator or generation drift")
+        require(ledger == r.read_ledgers(inputs), "integer rows differ from the raw JSONL files")
     require(r.protocol() == data["protocol"], "protocol mismatch")
     index = r.index_ledgers(ledger, p.digest(inputs))
     require(len(p.ANCHORS) == 9 and len(p.CUBE) == 18 and len(p.SHOULDER) == 9
@@ -181,7 +181,7 @@ def audit(destination=r.DEST, cache=False, manifests=False, workers=8):
     sentinels = native_overlap(index) if cache else None
     if manifests:
         verify_manifests(ledger, workers)
-    rebuilt = r.calculate(inputs, ledger)
+    rebuilt = r.calculate(inputs, ledger, data["verification_inputs"])
     require(rebuilt == data, "published summaries differ from integer reconstruction")
     reconcile_gates(index, rebuilt["release"])
     means, intervals = independent_costs(index, rebuilt["results"])

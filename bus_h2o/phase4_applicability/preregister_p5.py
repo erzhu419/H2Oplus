@@ -1,15 +1,23 @@
-"""Write a metadata-only Phase 5 lock. No generator, fit or deployment is invoked."""
+"""Lock Phase 5 from source hashes, frozen metadata and published integer totals."""
 
+import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from math import sqrt
 from pathlib import Path
+
+import numpy as np
+from scipy.stats import chi2, nct, t
 
 from . import protocol_p4 as registry
 from .protocol_p4 import pilot
 
 ROOT = Path(__file__).resolve().parents[1]
 DEST = registry.DIAGNOSTICS / "phase5_preregistration_contract.json"
+SUPERSEDES = "05d9b16406632ee81903504fa57fa891e9fe8e7a1b647fd0d01ff9bfb291f990"
+PLANNING_REPORT = "phase3_comparators/diagnostics/phase3_d0_d1_d2_d5_report.json"
+PLANNING_SHA256 = "e33c5c3f550d6d1543b511970bb7d53ec4d7412e8bb642f44a024af3b5e9549e"
 MODULES = ("network_b", "network_b_pilot1c", "phase3_comparators", "phase4_applicability")
 ENCODER = "e6aa492f855b0a4aad1daa42d54227ef7e71341c135f474a9148eb1f3ee35300"
 TRAINING = "eb4ea176ff2a5fb938a4bd2f4196aacc3aacfdddabfbce2bd0c04d924534fba9"
@@ -27,14 +35,65 @@ SYMBOLS = dict(M0="L0_MPC_p4", M1="L_MPC_p4", O4="one_move_MPC_p4",
                B0="BC_MPC_student_L0", B1="BC_MPC_student_L1")
 SECONDARY = ["one_move_MPC_p8", "GBDT_MPC_student_L1", "L_MPC_s5fix"]
 TESTS = [
-    ("A_d(M)", "broad live MPC gain", 1., .724),
-    ("A_d(B0-B1)", "broad live student gain", 1., .778),
-    ("1+A_d(M1-B1)", "student loss below one second", .5, .341),
-    ("A_d(O4-B1)", "student improvement over one move p4", .5, 1.089),
-    ("S_d(M)", "stress live MPC gain", 3., 2.442),
-    ("S_d(B0-B1-0.8*M)", "stress raw retention", .75, 1.334),
-    ("S_d(M0-B1-0.8*M)", "stress common-reference retention", .75, 1.738),
+    ("A_d(M)", "broad live MPC gain", 1.),
+    ("A_d(B0-B1)", "broad live student gain", 1.),
+    ("1+A_d(M1-B1)", "student loss below one second", .5),
+    ("A_d(O4-B1)", "student improvement over one move p4", .5),
+    ("S_d(M)", "stress live MPC gain", 3.),
+    ("S_d(B0-B1-0.8*M)", "stress raw retention", .75),
+    ("S_d(M0-B1-0.8*M)", "stress common-reference retention", .75),
 ]
+
+
+def phase3_daily_sds():
+    """Use only the Tier-W archived day-major, cell-minor welfare totals."""
+    raw = (ROOT / PLANNING_REPORT).read_bytes()
+    if sha256(raw).hexdigest() != PLANNING_SHA256:
+        raise ValueError("Phase 3 planning report digest mismatch")
+    report = json.loads(raw)
+    protocol, ledger = report["protocol"], report["ledger"]
+    if (protocol["cells"] != list(map(list, pilot.CELLS))
+            or protocol["stressed"] != list(map(list, pilot.HIGHLIGHTS))
+            or ledger["fields"][:3] != ["N_core", "N_background", "seconds_core"]):
+        raise ValueError("Phase 3 planning ledger schema mismatch")
+    rows = ledger["by_layout"]["coupled"]
+    census = np.asarray(rows[SYMBOLS["M0"]])[:, 0]
+
+    def core(symbol):
+        arm = SYMBOLS[symbol]
+        fits = [f"{arm}@{s}" for s in registry.SEEDS] if symbol in ("B0", "B1") else [arm]
+        totals = np.asarray([rows[key] for key in fits])
+        if np.any(totals[:, :, 0] != census) or np.any(census <= 0):
+            raise ValueError("unpaired Phase 3 core census")
+        # Identical denominators allow averaging the fitted numerators first.
+        return (totals[:, :, 2].mean(axis=0) / census).reshape(16, 16)
+
+    def day(cost, indices=range(16)):
+        return cost[:, indices].mean(axis=1)
+
+    stress = [pilot.CELLS.index(c) for c in pilot.HIGHLIGHTS]
+    m0, m1, o4, b0, b1 = map(core, ("M0", "M1", "O4", "B0", "B1"))
+    m = m0 - m1
+    daily = np.array([day(m), day(b0 - b1), 1 + day(m1 - b1), day(o4 - b1),
+                      day(m, stress), day(b0 - b1 - .8 * m, stress),
+                      day(m0 - b1 - .8 * m, stress)])
+    return daily.std(axis=1, ddof=1)
+
+
+def planning_power(sds):
+    """Bound the joint probability without assuming independent endpoints."""
+    distances = np.array([distance for _, _, distance in TESTS])
+    multipliers = dict(plugin=1., k_16=sqrt(15 / chi2.ppf(.05, 15)),
+                       k_8=sqrt(7 / chi2.ppf(.05, 7)))
+    bounds = {}
+    for name, k in multipliers.items():
+        power = nct.sf(t.ppf(.975, 99), 99, 10 * distances / (k * sds))
+        bounds[name] = [100 * max(0., 1 - (1 - power).sum()), 100 * power.min()]
+    return dict(
+        phase3_ledger=dict(path=PLANNING_REPORT, sha256=PLANNING_SHA256, layout="coupled",
+                           days=16, cells=16, stress_cells=2, fit_seeds=registry.SEEDS, ddof=1),
+        sd_multipliers=multipliers, k_n="sqrt((n-1)/chi2.ppf(0.05,n-1))",
+        joint_bounds_pct=bounds)
 
 
 def file_sha(path):
@@ -85,8 +144,10 @@ def build(timestamp):
     if days != tuple(range(15001, 15101)) or registry.PARTITIONS["SEALED_CONFIRM"] != days:
         raise ValueError("confirmation bank changed")
     allocation = dict(offline=pilot.OFFLINE, validation=pilot.VALIDATION, cells=pilot.CELLS)
+    sds = phase3_daily_sds()
     spec = dict(
-        schema_version="5.0.0", timestamp_utc=timestamp, status="SEALED_HOLD",
+        schema_version="5.1.0", timestamp_utc=timestamp, status="SEALED_HOLD",
+        supersedes_contract_sha256=SUPERSEDES, authorized=False,
         authorization=False, amendment="v4", source_review="Route_A_Batch004_TierW_Review.md section 5",
         code=sources(), code_hash_rule="SHA256 of sorted compact JSON mapping bus_h2o paths to Python file SHA256",
         generator_source_sha256=file_sha(ROOT / "route_a_control_screen/run_network_b_screen.py"),
@@ -141,17 +202,18 @@ def build(timestamp):
         primary=dict(
             symbols=SYMBOLS, M="M0-M1", A_d="equal mean over all 16 recurring cells on day d",
             S_d="equal mean over the two fixed stress cells on day d", endpoint="Y_core",
-            tests=[dict(order=i, D_jd=formula, claim=claim, planning_distance=distance, phase3_day_sd=sd)
-                   for i, (formula, claim, distance, sd) in enumerate(TESTS, 1)],
+            tests=[dict(order=i, D_jd=formula, claim=claim, planning_distance=distance,
+                        phase3_day_sd=sds[i - 1])
+                   for i, (formula, claim, distance) in enumerate(TESTS, 1)],
             null="E[D_jd] <= 0", alternative="E[D_jd] > 0", sidedness="one-sided", alpha=.025,
             critical="t(0.975,99)", lower_bound="mean_d(D_jd) - t(0.975,99)*sample_sd_d(D_jd)/10",
             reject="lower_bound > 0", fwer="fixed sequence, stop formal rejection at first failure, "
                    "publish later estimates as exploratory only. No minimum, ratio or seed-level tests."),
         power=dict(
             fixed_budget_days=100, model="conditional Gaussian noncentral t at planning distances",
-            joint_bounds_pct={"1": [98.46, 98.96], "1.4373": [70.19, 84.44], "1.7972": [24.96, 66.18]},
+            **planning_power(sds),
             interpretation="Phase 3 empirical SD planning bounds conditional on chosen alternatives. "
-                           "The earlier 90% joint assurance under 1.797x stress is withdrawn.",
+                           "The earlier 90% joint assurance under historical k_8 stress is withdrawn.",
             outcome_driven_extensions=False, threshold_changes=False, reordering=False, interim_efficacy=False),
         secondary=dict(
             mandatory=SECONDARY, inference="descriptive, outside the seven-test family",
@@ -212,16 +274,29 @@ def verify(path=DEST, archives=False):
     return file_sha(path)
 
 
-def write():
+def write(supersede=False):
     check_archives()
+    if supersede:
+        if file_sha(DEST) != SUPERSEDES:
+            raise ValueError("only the registered historical contract may be superseded")
+        record = build(datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        pending = DEST.with_suffix(".json.pending")
+        with pending.open("xb") as f:
+            f.write(encode(record))
+        verify(pending)
+        pending.replace(DEST)
+        return verify(DEST)
     # Preserve the original timestamp on a reproducible rerun.
     if DEST.exists():
-        return verify()
+        return verify(DEST)
     record = build(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     with DEST.open("xb") as f:
         f.write(encode(record))
-    return verify()
+    return verify(DEST)
 
 
 if __name__ == "__main__":
-    print(write())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--supersede", action="store_true",
+                        help="Replace only the digest-pinned historical contract under SEALED_HOLD.")
+    print(write(parser.parse_args().supersede))

@@ -24,6 +24,28 @@ SAFE = (M0, M1, P4, P8, "own_skip6")
 NOMINAL = tuple(c for c in p.SURFACE if c.p != 1.4)
 OVERLOAD = tuple(c for c in p.SURFACE if c.p == 1.4)
 
+# Preserve original cache identities and row checksums. Only these exact pairs of
+# verification and production bindings qualify for the Round 5 reconciliation.
+# A and C run inline. B additionally requires the full B2 regression receipt.
+ARCHIVED = {
+    "f31879db77769ac43f9fbbbfe4e808cee5dc8f2467942f0c4cad8ff4c7765893":
+        "32a9e047a5797a5829a5ac2789921c67b13f251058fa6d3558bd246f9dc12775",
+    "3d6064ef0114b8376d1fc3aae2a95e9df86647372396e6b5695c80f7d01d81ea":
+        "fa5c86658e9c77fa45eb38e8ee2ac65a8c6bd7d5856518c27c4c7df7c558139f",
+    "3b08183759998256e97ccd1357811293ef6ec1c9a76a51c3bab4808dab576a80":
+        "62e4623d32f79e7588fad56aaf27d42845561d2b4007eb09d06e1eb2e64d34a3",
+}
+
+
+def cache_inputs(folder, current):
+    generation = p.digest(current)
+    if (folder / generation).exists() or generation not in ARCHIVED:
+        return current
+    archived = json.loads((folder / ARCHIVED[generation] / "inputs.json").read_bytes())
+    if p.digest(archived) != ARCHIVED[generation]:
+        raise ValueError("changed historical cache binding")
+    return archived
+
 
 def pack(row):
     values = [row[f] for f in FIELDS]
@@ -361,10 +383,13 @@ def service_bounds(index):
                 max_residual_queue=max(row[0]+row[1]-row[n+6]-row[n+7] for row in rows))
 
 
-def calculate(inputs, ledger):
+def calculate(inputs, ledger, verified):
+    if inputs != verified and p.digest(inputs) != ARCHIVED.get(p.digest(verified)):
+        raise ValueError("unverified ledger generation")
     index = index_ledgers(ledger, p.digest(inputs))
     results = {k: estimates(index, k, cells, arms) for k, cells, arms in groups()}
-    return dict(protocol=protocol(), inputs=inputs, coverage=coverage(index), release=releases(index),
+    return dict(protocol=protocol(), inputs=inputs, verification_inputs=verified,
+                coverage=coverage(index), release=releases(index),
                 noise=dispersion(index), service_bounds=service_bounds(index), results=results,
                 ledger_sha256=p.digest(ledger), ledger=ledger)
 
@@ -641,8 +666,9 @@ def render(report):
 
 def main():
     p.worker_init()
-    _, inputs = p.frozen_inputs()
-    report = calculate(inputs, read_ledgers(inputs))
+    _, verified = p.frozen_inputs()
+    inputs = cache_inputs(p.CACHE, verified)
+    report = calculate(inputs, read_ledgers(inputs), verified)
     markdown = render(report)
     DEST.with_suffix(".json").write_text(json.dumps(report, separators=(",", ":"), allow_nan=False)+"\n")
     DEST.with_suffix(".md").write_text(markdown)

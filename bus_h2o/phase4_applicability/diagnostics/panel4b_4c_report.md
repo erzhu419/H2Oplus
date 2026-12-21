@@ -12,7 +12,7 @@ The [JSON report](panel4b_4c_report.json) contains the per-seed results, all pai
 
 The 1,792 recipient tapes supplied 48,896 scores and 5,888 additional same-policy donor runs. Both H360/σ75 and H600/σ120 use shared parking with one lane across B=1, 2 and 4. All three flexibility levels threshold one rider rank. The ρ=0.5 grid covers p=0.60, 0.85, 1.00 and 1.15. The ρ=2 sentinels use f=0 and 0.70 at p=0.60 and 1.00. The frozen p4 and student encoders distinguish only single versus multiple berths. The capacity challenger uses a first-free-berth queue with approximate dwell and the corrected stop-5 composition. It changes both those modeling choices.
 
-All 13,824 two-berth recipient and donor runs passed the Stage 4.1 half-open occupancy check. Peak occupancy was 2. 27 arrivals queued at a full pair in 27 runs. An excess admission aborts scoring. The prior native saturation counterexample remains outside the validated domain. All factorial estimates use fast simulation.
+All 13,824 two-berth recipient and donor runs passed the Stage 4.1 half-open occupancy check. Peak occupancy was 2. 27 arrivals queued at a full pair in 27 runs. An excess admission aborts scoring. The prior native saturation counterexample remains outside the validated domain. All factorial estimates use fast simulation. The four-day native qualification below includes unqueued B=2 and B=4 discrepancies.
 
 ### Interaction
 
@@ -146,7 +146,9 @@ The bridge compares parked minus inline at B=1. The split check compares separat
 
 At f=0.70 and B=1, live p4 MPC gains +5.653 [+4.232, +7.074] core seconds. Berth waiting falls from 225.03 to 43.91 bus seconds and core denials from 77.30 to 62.09. Average reassignments change from 942.01 to 941.65. The totals alone cannot identify which riders switched.
 
-Wait integrates full occupancy between free approach and admission in bus seconds. Blocked counts visits with positive wait. Order counts reversals from arrival to departure. Schedule counts launch-to-arrival inversions. Reassigned counts flexible riders boarding a different carrier from their captive assignment. These are trajectory diagnostics. They do not estimate causal mediation. The JSON includes paired differences, sentinel ledgers and every controller.
+Legacy `berth_delay_s` accumulates approach delays charged by the motion engine, including clearance. Some parking paths bypass this counter. Mechanism `berth_wait_s` (Wait, stored as `berth_wait_bus_s` and exported as `berth_wait_seconds`) integrates full occupancy from projected free approach to admission in bus-seconds. Blocked counts visits with positive wait. `queued_at_full_pair` is an event captured in `saturation_events` when a new B=2 arrival joins a queue behind two admitted buses. Its trigger can precede the projected free approach. For zero on day 14012 at H360, ρ=0.5, p=1, f=0.35, B=2 the legacy counter is zero and Wait is 38. Two triggered recipient runs have zero Wait.
+
+Order counts reversals from arrival to departure. Schedule counts launch-to-arrival inversions. Reassigned counts flexible riders boarding a different carrier from their captive assignment. These are trajectory diagnostics. They do not estimate causal mediation. The JSON includes paired differences, sentinel ledgers and every controller.
 #### L_MPC_p4
 
 | Layout | View | Core | BG | All | Pooled | Denials C / BG | R C / BG | Bus h | Wait | Blocked | Order | Schedule | Reassigned |
@@ -198,7 +200,7 @@ Wait integrates full occupancy between free approach and admission in bus second
 | Layout | View | Core | BG | All | Pooled | Denials C / BG | R C / BG | Bus h | Wait | Blocked | Order | Schedule | Reassigned |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | f0.35/B1 | L0 | 764.342 | 794.397 | 777.223 | 756.628 | 46.62 / 54.54 | 1.00000 / 0.98974 | 25.936 | 183.99 | 7.19 | 0.00 | 3.38 | 470.82 |
-| f0.35/B1 | L | 761.885 | 794.805 | 775.993 | 755.170 | 42.10 / 55.12 | 1.00000 / 0.98975 | 25.943 | 59.42 | 3.12 | 0.00 | 5.36 | 471.12 |
+| f0.35/B1 | L | 761.885 | 794.805 | 775.993 | 755.170 | 42.10 / 55.13 | 1.00000 / 0.98975 | 25.943 | 59.42 | 3.13 | 0.00 | 5.36 | 471.12 |
 | f0.35/B2 | L0 | 766.062 | 795.045 | 778.483 | 757.611 | 50.78 / 54.01 | 1.00000 / 0.98975 | 25.747 | 0.00 | 0.00 | 2.83 | 2.47 | 470.21 |
 | f0.35/B2 | L | 768.318 | 798.408 | 781.213 | 760.476 | 54.49 / 53.54 | 1.00000 / 0.98972 | 25.584 | 0.01 | 0.01 | 2.18 | 5.88 | 470.33 |
 | f0.35/B4 | L0 | 766.062 | 795.045 | 778.483 | 757.611 | 50.78 / 54.01 | 1.00000 / 0.98975 | 25.747 | 0.00 | 0.00 | 2.83 | 2.47 | 470.21 |
@@ -239,39 +241,113 @@ Wait integrates full occupancy between free approach and admission in bus second
 | f0/B4 | L0 | 814.000 | 850.293 | 829.554 | 805.122 | 38.41 / 42.22 | 1.00000 / 0.98934 | 25.969 | 0.00 | 0.00 | 1.22 | 1.43 | 0.00 |
 | f0/B4 | L | 814.112 | 850.367 | 829.650 | 805.233 | 38.44 / 42.26 | 1.00000 / 0.98934 | 25.967 | 0.00 | 0.00 | 1.24 | 1.83 | 0.00 |
 
+### Fast capacity regression
+
+A delayed entry reserves capacity until the atomic admission check, including when the mechanism ledger is disabled. Occupancy uses [arrival, departure). The four-launch 0/20/30/71 s fixture peaks at two in both modes. The separate four-bus SUMO failure at tick 378 remains excluded.
+
+Replays matched 144 B=2 teacher episodes byte-for-byte on features and labels and 1,152 saved validation costs exactly. All 13,056 recipient rows and 768 donor occupancy records matched, with zero cached result changes. The original generations and checksums are preserved in cache_inputs. The verification sources are in inputs.
+
+### Paired native interaction and unqueued parking checks
+
+The 150 Stage 4.1 replays on two development days matched exactly across their mixed regimes. We restrict tick-by-tick identity claims to the tested inline B=1 domain. Shared parking at B=2 and B=4 is a microscopic approximation, even without a full-pair queue. The observed maxima below describe these tapes and policies only.
+
+Both engines independently chose holds in SUMO 1.25.0 and fast replays at H360/σ75, ρ=0.5. The main comparison crosses days 14001–14004 at p=1 with four interaction corners and (f,B) = (0.70,2) and (0.35,2). Six policy executions per cell give 144 runs. Each live policy uses its own matched L0. Δ means native minus fast. The table averages daily I across four days. Maxima use individual executions for Y, paired cells for G and whole days for I. Counts cover both masks and all six cells. All 48 B=1 runs had positive full-occupancy waiting. The B=2 and B=4 runs had zero such waiting.
+
+| Live policy | Outcome | I fast | I native | ΔI | Max abs ΔY | Max abs ΔG | Max abs ΔI | Actions Δ | Carrier switches |
+|---|---|---|---|---|---|---|---|---|---|
+| L_MPC_p4 | core | +5.646093750000 | +5.646093750000 | +0.000000000000 | 0.000000000000 | 0.000000000000 | 0.000000000000 | 0 | 0 |
+| L_MPC_p4 | all | +3.442366071429 | +3.442366071429 | +0.000000000000 | 0.000000000000 | 0.000000000000 | 0.000000000000 | 0 | 0 |
+| BC_MPC_student_L1@42 | core | -1.313515625000 | -1.313515625000 | +0.000000000000 | 0.000000000000 | 0.000000000000 | 0.000000000000 | 0 | 0 |
+| BC_MPC_student_L1@42 | all | -1.207946428571 | -1.207946428571 | +0.000000000000 | 0.000000000000 | 0.000000000000 | 0.000000000000 | 0 | 0 |
+| BC_drop_insupport_L1@42 | core | +4.335000000000 | +4.335000000000 | +0.000000000000 | 0.000000000000 | 0.000000000000 | 0.000000000000 | 0 | 0 |
+| BC_drop_insupport_L1@42 | all | +2.662500000000 | +2.662500000000 | +0.000000000000 | 0.000000000000 | 0.000000000000 | 0.000000000000 | 0 | 0 |
+
+Daily gains at all six designs and the integer cost totals for each execution are in the JSON. Each pair below gives fast / native daily interactions in seconds per entrant.
+
+| Day | Live policy | Core I fast / native | All I fast / native |
+|---|---|---|---|
+| 14001 | L_MPC_p4 | +3.231250000 / +3.231250000 | +1.806607143 / +1.806607143 |
+| 14001 | BC_MPC_student_L1@42 | -8.554375000 / -8.554375000 | -7.093035714 / -7.093035714 |
+| 14001 | BC_drop_insupport_L1@42 | +2.874687500 / +2.874687500 | +1.261428571 / +1.261428571 |
+| 14002 | L_MPC_p4 | +2.822812500 / +2.822812500 | +1.872321429 / +1.872321429 |
+| 14002 | BC_MPC_student_L1@42 | +4.371562500 / +4.371562500 | +2.652142857 / +2.652142857 |
+| 14002 | BC_drop_insupport_L1@42 | +4.704687500 / +4.704687500 | +3.203750000 / +3.203750000 |
+| 14003 | L_MPC_p4 | +13.236875000 / +13.236875000 | +7.570000000 / +7.570000000 |
+| 14003 | BC_MPC_student_L1@42 | +5.920625000 / +5.920625000 | +5.067678571 / +5.067678571 |
+| 14003 | BC_drop_insupport_L1@42 | +4.726562500 / +4.726562500 | +2.805357143 / +2.805357143 |
+| 14004 | L_MPC_p4 | +3.293437500 / +3.293437500 | +2.520535714 / +2.520535714 |
+| 14004 | BC_MPC_student_L1@42 | -6.991875000 / -6.991875000 | -5.458571429 / -5.458571429 |
+| 14004 | BC_drop_insupport_L1@42 | +5.034062500 / +5.034062500 | +3.379464286 / +3.379464286 |
+
+#### Unqueued regression sentinels
+
+The additional ten runs use the same headway, noise and ρ. Zero has no paired gain.
+
+| Day | p | f | B | Executed policy | ΔY core | ΔY all | Visits Δ | Riders Δ | Actions Δ | Carrier switches |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 14003 | 0.85 | 0.7 | 4 | L0_MPC_p4 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+| 14003 | 0.85 | 0.7 | 4 | L_MPC_p4 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+| 14003 | 0.85 | 0.7 | 4 | BC_MPC_student_L0@44 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+| 14003 | 0.85 | 0.7 | 4 | BC_MPC_student_L1@44 | -0.004411764706 | -0.002521008403 | 3 | 12 | 0 | 0 |
+| 14005 | 1.0 | 0.0 | 2 | zero | -0.008750000000 | -0.005000000000 | 25 | 74 | 0 | 0 |
+| 14005 | 1.0 | 0.0 | 2 | L0_MPC_p4 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+| 14005 | 1.0 | 0.0 | 2 | L_MPC_p4 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+| 14005 | 1.0 | 0.0 | 4 | zero | -0.008125000000 | -0.004642857143 | 21 | 63 | 0 | 0 |
+| 14005 | 1.0 | 0.0 | 4 | L0_MPC_p4 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+| 14005 | 1.0 | 0.0 | 4 | L_MPC_p4 | +0.000000000000 | +0.000000000000 | 0 | 0 | 0 | 0 |
+
+
+| Day | B | Live policy | G core fast | G core native | G all fast | G all native |
+|---|---|---|---|---|---|---|
+| 14003 | 4 | L_MPC_p4 | +2.712132352941 | +2.712132352941 | +1.500420168067 | +1.500420168067 |
+| 14003 | 4 | BC_MPC_student_L1@44 | +2.620220588235 | +2.624632352941 | -1.793277310924 | -1.790756302521 |
+| 14005 | 2 | L_MPC_p4 | +0.000000000000 | +0.000000000000 | +0.000000000000 | +0.000000000000 |
+| 14005 | 4 | L_MPC_p4 | +0.000000000000 | +0.000000000000 | +0.000000000000 | +0.000000000000 |
+
+Across 154 runs, 49 visits and 153 passenger records differed, with 0 changed holds and 0 changes of boarding vehicle. The four-day grid had 4 denial differences, 0 boarding and 0 alighting differences. The following maxima include the ten sentinels for Y and their matched pairs for G. Only the four complete days supply I.
+
+| Outcome | Max abs ΔY | Max abs ΔG | Max abs ΔI |
+|---|---|---|---|
+| core | 0.008750000000 | 0.004411764706 | 0.000000000000 |
+| all | 0.005000000000 | 0.002521008403 | 0.000000000000 |
+
+Three parking approximations explain the observed limits. The five-second follower check can defer front-bus reinsertion even when a follower has braked or stopped. A queued refill assumes 29 m and seven seconds, although a rear-first opening can require only 14.5 m and about five seconds. On a shared tick, SUMO can exchange passengers before a neighboring bus departs, while fast service order can count a denial first. The 27 queue-triggered comparisons below measure a separate exposure. Neither sample bounds individual rider errors.
+
 ### Native checks at the two-berth boundary
 
-Every fast replay with a full-pair queue triggered an additional native SUMO 1.25.0 check. The stop, second and arriving vehicle identify each event. ΔY is native minus fast core cost. Disagreements limit native interpretation of these cases. Rejected native trajectories have no native score. These diagnostics leave the complete fast factorial intact.
+Every fast replay with a full-pair queue triggered an additional native SUMO 1.25.0 check. The stop, second and arriving vehicle identify each event. ΔY is native minus fast core cost. Disagreements limit native interpretation of these cases. Rejected native trajectories have no native score. Donor days run the ordinary live policy to supply the rival history for the recipient shuffle. These diagnostics leave the complete fast factorial intact.
 
-| Day | Design | Policy | Queued arrival | Peak | Visits Δ | Riders Δ | Actions Δ | ΔY |
-|---|---|---|---|---|---|---|---|---|
-| 14012 | H360 ρ0.5 p1 f0 | zero | WB_trunk3 6160 B_WB_015 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14012 | H360 ρ0.5 p1.15 f0 | zero | EB_trunk3 5797 B_EB_014 | 2 | 31 | 117 | 0 | +0.01196 |
-| 14012 | H360 ρ0.5 p0.6 f0.35 | zero | EB_trunk3 5749 B_EB_014 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14012 | H360 ρ0.5 p0.85 f0.35 | zero | EB_trunk3 5764 A_EB_014 | 2 | 18 | 54 | 0 | -0.01434 |
-| 14001 | H360 ρ0.5 p1 f0.35 | zero | WB_trunk3 6669 B_WB_016 | 2 | 14 | 49 | 0 | -0.04594 |
-| 14001 | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1@43 | WB_trunk3 6669 B_WB_016 | 2 | 14 | 49 | 0 | -0.04594 |
-| 14001 | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1@44 | WB_trunk3 6669 B_WB_016 | 2 | 14 | 49 | 0 | -0.04594 |
-| 14012 | H360 ρ0.5 p1 f0.35 | zero | EB_trunk3 5780 B_EB_014 | 2 | 12 | 25 | 0 | +0.00063 |
-| 14912 | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1_shuffled@42 | WB_trunk3 9427 B_WB_024 | 2 | 12 | 42 | 0 | -0.03750 |
-| 14912 | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1_shuffled@43 | WB_trunk3 9427 B_WB_024 | 2 | 12 | 42 | 0 | -0.03750 |
-| 14001 | H360 ρ0.5 p0.6 f0.7 | zero | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14001 | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@42 | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14001 | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@43 | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14001 | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@44 | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14005 | H360 ρ0.5 p0.6 f0.7 | zero | WB_trunk3 5426 A_WB_013 | 2 | 17 | 31 | 0 | -0.02604 |
-| 14005 | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@44 | WB_trunk3 5426 A_WB_013 | 2 | 17 | 31 | 0 | -0.02604 |
-| 14001 | H360 ρ0.5 p0.85 f0.7 | zero | WB_trunk3 6642 A_WB_017 | 2 | 5 | 12 | 0 | -0.00882 |
-| 14001 | H360 ρ0.5 p0.85 f0.7 | BC_MPC_student_L1@44 | WB_trunk3 6642 A_WB_017 | 2 | 5 | 12 | 0 | -0.00882 |
-| 14003 | H360 ρ0.5 p0.85 f0.7 | zero | WB_trunk3 5411 A_WB_013 | 2 | 16 | 36 | 0 | +0.00515 |
-| 14005 | H360 ρ0.5 p0.85 f0.7 | zero | EB_trunk3 7612 B_EB_019 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14012 | H360 ρ0.5 p0.85 f0.7 | zero | EB_trunk3 5760 A_EB_014 | 2 | 7 | 27 | 0 | -0.01765 |
-| 14014 | H360 ρ0.5 p0.85 f0.7 | zero | EB_trunk3 4083 A_EB_010 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14001 | H360 ρ0.5 p1 f0.7 | zero | WB_trunk3 6654 A_WB_017 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14001 | H360 ρ0.5 p1 f0.7 | BC_MPC_student_L1@44 | WB_trunk3 6654 A_WB_017 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14001 | H360 ρ0.5 p1 f0.7 | BC_drop_insupport_L1@43 | WB_trunk3 6651 A_WB_017 | 2 | 0 | 0 | 0 | +0.00000 |
-| 14012 | H360 ρ0.5 p1 f0.7 | zero | EB_trunk3 5782 A_EB_014 | 2 | 3 | 32 | 0 | -0.02000 |
-| 14001 | H360 ρ0.5 p1.15 f0.7 | BC_drop_insupport_L1@43 | WB_trunk3 6672 B_WB_016 | 2 | 14 | 50 | 0 | -0.04076 |
+| Day | Role | Design | Executed policy | Recipient day and key | Queued arrival | Peak | Visits Δ | Riders Δ | Actions Δ | ΔY core | ΔY all |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 14012 | recipient | H360 ρ0.5 p1 f0 | zero | 14012 zero | WB_trunk3 6160 B_WB_015 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14012 | recipient | H360 ρ0.5 p1.15 f0 | zero | 14012 zero | EB_trunk3 5797 B_EB_014 | 2 | 31 | 117 | 0 | +0.01195652 | +0.00683230 |
+| 14012 | recipient | H360 ρ0.5 p0.6 f0.35 | zero | 14012 zero | EB_trunk3 5749 B_EB_014 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14012 | recipient | H360 ρ0.5 p0.85 f0.35 | zero | 14012 zero | EB_trunk3 5764 A_EB_014 | 2 | 18 | 54 | 0 | -0.01433824 | -0.00819328 |
+| 14001 | recipient | H360 ρ0.5 p1 f0.35 | zero | 14001 zero | WB_trunk3 6669 B_WB_016 | 2 | 14 | 49 | 0 | -0.04593750 | -0.02625000 |
+| 14001 | recipient | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1@43 | 14001 BC_MPC_student_L1@43 | WB_trunk3 6669 B_WB_016 | 2 | 14 | 49 | 0 | -0.04593750 | -0.02625000 |
+| 14001 | recipient | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1@44 | 14001 BC_MPC_student_L1@44 | WB_trunk3 6669 B_WB_016 | 2 | 14 | 49 | 0 | -0.04593750 | -0.02625000 |
+| 14012 | recipient | H360 ρ0.5 p1 f0.35 | zero | 14012 zero | EB_trunk3 5780 B_EB_014 | 2 | 12 | 25 | 0 | +0.00062500 | +0.00035714 |
+| 14912 | donor | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1@42 | 14012 BC_MPC_student_L1_shuffled@42 | WB_trunk3 9427 B_WB_024 | 2 | 12 | 42 | 0 | -0.03750000 | -0.03000000 |
+| 14912 | donor | H360 ρ0.5 p1 f0.35 | BC_MPC_student_L1@43 | 14012 BC_MPC_student_L1_shuffled@43 | WB_trunk3 9427 B_WB_024 | 2 | 12 | 42 | 0 | -0.03750000 | -0.03000000 |
+| 14001 | recipient | H360 ρ0.5 p0.6 f0.7 | zero | 14001 zero | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14001 | recipient | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@42 | 14001 BC_MPC_student_L1@42 | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14001 | recipient | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@43 | 14001 BC_MPC_student_L1@43 | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14001 | recipient | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@44 | 14001 BC_MPC_student_L1@44 | WB_trunk3 6622 B_WB_016 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14005 | recipient | H360 ρ0.5 p0.6 f0.7 | zero | 14005 zero | WB_trunk3 5426 A_WB_013 | 2 | 17 | 31 | 0 | -0.02604167 | -0.01488095 |
+| 14005 | recipient | H360 ρ0.5 p0.6 f0.7 | BC_MPC_student_L1@44 | 14005 BC_MPC_student_L1@44 | WB_trunk3 5426 A_WB_013 | 2 | 17 | 31 | 0 | -0.02604167 | -0.01488095 |
+| 14001 | recipient | H360 ρ0.5 p0.85 f0.7 | zero | 14001 zero | WB_trunk3 6642 A_WB_017 | 2 | 5 | 12 | 0 | -0.00882353 | -0.00504202 |
+| 14001 | recipient | H360 ρ0.5 p0.85 f0.7 | BC_MPC_student_L1@44 | 14001 BC_MPC_student_L1@44 | WB_trunk3 6642 A_WB_017 | 2 | 5 | 12 | 0 | -0.00882353 | -0.00504202 |
+| 14003 | recipient | H360 ρ0.5 p0.85 f0.7 | zero | 14003 zero | WB_trunk3 5411 A_WB_013 | 2 | 16 | 36 | 0 | +0.00514706 | +0.00294118 |
+| 14005 | recipient | H360 ρ0.5 p0.85 f0.7 | zero | 14005 zero | EB_trunk3 7612 B_EB_019 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14012 | recipient | H360 ρ0.5 p0.85 f0.7 | zero | 14012 zero | EB_trunk3 5760 A_EB_014 | 2 | 7 | 27 | 0 | -0.01764706 | -0.01008403 |
+| 14014 | recipient | H360 ρ0.5 p0.85 f0.7 | zero | 14014 zero | EB_trunk3 4083 A_EB_010 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14001 | recipient | H360 ρ0.5 p1 f0.7 | zero | 14001 zero | WB_trunk3 6654 A_WB_017 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14001 | recipient | H360 ρ0.5 p1 f0.7 | BC_MPC_student_L1@44 | 14001 BC_MPC_student_L1@44 | WB_trunk3 6654 A_WB_017 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14001 | recipient | H360 ρ0.5 p1 f0.7 | BC_drop_insupport_L1@43 | 14001 BC_drop_insupport_L1@43 | WB_trunk3 6651 A_WB_017 | 2 | 0 | 0 | 0 | +0.00000000 | +0.00000000 |
+| 14012 | recipient | H360 ρ0.5 p1 f0.7 | zero | 14012 zero | EB_trunk3 5782 A_EB_014 | 2 | 3 | 32 | 0 | -0.02000000 | -0.01142857 |
+| 14001 | recipient | H360 ρ0.5 p1.15 f0.7 | BC_drop_insupport_L1@43 | 14001 BC_drop_insupport_L1@43 | WB_trunk3 6672 B_WB_016 | 2 | 14 | 50 | 0 | -0.04076087 | -0.02329193 |
+
+Of 27 admissible runs, 16 differed on visits or passengers. Maximum absolute ΔY was 0.045937500 core and 0.030000000 all. Changed actions totaled 0 and carrier switches totaled 0.
 
 ## 4C-1 · Physical correlation
 
@@ -708,7 +784,7 @@ Retention divides mean gain by the corresponding positive clean mean gain. Gain 
 | delayed_30s | BC_MPC_student_L0 | 717.703 | 744.947 | 729.379 | 706.435 | 47.75 / 69.18 | 1.00000 / 0.99032 | 26.204 |
 | delayed_30s | BC_MPC_student_L1 | 716.334 | 746.366 | 729.205 | 706.492 | 42.32 / 69.66 | 1.00000 / 0.99034 | 26.291 |
 | delayed_30s | one_move_MPC_p8 | 713.237 | 748.906 | 728.523 | 705.038 | 26.38 / 69.66 | 1.00000 / 0.99034 | 26.446 |
-| delayed_30s | Laskaris_2018_merge | 726.102 | 748.899 | 735.872 | 712.394 | 53.22 / 66.56 | 1.00000 / 0.99034 | 25.977 |
+| delayed_30s | Laskaris_2018_merge | 726.102 | 748.899 | 735.872 | 712.394 | 53.22 / 66.56 | 1.00000 / 0.99034 | 25.978 |
 | delayed_60s | L0_MPC_p4 | 717.781 | 745.222 | 729.542 | 706.688 | 48.97 / 69.69 | 1.00000 / 0.99032 | 26.206 |
 | delayed_60s | L_MPC_p4 | 716.862 | 746.350 | 729.500 | 707.007 | 43.84 / 71.09 | 1.00000 / 0.99036 | 26.325 |
 | delayed_60s | BC_MPC_student_L0 | 717.703 | 744.947 | 729.379 | 706.435 | 47.75 / 69.18 | 1.00000 / 0.99032 | 26.204 |
@@ -728,8 +804,62 @@ Retention divides mean gain by the corresponding positive clean mean gain. Gain 
 | missing_50pct | one_move_MPC_p8 | 717.000 | 749.354 | 730.866 | 707.569 | 40.72 / 71.19 | 1.00000 / 0.99034 | 26.337 |
 | missing_50pct | Laskaris_2018_merge | 732.361 | 753.379 | 741.369 | 717.986 | 65.34 / 71.94 | 1.00000 / 0.99034 | 26.027 |
 
+### Negative update ages and the age floor
+
+q is a **noisy event-clock and extrapolation intervention**. A realized stop-1 arrival still triggers delivery at q=0, so the occurrence of the event remains informative. Age is decision time minus the last update timestamp. Noise can place a synthetic timestamp ahead of the decision clock and make the apparent age negative. The simulator does not send future realized arrivals.
+
+Only the BC policies encode update age. Incidence counts every selected, nonpadding BC vehicle token at stops 2–5 before clipping. L0 includes the zero-age rival timetable slots. L1 uses live rival messages. Affected decisions have at least one negative age. Broad covers all 16 recurring cells and three fits per mask. H360 singles out the audited stressed cell and fit.
+
+| Scope | q | Policy | Negative / valid tokens | Negative / rival tokens | Affected / decisions |
+|---|---|---|---|---|---|
+| Broad | q05 | Both masks | 25,785 / 5,302,272 | 15,080 / 2,697,216 | 25,785 / 688,128 |
+| Broad | q00 | Both masks | 33,147 / 5,302,272 | 19,441 / 2,697,216 | 33,147 / 688,128 |
+| Broad | q05 | BC_MPC_student_L0 | 5,190 / 2,678,784 | 0 / 1,376,256 | 5,190 / 344,064 |
+| Broad | q00 | BC_MPC_student_L0 | 6,728 / 2,678,784 | 0 / 1,376,256 | 6,728 / 344,064 |
+| Broad | q05 | BC_MPC_student_L1 | 20,595 / 2,623,488 | 15,080 / 1,320,960 | 20,595 / 344,064 |
+| Broad | q00 | BC_MPC_student_L1 | 26,419 / 2,623,488 | 19,441 / 1,320,960 | 26,419 / 344,064 |
+| H360 | q05 | BC_MPC_student_L1@42 | 679 / 68,992 | 370 / 34,688 | 679 / 8,960 |
+| H360 | q00 | BC_MPC_student_L1@42 | 881 / 68,992 | 487 / 34,688 | 881 / 8,960 |
+
+All 3,136 unclamped replays reproduce their Panel 4C integer ledgers. The 256 paired replays cover live BC and MPC. BC uses age = max(0, age) on selected tokens. The MPC control caps public update timestamps at decision time. Both preserve the noisy ETA rule and event delivery. Subsequent actions and service evolve in closed loop. Changed holds match bus and stop within each paired episode.
+
+Δ is clamped minus unclamped cost in seconds per entrant. Both anchors use ρ=0.5 and p=1 on days 14001–14016. The student mean weights fits equally within each day and cell. Stressed averages both anchors equally. Parentheses give exact fractions.
+
+| Anchor | q | Policy | Pairs | Changed holds | ΔCore | ΔAll |
+|---|---|---|---|---|---|---|
+| H360 | q05 | L_MPC_p4 | 16 | 0 | 0 | 0 |
+| H360 | q05 | BC_MPC_student_L1@42 | 16 | 13 | -0.011308594 (-579/51200) | +0.012220982 (219/17920) |
+| H360 | q05 | BC_MPC_student_L1@43 | 16 | 9 | +0.003515625 (9/2560) | -0.010000000 (-1/100) |
+| H360 | q05 | BC_MPC_student_L1@44 | 16 | 1 | -0.018183594 (-931/51200) | -0.010390625 (-133/12800) |
+| H360 | q05 | BC_MPC_student_L1 | 48 | 23 | -0.008658854 (-133/15360) | -0.002723214 (-61/22400) |
+| H360 | q00 | L_MPC_p4 | 16 | 0 | 0 | 0 |
+| H360 | q00 | BC_MPC_student_L1@42 | 16 | 9 | 0 | -0.021015625 (-269/12800) |
+| H360 | q00 | BC_MPC_student_L1@43 | 16 | 21 | -0.013378906 (-137/10240) | -0.051417411 (-4607/89600) |
+| H360 | q00 | BC_MPC_student_L1@44 | 16 | 5 | -0.000195313 (-1/5120) | -0.003828125 (-49/12800) |
+| H360 | q00 | BC_MPC_student_L1 | 48 | 35 | -0.004524740 (-139/30720) | -0.025420387 (-6833/268800) |
+| H600 | q05 | L_MPC_p4 | 16 | 0 | 0 | 0 |
+| H600 | q05 | BC_MPC_student_L1@42 | 16 | 2 | +0.002799479 (43/15360) | -0.007831101 (-421/53760) |
+| H600 | q05 | BC_MPC_student_L1@43 | 16 | 0 | 0 | 0 |
+| H600 | q05 | BC_MPC_student_L1@44 | 16 | 2 | -0.004101563 (-21/5120) | -0.002343750 (-3/1280) |
+| H600 | q05 | BC_MPC_student_L1 | 48 | 4 | -0.000434028 (-1/2304) | -0.003391617 (-547/161280) |
+| H600 | q00 | L_MPC_p4 | 16 | 0 | 0 | 0 |
+| H600 | q00 | BC_MPC_student_L1@42 | 16 | 0 | 0 | 0 |
+| H600 | q00 | BC_MPC_student_L1@43 | 16 | 3 | -0.025976563 (-133/5120) | -0.014843750 (-19/1280) |
+| H600 | q00 | BC_MPC_student_L1@44 | 16 | 1 | +0.022884115 (703/30720) | +0.013076637 (703/53760) |
+| H600 | q00 | BC_MPC_student_L1 | 48 | 4 | -0.001030816 (-19/18432) | -0.000589038 (-19/32256) |
+| Stressed | q05 | L_MPC_p4 | 32 | 0 | 0 | 0 |
+| Stressed | q05 | BC_MPC_student_L1@42 | 32 | 15 | -0.004254557 (-1307/307200) | +0.002194940 (59/26880) |
+| Stressed | q05 | BC_MPC_student_L1@43 | 32 | 9 | +0.001757813 (9/5120) | -0.005000000 (-1/200) |
+| Stressed | q05 | BC_MPC_student_L1@44 | 32 | 3 | -0.011142578 (-1141/102400) | -0.006367187 (-163/25600) |
+| Stressed | q05 | BC_MPC_student_L1 | 96 | 27 | -0.004546441 (-419/92160) | -0.003057416 (-4931/1612800) |
+| Stressed | q00 | L_MPC_p4 | 32 | 0 | 0 | 0 |
+| Stressed | q00 | BC_MPC_student_L1@42 | 32 | 9 | 0 | -0.010507812 (-269/25600) |
+| Stressed | q00 | BC_MPC_student_L1@43 | 32 | 24 | -0.019677734 (-403/20480) | -0.033130580 (-5937/179200) |
+| Stressed | q00 | BC_MPC_student_L1@44 | 32 | 6 | +0.011344401 (697/61440) | +0.004624256 (1243/268800) |
+| Stressed | q00 | BC_MPC_student_L1 | 96 | 39 | -0.002777778 (-1/360) | -0.013004712 (-10487/806400) |
+
 ## Phase 5 registration
 
 The [metadata-only contract](phase5_preregistration_contract.json) keeps the original BC pair, 100-day budget, seven ordered one-sided tests, per-fit safety vetoes and native sentinels. The previous 90% stressed-power assurance is withdrawn. Release requires independent clearance and binding the future checkpoint hashes before access.
 
-Contract file SHA-256 is `05d9b16406632ee81903504fa57fa891e9fe8e7a1b647fd0d01ff9bfb291f990`.
+Contract file SHA-256 is `7b5f762b43c8ce23c23af60e8bfceb9286291d879954c40c655e74a1cf4b466c`.
