@@ -26,6 +26,7 @@ METHODS = {"RL": "Architecture A, unbranched trajectory-only RL",
            "ArchB": "Architecture B, paired-branch simulator RL without an MPC teacher"}
 CHEAP = ("one_move_MPC", B1, "own_skip6")
 STRATA = ("Stressed", "H360", "H600")
+RETENTION_TARGET = .80
 MARGINS = {"RL": "Retention margin", "BC": "BC retention margin", "ArchB": "ArchB retention margin"}
 CONTRASTS = {
     "MPC live": (M0, M1), **{name+" live": pair for name, pair in TWINS.items()},
@@ -70,8 +71,30 @@ def summarize(rows):
                 rows, lambda a: a[before]["equal_weight"] - a[after]["equal_weight"])
             if name in TWINS:
                 contrasts[MARGINS[name]] = estimate(rows, lambda a: (
-                    a[before]["Y_core"] - a[after]["Y_core"] - .8*(a[M0]["Y_core"] - a[M1]["Y_core"])))
+                    a[before]["Y_core"] - a[after]["Y_core"]
+                    - RETENTION_TARGET * (a[M0]["Y_core"] - a[M1]["Y_core"])))
     return dict(cells=len(rows), arms=arms, contrasts=contrasts)
+
+
+def _retention_gains(name, contrasts):
+    """Apply the restricted-cost cap to stratum means, after day pairing."""
+    mpc = contrasts["MPC live"]["mean"]
+    raw = contrasts[name+" live"]["mean"]
+    # Both contrasts subtract the same live learner's cost.
+    anchored = min(raw, contrasts[f"{M0} minus {name}1"]["mean"])
+    return mpc, raw, anchored
+
+
+def _retention_gate(name, summaries):
+    gains = [_retention_gains(name, summaries[group]["contrasts"]) for group in STRATA]
+    raw = [gain - RETENTION_TARGET * mpc for mpc, gain, _ in gains]
+    anchored = [gain - RETENTION_TARGET * mpc for mpc, _, gain in gains]
+    passed = (all(mpc > 0 for mpc, _, _ in gains)
+              and all(margin >= 0 for margin in raw + anchored))
+    evidence = ("Margins in s/pax (pooled / H360 / H600), raw "
+                + " / ".join(f"{v:+.6f}" for v in raw)
+                + ", anchored " + " / ".join(f"{v:+.6f}" for v in anchored))
+    return dict(status="PASS" if passed else "FAIL", evidence=evidence)
 
 
 def _safeguards(rows, live):
@@ -131,18 +154,15 @@ def _summary(run, fit, replicated, archive_sha256):
         prefix = PREFIX[name]
         ratios, anchored = {}, {}
         for group in STRATA:
-            contrasts = summaries[group]["contrasts"]
-            denominator = contrasts["MPC live"]["mean"]
-            gain = contrasts[name+" live"]["mean"]
-            # Report how much remains if a weak restricted twin is replaced
-            # by matched restricted MPC. Preserve the original prospective test.
-            anchor = min(gain, contrasts[M0+" minus "+name+"1"]["mean"])
+            denominator, gain, anchor = _retention_gains(name, summaries[group]["contrasts"])
             ratios[group] = gain / denominator if denominator > 0 else None
             anchored[group] = anchor / denominator if denominator > 0 else None
         result["retention"][name] = ratios
         result["anchored_retention"][name] = anchored
         checks = invariants(models[live][0])
-        checks["restricted_permutation"] = invariants(models[restricted][0])["permutation"]
+        restricted_checks = invariants(models[restricted][0])
+        checks["restricted_permutation"] = restricted_checks["permutation"]
+        checks["restricted_donor_guard"] &= restricted_checks["restricted_donor_guard"]
         checks["twin_masks"] = models[live][1] is True and models[restricted][1] is False
         safety = _safeguards(primary, live)
         # Leave out the candidate itself when applying the low-compute benchmarks to BC.
@@ -169,7 +189,6 @@ def _gates(name, run, summaries, replicated, errors, checks, cheap, worst, resid
 
     mpc = contrasts("MPC live", panels)
     learned = contrasts(name+" live", panels)
-    retention = contrasts(MARGINS[name], STRATA)
     gates = {}
 
     def gate(key, passed, evidence):
@@ -182,8 +201,7 @@ def _gates(name, run, summaries, replicated, errors, checks, cheap, worst, resid
          f"{sum(checks.values())}/{len(checks)} information and trace checks")
     gate("Matched MPC information", min(mpc) > 0, "A, B " + ", ".join(f"{v:+.6f}" for v in mpc))
     gate("Learned live gain", min(learned) > 0, "A, B " + ", ".join(f"{v:+.6f}" for v in learned))
-    gate("Numerical 80% retention", min(contrasts("MPC live", STRATA)) > 0 and min(retention) >= 0,
-         "Pooled, H360, H600 margins " + ", ".join(f"{v:+.6f}" for v in retention))
+    gates["Numerical 80% retention"] = _retention_gate(name, summaries)
     gate("Day-shuffle falsification", residual <= 0 and contrasts(name+" live", ["Stressed"])[0] > 0,
          f"Restricted minus shuffled {name}1 {residual:+.6f} s/pax")
     gate("Point superiority", gl >= 0, f"Full MPC minus {name}1 {gl:+.6f}")
@@ -365,6 +383,6 @@ def render(report):
         baseline = Path(__file__).with_name("diagnostics") / "round3c_baseline.json"
         previous = json.loads(baseline.read_text(encoding="utf-8"))
         if previous["seeds"] != seeds or previous["seed_hashes"] != report["seed_hashes"]:
-            raise ValueError("Round 3C and 3D partitions differ")
-        report["round_comparison"] = dict(round3c=previous, round3d=comparable_metrics(report))
+            raise ValueError("Round 3C and 3E partitions differ")
+        report["round_comparison"] = dict(round3c=previous, round3e=comparable_metrics(report))
     return render_markdown(report)

@@ -11,7 +11,7 @@ import torch
 from bus_h2o.network_b.fast_sim import FastSimulator
 from . import protocol as p
 from .checks import invariants
-from .features import ACTOR_LOCAL, Encoder, LOCAL
+from .features import ACTOR_LOCAL, Encoder, K, K_OWN, LOCAL
 from .model import ResidualQ, predict, tensor_batch
 from .trainer import _targets, behavior_targets, conservative, expectile_loss, exploratory, returns
 
@@ -308,11 +308,13 @@ def test_standard_initialization_and_masked_permutation(prior):
     assert np.all(d[row[-1]] == 0.) and np.any(d[:, 0] != 0.)
     assert row[3][row[-1], -1] == 0
     assert all(invariants(model).values())
+    assert K == 8 and row[1].shape == (K, 7) and row[2].all()
     batch = tensor_batch([row] * 64)
-    batch[2][:, -2:] = False
-    # Two tied nearest valid vehicles and arbitrary row-wise permutations.
+    # Rotate every token through every slot, then shuffle rows with holes in both halves.
+    batch[2][K:, [K_OWN-1, K-1]] = False
     batch[1][:, :2, 0] = -100.
-    perm = torch.rand(len(batch[0]), batch[1].size(1)).argsort(1)
+    perm = torch.rand(len(batch[0]), K).argsort(1)
+    perm[:K] = (torch.arange(K)[:, None] + torch.arange(K)) % K
     idx = torch.arange(len(perm))[:, None]
     shuffled = (batch[0], batch[1][idx, perm], batch[2][idx, perm], *batch[3:])
     assert (model(*batch) - model(*shuffled)).abs().max().item() < 1e-12
@@ -356,6 +358,30 @@ def test_day_pairing_uses_one_observation_per_independent_day():
     assert result["mean"] == 3.5
     # The t interval has one degree of freedom despite the five cell rows.
     np.testing.assert_allclose(result["ci95"], [3.5 - 1.5*12.70620474, 3.5 + 1.5*12.70620474])
+
+
+@pytest.mark.parametrize("weak_stratum", ["Stressed", "H360", "H600"])
+def test_retention_gate_rejects_weak_restricted_twin(weak_stratum):
+    from .report import M0, M1, STRATA, TWINS, _retention_gate, summarize
+
+    def summary(restricted_y, live_y):
+        costs = {M0: 100., M1: 90.}
+        for restricted, live in TWINS.values():
+            costs[restricted], costs[live] = restricted_y, live_y
+        arms = {arm: dict(Y_core=y, equal_weight=y) for arm, y in costs.items()}
+        return summarize([dict(day=day, arms=arms) for day in (1, 2)])
+
+    # A raw gain of 12 against MPC's 10 passes with an anchored gain of exactly 8.
+    summaries = dict.fromkeys(STRATA, summary(104., 92.))
+    for name in TWINS:
+        assert _retention_gate(name, summaries)["status"] == "PASS"
+    # Moving both learned costs up one preserves 120% raw retention but leaves only 70% anchored.
+    summaries[weak_stratum] = summary(105., 93.)
+    for name in TWINS:
+        gate = _retention_gate(name, summaries)
+        assert gate["status"] == "FAIL"
+        assert "raw +4.000000 / +4.000000 / +4.000000" in gate["evidence"]
+        assert "anchored" in gate["evidence"] and "-1.000000" in gate["evidence"]
 
 
 def test_arch_b_rejects_nontraining_jobs_before_sampling(monkeypatch):
@@ -552,7 +578,7 @@ def test_delivered_frozen_report():
     import json
     from pathlib import Path
     from .native import ARMS
-    from .report import comparable_metrics
+    from .report import M0, M1, PREFIX, STRATA, TWINS, comparable_metrics
     from .scorecard import render_markdown
     from .trainer import WARM
 
@@ -563,7 +589,7 @@ def test_delivered_frozen_report():
     assert report["aggregate"]["seeds"] in ([42], [42, 43, 44])
     if len(report["training"]) == 3:
         comparison = report["round_comparison"]
-        assert comparison["round3d"] == comparable_metrics(report)
+        assert comparison["round3e"] == comparable_metrics(report)
         assert comparison["round3c"] == json.loads(base.with_name("round3c_baseline.json").read_text())
         assert comparison["round3c"]["seed_hashes"] == report["seed_hashes"]
     assert report["prices"]["episodes"] == 384
@@ -672,6 +698,9 @@ def test_delivered_frozen_report():
                     assert row["arms"][a+"_MPC_tuned"] == row["arms"][a+"_MPC_matched"]
         shuffle = [r for r in run["fast"] if r["condition"] == "shuffle"]
         assert Counter(r["donor"] for r in shuffle) == {s: 2 for s in p.PLACEBO_DONOR_SEEDS}
+        for row in shuffle:
+            expected = {360: 560, 600: 336}[row["cell"][0]]
+            assert row["own_token_checks"] == {live: expected for _, live in TWINS.values()}
         live = run["native"]["trials"]
         assert {(r["day"], tuple(r["cell"]), r["arm"]) for r in live} == set(
             product(p.FRESH_PANEL_A, p.HIGHLIGHTS, ARMS))
@@ -694,6 +723,18 @@ def test_delivered_frozen_report():
         assert all(r["n"] == 1000 for r in run["latency"]["arms"].values())
         for key in ("gates", "bc_gates", "arch_b_gates"):
             assert all(g["status"] in ("PASS", "FAIL") for g in run["summary"][key].values())
+        for name, (restricted, live) in TWINS.items():
+            summary = run["summary"]
+            passed = True
+            for group in STRATA:
+                y = {arm: scores["Y_core"] for arm, scores in summary["groups"][group]["arms"].items()}
+                mpc = y[M0] - y[M1]
+                raw = y[restricted] - y[live]
+                anchored = min(y[restricted], y[M0]) - y[live]
+                passed &= mpc > 0 and raw >= .8 * mpc and anchored >= .8 * mpc
+            gate = summary[PREFIX[name]+"gates"]["Numerical 80% retention"]
+            assert gate["status"] == ("PASS" if passed else "FAIL")
+            assert summary[PREFIX[name]+"checks"]["restricted_donor_guard"]
         for key in ("Broad", "Stressed", "fixed", "split"):
             group = run["summary"]["groups"][key]
             gain = group["arms"]["BC_MPC_student_L0"]["Y_core"] - group["arms"]["BC_MPC_student"]["Y_core"]

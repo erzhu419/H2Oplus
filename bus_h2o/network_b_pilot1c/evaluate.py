@@ -14,6 +14,7 @@ from bus_h2o.network_b.manifest import ServiceTracker
 from bus_h2o.route_a_control_screen.network_b_live import _premature, _visits
 from . import diagnostics, native, opponents, protocol
 from .accounting import AccountingSimulator
+from .features import Encoder, K_OWN
 from .model import Actor
 
 DAYS = protocol.FRESH_PANEL_A + protocol.FRESH_PANEL_B
@@ -40,6 +41,31 @@ def _init(policies, penalties):
     _models, _prices = policies, penalties
 
 
+class _CheckedDonor:
+    """Check all three views at each learned placebo decision without touching actor history."""
+
+    def __init__(self, tracker, donor):
+        self.encode = Encoder(tracker)
+        self.donor = donor
+        self.decisions = 0
+
+    def __call__(self, obs, tracker):
+        def own(row):
+            local, vehicles, valid = row[:3]
+            if vehicles[:K_OWN, 2].any() or not np.array_equal(vehicles[K_OWN:, 2], valid[K_OWN:]):
+                raise AssertionError("Vehicle token in the wrong half of the observation")
+            return local.tobytes(), vehicles[:K_OWN].tobytes(), valid[:K_OWN].tobytes()
+
+        live = own(self.encode(obs, True))
+        restricted = own(self.encode(obs, False))
+        altered, view = self.donor(obs, tracker)
+        placebo = own(self.encode(altered, True, tracker=view))
+        if not live == restricted == placebo:
+            raise AssertionError(f"Own observation changed at {obs['bus_id']} stop {obs['stop_index']}")
+        self.decisions += 1
+        return altered, view
+
+
 def _trial(job):
     day, cell, condition, fixed = job
     mode = "launch" if condition == "launch" else "link_one"
@@ -56,7 +82,7 @@ def _trial(job):
         donor_day = protocol.PLACEBO_DONOR_SEEDS[DAYS.index(day)]
         donor = opponents.record_donor(donor_day, cell)
         arms = PLACEBO
-    results = {}
+    results, own_token_checks = {}, {}
     if fixed is not None:
         if (fixed["manifest_sha256"], fixed["forecast"], fixed["layout"], fixed["donor"]) != (
                 tape.sha256, mode, layout, donor_day):
@@ -74,9 +100,14 @@ def _trial(job):
             sim.tracker = ServiceTracker(tape, forecast_mode=mode)
         if not sim.tracker.cross:
             raise ValueError("Live observations must remain available on all layouts")
-        policy = bind(sim.tracker, arm, _models, _prices, donor)
+        checked = _CheckedDonor(sim.tracker, donor) if donor is not None and arm in _models else None
+        policy = bind(sim.tracker, arm, _models, _prices, checked or donor)
         result = sim.run(policy)
         labels = sim.intervals()
+        if checked is not None:
+            if checked.decisions != sum(len(t.increments) - 1 for t in labels.values()):
+                raise AssertionError("Incomplete placebo observation audit")
+            own_token_checks[arm] = checked.decisions
         for head, key, denominator in ((0, "Y_core", "n_core"), (1, "Y_background", "n_bg")):
             count = sum(getattr(t, denominator) for t in labels.values())
             cost = sum(t.total[head] * getattr(t, denominator) for t in labels.values()) / count
@@ -86,8 +117,11 @@ def _trial(job):
         scores.update(equal_weight=result["W_core"] + result["V_core"],
                       premature=_premature(_visits(result)))
         results[arm] = scores
-    return dict(day=day, cell=cell, condition=condition, forecast=mode, layout=layout,
-                donor=donor_day, manifest_sha256=tape.sha256, arms=results)
+    trial = dict(day=day, cell=cell, condition=condition, forecast=mode, layout=layout,
+                 donor=donor_day, manifest_sha256=tape.sha256, arms=results)
+    if own_token_checks:
+        trial["own_token_checks"] = own_token_checks
+    return trial
 
 
 def latency(policies, prices, requests=1000):

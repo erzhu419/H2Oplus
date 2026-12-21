@@ -1,16 +1,26 @@
-# Network B Pilot 1C, Round 3D
+# Network B Pilot 1C, Round 3E
 
-Run from the worktree root in the pinned LSTM-RL environment with Torch 2.4.1 and SUMO 1.25.0. The Changsha test selection below excludes legacy control-screen fixtures that access closed days.
+Run from the worktree root in the pinned LSTM-RL environment with Torch 2.4.1 and SUMO 1.25.0. The test filter excludes legacy control-screen cases using closed seeds or their stored results. It leaves the Network B and Pilot 1C suites intact.
 
 ```bash
 python -m bus_h2o.network_b_pilot1c.run_pilot1c --seeds 42 43 44
 python -m bus_h2o.network_b_pilot1c.verify_ledgers
-python -m pytest -q bus_h2o/network_b/test_network_b.py \
-    bus_h2o/network_b_pilot1c/test*.py \
-    bus_h2o/route_a_control_screen/test_control_screen.py::test_fast_motion_respects_the_selected_speed_drop_window
+python -m pytest -q bus_h2o/network_b/test_network_b.py bus_h2o/network_b_pilot1c/ \
+    bus_h2o/route_a_control_screen/test_control_screen.py \
+    -k "not (changsha_pulse or common_delays_and_uncoupled or optimized_scheduler_against or \
+    finite_live_positions or frozen_comparators_and_budget or network_b_paired_results or \
+    changsha_report_is_complete or fused_stage_reproduces or screen_worker_resets or b9101_snapshot)"
 ```
 
 The trainer fixes the synthetic behavior archive at seed 42 across replicates. Each replicate has its own weight initialization, exploration and optimization stream. `--evaluate-only` reads the matching training manifest from the local artifacts directory and verifies the selected checkpoint hashes. Running again replaces the generated results. The Torch and OpenMP thread counts are one per worker. The default worker count is 16 and can be changed with `--workers`.
+
+## Round 3E audit corrections
+
+- **P0-01** The three training archives and all learned policies use an 8 × 7 vehicle tensor. Slots 0–3 hold own-line tokens and slots 4–7 hold rival tokens. Each line ranks candidates independently by absolute normalized ETA, breaking ties by the complete row. Unused slots stay zero and masked. At every learned placebo decision, the evaluation checks the local vector, own-line bytes and validity bits against the live and timetable views of that same recipient state. The JSON records the number checked per arm in `own_token_checks`.
+- **P1-01** For each method and training seed, the numerical gate tests the pooled stressed cells, H360 and H600 separately. Let `M` be matched restricted MPC cost minus matched live MPC cost. The raw gain is learned restricted cost minus learned live cost. The anchored gain is `min(learned restricted cost, matched restricted MPC cost) − learned live cost`, using stratum means. Each stratum requires `M > 0` and both gains minus `0.80 × M` to be nonnegative. The scorecard shows all six margins in seconds per passenger.
+- **P2-02** Only a live actor can call a donor. The information checks run both frozen checkpoints of each learned pair with a restricted mask and a donor that raises if called.
+
+Use the full training command when upgrading from the earlier joint token ranking. The tensor shape alone cannot distinguish the encodings. The [Round 3C baseline](diagnostics/round3c_baseline.json) is unchanged. The report compares it with `round_comparison.round3e` after frozen evaluation.
 
 ## Learning and evaluation
 
@@ -24,7 +34,7 @@ Offline RL uses only the restricted-mixture archive. Each 500-update block freez
 
 The action label subtracts the same value function used for continuation. Offline and older replay rows use the lower expectile. The newest online rows use the mean. The report recomputes both subtractions on identical archived reference actions and frozen weights to isolate the algebraic offset. A logged reference action can still have a nonzero realized residual.
 
-The cold arms use `own_skip6` for initial validation and epsilon-greedy exploration around it for the first batch. If no update improves validation, the saved checkpoint keeps the reference policy. RL gradients are clipped to norm 1.
+`RL1_online24` and `RL1_scratch72` use cold-initialized weights and share offline return normalization (`mu`, `sd`) estimated from the behavior archive (P2-01). They use `own_skip6` for initial validation and epsilon-greedy exploration around it for the first batch. If no update improves validation, the saved checkpoint keeps the reference policy. RL gradients are clipped to norm 1.
 
 ### Search-distilled students
 

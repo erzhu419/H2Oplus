@@ -49,16 +49,22 @@ def invariants(model):
     rows = []
     sim = FastSimulator(tape, forecast_mode="link_one")
     encoder = Encoder(sim.tracker)
+
+    def trap(obs, tracker):
+        raise AssertionError("A restricted actor called the placebo donor")
+
+    guarded = Actor(sim.tracker, model, live=False, donor=trap)
     same_local = True
     while len(rows) < 32:
         obs = sim.next_decision()
         if 2 <= obs["stop_index"] <= 5:
+            guarded(obs)
             restricted, live = encoder(obs, False), encoder(obs, True)
             same_local &= restricted[0].tobytes() == live[0].tobytes()
             rows.append(live)
         sim.apply_hold(own_skip6(obs))
     x = tensor_batch(rows)
     reverse = tuple(v.flip(1) if i in (1, 2) else v for i, v in enumerate(x))
-    return dict(prefix_checks(), identical_local=same_local,
+    return dict(prefix_checks(), identical_local=same_local, restricted_donor_guard=bool(guarded.first),
                 permutation=torch.equal(model(*x), model(*reverse)),
                 trace_identity=base == log and sim.manifest == tape)
