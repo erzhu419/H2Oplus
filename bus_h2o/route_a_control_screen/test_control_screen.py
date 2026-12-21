@@ -27,7 +27,28 @@ from .features import (
     expected_300, safe_grid,
 )
 from .rolling_mpc import RollingMPC
-from .run_changsha_screen import A2, BASE, EMPTY, base, planned, score, start
+from .run_changsha_screen import A2, BASE, EMPTY, ScreenEnv, base, planned, score, start
+
+
+@pytest.mark.parametrize("shock,onset", [
+    ("speed_drop_validation", 10800), ("speed_drop_val", 10800), ("speed_drop_primary", 8400),
+])
+def test_fast_motion_respects_the_selected_speed_drop_window(shock, onset):
+    bus = SimpleNamespace(
+        current_route=None, _keyed_runtime_seconds=lambda route: 70,
+        absolute_distance=0., last_station_dis=0., next_station_dis=700.,
+        _segment_effective_speed=10., shock_type=shock, line_id_str="7S",
+        last_station=SimpleNamespace(physical_stop_id="7S12_102S12_705S19"),
+    )
+    # _motion emits the ticks preceding the arrival tick handled by Bus.drive.
+    path = ScreenEnv._motion(bus, onset - 1)
+    assert len(path) + 1 == 100
+    assert path[0][3] == pytest.approx(7.)
+    assert len(ScreenEnv._motion(bus, onset - 70)) + 1 == 71
+    assert len(ScreenEnv._motion(bus, onset + 898)) + 1 == 71
+    assert len(ScreenEnv._motion(bus, onset + 899)) + 1 == 70
+    bus.line_id_str = "unaffected"
+    assert len(ScreenEnv._motion(bus, onset)) + 1 == 70
 
 
 class Observed(SimpleNamespace):

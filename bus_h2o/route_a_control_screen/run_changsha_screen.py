@@ -34,7 +34,7 @@ from bus_h2o.route_a.continuation import (
 )
 from bus_h2o.route_a.fixed_table import FixedFloorTable, causal_60_active
 from bus_h2o.route_a.fleet_blocks import CausalResourceMask, fleet_metrics
-from bus_h2o.route_a.shocks import SHOCK_TYPES, speed_factor
+from bus_h2o.route_a.shocks import SHOCK_TYPES, SPEED_DURATION, SPEED_ONSETS, speed_factor
 from sim_core.bus import BusState
 from sim_core.station import Station
 from sim_core.timetable import Timetable
@@ -185,7 +185,9 @@ class ScreenEnv(AllLinesSimEnv):
         pos, dist, left = bus.absolute_distance, bus.last_station_dis, bus.next_station_dis
         ema, path = bus._segment_effective_speed, []
         shock, lid, sid = bus.shock_type, bus.line_id_str, bus.last_station.physical_stop_id
-        drop = shock.startswith('speed_drop') and now < 9300 and now + rem >= 8400
+        onset = SPEED_ONSETS.get(shock)
+        # Route motion starts on the next tick and includes the nominal arrival tick.
+        drop = onset is not None and now + 1 < onset + SPEED_DURATION and now + rem >= onset
         while rem > 1 or drop:
             work = min(rem, speed_factor(shock, lid, sid, now + len(path) + 1)) if drop else 1
             if rem - work < 1e-9:
