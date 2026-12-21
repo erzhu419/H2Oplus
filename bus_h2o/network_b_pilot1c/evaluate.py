@@ -18,7 +18,7 @@ from .model import Actor
 
 DAYS = protocol.FRESH_PANEL_A + protocol.FRESH_PANEL_B
 PLACEBO = ("RL1_hybrid", "BC_MPC_student", "L_MPC_matched")
-TIMED = ("L_MPC_matched", "one_move_MPC", "BC_MPC_student", "RL1_hybrid")
+TIMED = ("L_MPC_matched", "one_move_MPC", "BC_MPC_student_L0", "BC_MPC_student", "RL1_hybrid")
 METRICS = ("Y_core", "W_core", "V_core", "Y_background", "W_background", "V_background",
            "R_core", "R_background", "denials_core", "denials_background", "bus_hours",
            "peak_active_vehicles", "berth_wait_seconds", "missed_alightings", "teleports")
@@ -37,7 +37,7 @@ def _init(policies, penalties):
 
 
 def _trial(job):
-    day, cell, condition = job
+    day, cell, condition, fixed = job
     mode = "launch" if condition == "launch" else "link_one"
     layout = condition if condition in ("fixed", "split") else "coupled"
     tape = protocol.make_tape(day, cell, layout=layout, signals=condition == "signals")
@@ -48,6 +48,12 @@ def _trial(job):
         donor = opponents.record_donor(donor_day, cell)
         arms = PLACEBO
     results = {}
+    if fixed is not None:
+        if (fixed["manifest_sha256"], fixed["forecast"], fixed["layout"], fixed["donor"]) != (
+                tape.sha256, mode, layout, donor_day):
+            raise ValueError("Fixed comparator inputs changed across training seeds")
+        results.update({a: fixed["arms"][a] for a in arms if a in opponents.ARMS})
+        arms = [a for a in arms if a in _models]
     for arm in arms:
         sim = AccountingSimulator(tape)
         if mode != "link_one":
@@ -108,12 +114,20 @@ def latency(policies, prices, requests=1000):
     return dict(cpu=cpu, threads=torch.get_num_threads(), unit="ms", arms=measured)
 
 
-def evaluate(policies, prices, training, workers):
+def evaluate(policies, prices, training, workers, *, fixed_trials=()):
     start = perf_counter()
+    if policies["BC_MPC_student_L0"][1] or not policies["BC_MPC_student"][1]:
+        raise ValueError("The paired students require restricted L0 and live L1 observation masks")
     check = native.verify(policies, prices, workers=workers)
     print("Native ledger", check["summary"], flush=True)
+    check_l0 = native.verify(policies, prices, workers=workers, restricted_student=True)
+    print("Native L0 student ledger", check_l0["summary"], flush=True)
     jobs = list(product(DAYS, protocol.CELLS, ["primary"]))
     jobs.extend(product(DAYS, protocol.HIGHLIGHTS, ["signals", "launch", "fixed", "split", "shuffle"]))
+    # The prespecified baselines have no training-seed dependence. Share their
+    # paired observations within this invocation after all policies are frozen.
+    fixed = {(r["day"], r["cell"], r["condition"]): r for r in fixed_trials}
+    jobs = [(*job, fixed.get(job)) for job in jobs]
     with ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(policies, prices)) as pool:
         trials = []
         for trial in pool.map(_trial, jobs):
@@ -121,7 +135,7 @@ def evaluate(policies, prices, training, workers):
             if len(trials) % 32 == 0:
                 print(f"Completed {len(trials)} of {len(jobs)} paired cells", flush=True)
     primary = {(t["day"], t["cell"]): t for t in trials if t["condition"] == "primary"}
-    for r in check["trials"]:
+    for r in check["trials"] + check_l0["trials"]:
         fast = primary[r["day"], r["cell"]]
         if (r["manifest_sha256"] != fast["manifest_sha256"]
                 or any(fast["arms"][r["arm"]][k] != v for k, v in r["fast"].items())):
@@ -129,5 +143,6 @@ def evaluate(policies, prices, training, workers):
     print("Paired panels and controls complete", len(trials), flush=True)
     audit = diagnostics.audit(policies["RL1_hybrid"][0], training["normalization"], workers)
     timing = latency(policies, prices)
-    return dict(seed=training["seed"], fast=trials, native=check, audit=audit, latency=timing,
+    return dict(seed=training["seed"], fast=trials, native=check, native_l0=check_l0,
+                audit=audit, latency=timing, shared_comparators=bool(fixed),
                 wall_s=perf_counter()-start)

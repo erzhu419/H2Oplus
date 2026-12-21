@@ -22,6 +22,7 @@ from .protocol import FRESH_PANEL_A, HIGHLIGHTS, make_tape
 PLANNERS = ("L0_MPC_matched", "L_MPC_matched", "one_move_MPC")
 LEARNED = ("BC_MPC_student", "RL0_hybrid", "RL1_hybrid")
 ARMS = PLANNERS + LEARNED
+L0_STUDENT = ("BC_MPC_student_L0",)
 
 
 def _ledger(tape, clocks, carrier):
@@ -63,14 +64,16 @@ def _episode(job, policies, penalties):
     )
 
 
-def _summary(rows):
+def _summary(rows, arms=ARMS):
     totals = {key: sum(r[key] for r in rows) for key in (
         *CHECKS, "fast_premature_departures", "different_visits", "different_passengers",
         "stop_visits", "passenger_ids_reconciled")}
     totals["passengers"] = totals.pop("passenger_ids_reconciled")
     exact = sum(not (r["different_visits"] or r["different_passengers"] or r["different_metrics"])
+                and r["fast_passenger_sha256"] == r["sumo_passenger_sha256"]
+                and r["fast"] == r["sumo"]
                 for r in rows)
-    expected = set(product(FRESH_PANEL_A, HIGHLIGHTS, ARMS))
+    expected = set(product(FRESH_PANEL_A, HIGHLIGHTS, arms))
     actual = {(r["day"], tuple(r["cell"]), r["arm"]) for r in rows}
     clean = all(r["version"] == "SUMO 1.25.0" and r["delta_Y_core"] == 0 for r in rows)
     passed = (actual == expected and exact == len(rows) == len(expected) and clean
@@ -91,15 +94,17 @@ def _worker(job):
     return _episode(job, _policies, _penalties)
 
 
-def verify(policies, penalties, workers=8):
-    """Compare each frozen policy on the exact same tape under both engines."""
+def verify(policies, penalties, workers=8, *, restricted_student=False):
+    """Reconcile the original 48 episodes or the eight additional L0 student episodes."""
     started = perf_counter()
-    frozen = {a: (deepcopy(policies[a][0]).cpu().eval(), policies[a][1]) for a in LEARNED}
-    jobs = product(FRESH_PANEL_A, HIGHLIGHTS, ARMS)
+    arms = L0_STUDENT if restricted_student else ARMS
+    frozen = {a: (deepcopy(policies[a][0]).cpu().eval(), policies[a][1])
+              for a in arms if a not in PLANNERS}
+    jobs = list(product(FRESH_PANEL_A, HIGHLIGHTS, arms))
     if workers == 1:
         rows = [_episode(job, frozen, penalties) for job in jobs]
     else:
-        with ProcessPoolExecutor(max_workers=workers, initializer=_initialize,
+        with ProcessPoolExecutor(max_workers=min(workers, len(jobs)), initializer=_initialize,
                                  initargs=(frozen, penalties)) as pool:
             rows = list(pool.map(_worker, jobs))
-    return dict(trials=rows, summary=_summary(rows), wall_s=perf_counter() - started)
+    return dict(trials=rows, summary=_summary(rows, arms), wall_s=perf_counter() - started)

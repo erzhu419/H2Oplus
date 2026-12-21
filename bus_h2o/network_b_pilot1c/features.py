@@ -9,7 +9,8 @@ from .protocol import feeder_action, feeder_phase, menu, own_skip6
 
 K = 8
 A = 7
-LOCAL = 16
+ACTOR_LOCAL = 16
+LOCAL = ACTOR_LOCAL + 1
 
 
 class Encoder:
@@ -18,6 +19,9 @@ class Encoder:
     def __init__(self, tracker):
         self.tracker = tracker
         self.published = {bus: dict(times) for bus, times in tracker.eta.items()}
+        # The same published demand prior used in the analytic cost. The
+        # tracker has already removed the realized pressure and shocks.
+        self.nominal_rate = sum(tracker.local_rates)
         self.counts = defaultdict(dict)
 
     def __call__(self, obs, live, *, tracker=None):
@@ -38,9 +42,14 @@ class Encoder:
                  if counts and prior else 1.)
         age = (now - tr.last_event_time.get(bus, now)) / h
         single = c.berth_capacity == 1
+        core_end = c.warmup_seconds + c.core_window_seconds
+        clock = np.asarray([now / c.horizon_s,
+                            min(1., max(0., (core_end-now) / c.core_window_seconds))],
+                           dtype=np.float32)
         local = np.asarray([f/h, b/h, gf is None, gb is None, i == 2, i == 3, i == 4, i == 5,
                             h/600, feeder_phase(obs)/h, obs["eligible_queue"]/cap, n/cap,
-                            scale, age, single, c.flexible_share], dtype=np.float32)
+                            scale, age, single, c.flexible_share,
+                            self.nominal_rate * h / (2*cap)], dtype=np.float32)
 
         tokens = []
 
@@ -100,4 +109,4 @@ class Encoder:
         for k, a in enumerate(options):
             phi[k] = (a/60, (a-r)/60, a == 0, a == r, a == feeder, max(0, (feeder or 0)-a)/60,
                       (f+a)/h, max(0, b-a)/h, (cost(a)-ref)/(60*cap))
-        return local, vehicles, valid, phi, actions, np.int64(options.index(r))
+        return local, vehicles, valid, phi, clock, actions, np.int64(options.index(r))

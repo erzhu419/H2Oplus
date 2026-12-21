@@ -6,7 +6,9 @@ import hashlib
 import random
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from statistics import mean
 from time import perf_counter
 
 import numpy as np
@@ -18,7 +20,7 @@ from .protocol import CONTROL_STOPS, OFFLINE, analytic_own, make_tape, menu, own
 
 
 ARTIFACTS = Path(__file__).with_name("diagnostics") / "artifacts"
-FIELDS = ("local", "vehicles", "valid", "phi", "menu", "ref")
+FIELDS = ("local", "vehicles", "valid", "phi", "clock", "menu", "ref")
 
 
 @dataclass
@@ -34,6 +36,7 @@ class Trajectory:
     probs: np.ndarray
     costs: np.ndarray
     dt: np.ndarray
+    n_core: int
 
     @property
     def total(self):
@@ -95,7 +98,7 @@ def collect(manifest, policy=None, *, factory=None):
         trajectories.append(Trajectory(
             manifest.config.seed, direction, labels.boundaries[1], labels.increments[0],
             observations, np.asarray(indices, dtype=np.int64), np.asarray(propensities),
-            labels.increments[1:], np.diff(labels.boundaries)[1:],
+            labels.increments[1:], np.diff(labels.boundaries)[1:], labels.n_core,
         ))
     return trajectories
 
@@ -105,7 +108,7 @@ def save_archive(path, trajectories):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays = {k: np.asarray([getattr(t, k) for t in trajectories])
-              for k in ("day", "direction", "start", "initial")}
+              for k in ("day", "direction", "start", "initial", "n_core")}
     arrays["offsets"] = np.cumsum([0] + [len(t.actions) for t in trajectories])
     for key in ("actions", "probs", "costs", "dt"):
         arrays[key] = np.concatenate([getattr(t, key) for t in trajectories])
@@ -131,12 +134,15 @@ def load_archive(path):
             int(arrays["day"][i]), str(arrays["direction"][i]), arrays["start"][i],
             arrays["initial"][i], observations[lo:hi], arrays["actions"][lo:hi],
             arrays["probs"][lo:hi], arrays["costs"][lo:hi], arrays["dt"][lo:hi],
+            int(arrays["n_core"][i]),
         ))
     return trajectories
 
 
-def _archive_day(job):
+def _archive_day(job, *, teacher_arm="L_MPC_matched"):
     day, cell, seed, penalties = job
+    if (day, cell) not in OFFLINE:
+        raise ValueError("Archive jobs must use the assigned offline training tapes")
     tape = make_tape(day, cell)
     if penalties is None:
         rng = random.Random(f"restricted-behavior-{seed}-{day}")
@@ -148,7 +154,7 @@ def _archive_day(job):
         return collect(tape, behavior)
 
     def teacher(tracker):
-        choose = make_policy("L_MPC_matched", tracker, penalties)
+        choose = make_policy(teacher_arm, tracker, penalties)
 
         def decide(obs, pair, feasible):
             hold = choose(obs)
@@ -159,19 +165,40 @@ def _archive_day(job):
     return collect(tape, factory=teacher)
 
 
+def _teacher_stats(pairs, arm, penalties):
+    """Pool directional passenger seconds within each day, then weight days equally."""
+    daily = []
+    for pair in pairs:
+        # Recover exact integer passenger seconds on the one-second service clock.
+        seconds = sum(round(float(t.total[0]) * t.n_core) for t in pair)
+        daily.append(dict(day=pair[0].day, Y_core=seconds / sum(t.n_core for t in pair)))
+    cost = mean(row["Y_core"] for row in daily)
+    if "costs" in penalties:
+        index = penalties["grid"].index(penalties["matched"])
+        planned = penalties["costs"][arm.split("_")[0]][index]
+        if abs(cost - planned) >= 1e-9:
+            raise AssertionError(f"{arm} archive cost differs from the training price sweep")
+    return dict(teacher_arm=arm, Y_core=cost, days_Y_core=daily)
+
+
 def archives(penalty, seed=42, workers=8):
-    """Generate the fixed training-only behavior archive and separate MPC teacher."""
+    """Collect behavior and both matched MPC teachers on the same 48 offline days."""
     penalties = penalty if isinstance(penalty, dict) else {"matched": penalty}
     stats = {}
     outputs = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for label, filename, prices in (("offline", f"offline_{seed}.npz", None),
-                                         ("teacher", "teacher.npz", penalties)):
+        for label, filename, arm in (("offline", f"offline_{seed}.npz", None),
+                                     ("teacher", "teacher.npz", "L_MPC_matched"),
+                                     ("teacher_L0", "teacher_L0.npz", "L0_MPC_matched")):
+            prices = penalties if arm else None
             jobs = [(day, cell, seed, prices) for day, cell in OFFLINE]
             start = perf_counter()
-            trajectories = [t for pair in pool.map(_archive_day, jobs) for t in pair]
+            pairs = list(pool.map(partial(_archive_day, teacher_arm=arm), jobs))
+            trajectories = [t for pair in pairs for t in pair]
             elapsed = perf_counter() - start
             stats[label] = save_archive(ARTIFACTS / filename, trajectories)
             stats[label]["rollout_wall_s"] = elapsed
+            if arm:
+                stats[label].update(_teacher_stats(pairs, arm, penalties))
             outputs.append(trajectories)
     return outputs[0], outputs[1], stats

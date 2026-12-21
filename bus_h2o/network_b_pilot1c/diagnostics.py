@@ -1,9 +1,10 @@
-"""Frozen critic checks and paired one-deviation forks on Panel A."""
+"""Offline residual checks, frozen critic calibration and paired Panel A deviations."""
 
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy, deepcopy
+from hashlib import sha256
 from itertools import product
 from random import Random
 from statistics import mean
@@ -13,12 +14,33 @@ import numpy as np
 import torch
 
 from .accounting import AccountingSimulator
-from .model import Actor, predict
+from .model import Actor, predict, tensor_batch
 from .protocol import CONTROL_STOPS, FRESH_PANEL_A, HIGHLIGHTS, make_tape
 
 
 BAND = 0.05
 FORKS_PER_CELL = 16
+
+
+def offline_residuals(model, archive_sha256):
+    """Recompute the offline target at the selected final weights, without updates."""
+    from .trainer import ARTIFACTS, _targets, _training_archive
+
+    path = ARTIFACTS / "offline_42.npz"
+    if sha256(path.read_bytes()).hexdigest() != archive_sha256:
+        raise ValueError("Unexpected offline behavior archive for residual check")
+    data = _training_archive(path)
+    x = tensor_batch([pair[1] for t in data for pair in t.observations])
+    reference = x[-1].numpy() == np.concatenate([t.actions for t in data])
+    # The target builder updates the units buffer. Keep the deployed scale intact.
+    frozen = deepcopy(model)
+    target = _targets(frozen, x, data)[2][:, 0] * frozen.sd_A[0]
+    residual = target.double().numpy()
+    return dict(n=len(residual), n_reference=int(reference.sum()),
+                mean=float(residual.mean()), sd=float(residual.std()),
+                reference_mean=float(residual[reference].mean()),
+                other_mean=float(residual[~reference].mean()),
+                negative_fraction=float((residual < 0).mean()))
 
 
 def _finish(sim, actor):
@@ -42,14 +64,15 @@ def _suffix(sim, actor, snapshot, direction, hold):
 
 def _audit_day(job, model, normalizer):
     day, cell = job
-    means, stds = normalizer
+    for saved, expected in zip((model.mu, model.sd), normalizer):
+        np.testing.assert_array_equal(saved.numpy(), np.asarray(expected, dtype=np.float32))
     tape = make_tape(day, cell)
     sim = AccountingSimulator(tape)
     actor = Actor(sim.tracker, model, live=True)
     costs = _finish(sim, actor)
     starts = []
     for direction, values in costs.items():
-        predicted = means[0] + float(actor.first[direction][0]) * stds[0] + values.increments[0, 0]
+        predicted = float(actor.first[direction][0]) + values.increments[0, 0]
         starts.append(dict(day=day, cell=cell, direction=direction,
                            predicted=float(predicted), actual=float(values.total[0])))
 
@@ -79,7 +102,7 @@ def _audit_day(job, model, normalizer):
             actions, ref = encoded[-2:]
             alt = rng.choice([k for k, a in enumerate(actions) if a >= 0 and k != ref])
             a, r = int(actions[alt]), int(actions[ref])
-            predicted = float((float(q[alt, 0]) - float(q[ref, 0])) * stds[0])
+            predicted = float(q[alt, 0] - q[ref, 0])
             snapshot = replay.clone_state()
             ya = _suffix(replay, actor, snapshot, direction, a)
             yr = _suffix(replay, actor, snapshot, direction, r)

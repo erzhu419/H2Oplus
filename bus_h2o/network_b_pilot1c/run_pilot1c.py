@@ -16,7 +16,7 @@ import torch
 from . import protocol
 from .offline_data import archives
 from .opponents import tune_penalties
-from .trainer import ARTIFACTS, load_policies, train
+from .trainer import ARTIFACTS, load_policies, train_replicates
 
 
 def write_json(path, content):
@@ -57,8 +57,8 @@ def main():
         stats = archives(prices, workers=args.workers)[2]
         print("Archives", stats, flush=True)
         fit = dict(prices=prices, archives=stats, training=[])
-        for seed in args.seeds:
-            fit["training"].append(train(seed, args.workers))
+        for training in train_replicates(args.seeds, args.workers):
+            fit["training"].append(training)
             write_json(saved, fit)
     from .evaluate import evaluate
     from .report import render
@@ -66,7 +66,9 @@ def main():
                   commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     for training in fit["training"]:
         print("Evaluating frozen policies", training["seed"], flush=True)
-        result = evaluate(load_policies(training), fit["prices"], training, args.workers)
+        fixed = report["trials"][0]["fast"] if report["trials"] else ()
+        result = evaluate(load_policies(training), fit["prices"], training, args.workers,
+                          fixed_trials=fixed)
         report["trials"].append(result)
         write_json(ARTIFACTS / f"evaluation_{training['seed']}.json", result)
     audit = ARTIFACTS.parent / "merge_audit.json"
