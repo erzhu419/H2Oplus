@@ -1,8 +1,10 @@
 """Only development traffic. Direct denial fixtures trap all generation and storage calls."""
 
 import multiprocessing
+from collections import Counter
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
+from contextvars import Context
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -690,6 +692,89 @@ def test_synthetic_mandatory_publication_sections(synthetic_confirmation, monkey
         # Equality against a defective renderer alone would pass each of these cases.
         monkeypatch.setattr(render, "markdown", lambda _: bad)
         with pytest.raises(ValueError):
+            audit_p5.check_markdown(report, bad)
+
+
+def _reject_defective_publication(report, monkeypatch, defect, changed_lines):
+    """Keep the verified report and its printed digest intact while misprinting the results."""
+    from . import render
+    good = markdown(report)
+    audit_p5.check_markdown(report, good)
+    display = strict(canonical(report))
+    if defect == "point passes":
+        assert display["point_passes"] == 9
+        display["point_passes"] = 10
+    elif defect == "failed fits":
+        assert display["failures"] == ["54"]
+        display["failures"] = []
+    elif defect in ("median", "worst"):
+        for row in display["fit_summary"]:
+            row[defect] = 999 if defect == "median" else ["45"]
+    elif defect == "companions":
+        display["companions"].clear()
+    elif defect in ("raw margin", "sign"):
+        for screen in display["retention"].values():
+            for row in screen.values():
+                if defect == "raw margin":
+                    row["raw_margin"] = row["common_margin"]
+                else:
+                    row["sign"] *= -1
+    elif defect == "pooled welfare":
+        for table in [display["welfare"], *display["contrasts"].values()]:
+            for row in table.values():
+                row["pooled_Y_all"] = row["Y_all"]
+    elif defect == "contrasts":
+        for table in display["contrasts"].values():
+            for row in table.values():
+                row["Y_core"]["mean"] = 999
+    elif defect == "completion":
+        for policy in display["operations"].values():
+            for cohort in ("core", "bg"):
+                policy[cohort]["R"] = 0
+    elif defect == "native episodes":
+        assert display["native"]["episodes"] == (16 if report["mode"] == "development" else 80)
+        display["native"]["episodes"] = 0
+    else:
+        pytest.fail("unknown renderer defect")
+
+    bad = markdown(display).replace(digest(display).encode(), digest(report).encode(), 1)
+    removed = Counter(good.splitlines()) - Counter(bad.splitlines())
+    assert sum(removed.values()) == changed_lines
+    monkeypatch.setattr(render, "markdown", lambda _: bad)
+    with pytest.raises(ValueError, match="independent Markdown byte mismatch"):
+        audit_p5.check_markdown(report, bad)
+
+
+@pytest.mark.parametrize("defect,changed_lines", [
+    ("point passes", 1), ("failed fits", 1), ("median", 7), ("worst", 7),
+    ("companions", 21), ("raw margin", 33), ("sign", 33), ("pooled welfare", 76),
+    ("contrasts", 215), ("completion", 76), ("native episodes", 1),
+])
+def test_defective_confirmation_publication(synthetic_confirmation, monkeypatch, defect, changed_lines):
+    _reject_defective_publication(synthetic_confirmation[-1], monkeypatch, defect, changed_lines)
+
+
+@pytest.mark.parametrize("defect,changed_lines", [
+    ("native episodes", 1), ("completion", 12), ("pooled welfare", 16), ("contrasts", 28),
+])
+def test_defective_development_publication(monkeypatch, defect, changed_lines):
+    # Keep the module's confirmation verification active outside this development check.
+    context = Context()
+    report = context.run(_synthetic_report, mini=True)[-1]
+    context.run(_reject_defective_publication, report, monkeypatch, defect, changed_lines)
+
+
+def test_defective_renderer_document_bytes(synthetic_confirmation, monkeypatch):
+    from . import render
+    report = synthetic_confirmation[-1]
+    good = markdown(report)
+    audit_p5.check_markdown(report, good)
+    for bad in (good.replace(b"# Phase 5", b"# Phase 6", 1),
+                good.replace(b"## Operating totals", b"## Operating totals ", 1),
+                good.replace(b"\n", b"\r\n", 1), good[:-1]):
+        assert bad != good
+        monkeypatch.setattr(render, "markdown", lambda _: bad)
+        with pytest.raises(ValueError, match="independent Markdown byte mismatch"):
             audit_p5.check_markdown(report, bad)
 
 

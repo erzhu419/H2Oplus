@@ -446,29 +446,28 @@ def _number(value):
     return "undefined" if value is None else format(value, ".9g")
 
 
-def _confirmation_sections(report, lines):
-    require(lines.count("## Ordered core tests") == 1, "missing ordered tests")
-    tests = _table(lines, "| Test | Mean and marginal 95% interval | p | Adjusted p | Status |")
-    expected_tests = []
-    for name, row in zip(CORE_TESTS, report["primary"]):
+def _interval(row):
+    return "{mean:.6f} [{lower:.6f}, {upper:.6f}]".format_map(row)
+
+
+TEST_HEADER = "| Test | Mean and marginal 95% interval | p | Adjusted p | Status |"
+FIT_HEADER = "| Fit | Seven means in order | Veto | Zero loss in every core comparison |"
+VETO_HEADER = "| Vetoed fit | Cell | Reference | Cohort | Harm s | Loss pp |"
+
+
+def _test_rows(report):
+    for index, name in enumerate(CORE_TESTS):
+        row = report["primary"][index]
         status = "exploratory" if row["exploratory"] else "passed" if row["formal"] else "failed"
         if row["constant"]:
             status += ", audit constant days"
-        interval = "{mean:.6f} [{lower:.6f}, {upper:.6f}]".format_map(row)
-        expected_tests.append((name, interval, _number(row["p"]), _number(row["adjusted_p"]), status))
-    require(tests == expected_tests, "ordered test sequence or values")
-    safety = report["safety"]
-    require(set(safety) == {*SCREENS, "overall_veto"}, "safety coverage")
-    veto = any(safety[k]["veto"] for k in SCREENS)
-    decision = "VETO" if veto else "CLEAR"
-    require(report["deployment_veto"] is safety["overall_veto"] is veto
-            and [s for s in lines if s.startswith("Deployment status ")]
-            == [f"Deployment status **{decision}**"], "deployment status")
-    fits = _table(lines, "| Fit | Seven means in order | Veto | Zero loss in every core comparison |")
-    rows = _table(lines, "| Vetoed fit | Cell | Reference | Cohort | Harm s | Loss pp |")
+        yield name, _interval(row), _number(row["p"]), _number(row["adjusted_p"]), status
+
+
+def _safety_rows(report):
     expected_fits, vetoes = [], []
     for key in sorted(SCREENS):
-        block = safety[key]
+        block = report["safety"][key]
         means = ([r["mean"] for r in report["primary"]] if key == "portfolio"
                  else report["fits"][key]["means"])
         expected_fits.append((key, ", ".join(map(_number, means)), "VETO" if block["veto"] else "CLEAR",
@@ -477,10 +476,114 @@ def _confirmation_sections(report, lines):
             if r["harm_veto"] or r["completion_veto"]:
                 vetoes.append((key, str(r["cell"]), r["reference"], r["cohort"],
                                _number(r["harm_s"]), _number(r["comp_loss_pp"])))
+    return expected_fits, vetoes
+
+
+def _confirmation_sections(report, lines):
+    require(lines.count("## Ordered core tests") == 1, "missing ordered tests")
+    tests = _table(lines, TEST_HEADER)
+    require(tests == list(_test_rows(report)), "ordered test sequence or values")
+    safety = report["safety"]
+    require(set(safety) == {*SCREENS, "overall_veto"}, "safety coverage")
+    veto = any(safety[k]["veto"] for k in SCREENS)
+    decision = "VETO" if veto else "CLEAR"
+    require(report["deployment_veto"] is safety["overall_veto"] is veto
+            and [s for s in lines if s.startswith("Deployment status ")]
+            == [f"Deployment status **{decision}**"], "deployment status")
+    fits = _table(lines, FIT_HEADER)
+    rows = _table(lines, VETO_HEADER)
+    expected_fits, vetoes = _safety_rows(report)
     require(fits == expected_fits, "fit safety values")
     require(rows == vetoes
             and {row[0] for row in rows} == {k for k in SCREENS if safety[k]["veto"]},
             "missing or changed veto rows")
+
+
+def _expected_table(header, rows):
+    separator = "|---" * (header.count("|") - 1) + "|"
+    body = ("| " + " | ".join(map(str, row)) + " |" for row in rows)
+    return "\n".join((header, separator, *body))
+
+
+def _confirmation_blocks(clean):
+    fits, vetoes = _safety_rows(clean)
+    companions = ((metric, name, _interval(clean["companions"][metric][i]))
+                  for metric in sorted(METRICS[1:]) for i, name in enumerate(CORE_TESTS))
+    summaries = ((name, _number(row["median"]),
+                  _number(row["minimum"]) + " to " + _number(row["maximum"]), row["worst"])
+                 for name, row in zip(CORE_TESTS, clean["fit_summary"]))
+    fields = ("denominator", "sign", "raw_margin", "common_margin", "raw_ratio", "common_ratio")
+    retention = ((fit, group, *(_number(clean["retention"][fit][group][key]) for key in fields))
+                 for fit in sorted(SCREENS) for group in sorted(RETENTION_GROUPS))
+    decision = "VETO" if clean["deployment_veto"] else "CLEAR"
+    return [
+        "## Ordered core tests",
+        "The 1 s noninferiority allowance is about half the developmental broad MPC gain. "
+        "A passing retention margin applies to the pooled stress stratum. "
+        "Development fit 44 failed both Block 1 margins and remains separate.",
+        _expected_table(TEST_HEADER, _test_rows(clean)),
+        "The JSON includes all day vectors, quartiles and leave-one-day-out means.",
+        _expected_table("| Companion | Test | Estimate |", companions),
+        "## Individual fits and operational vetoes",
+        f"Deployment status **{decision}**",
+        f"Point passes {clean['point_passes']}/{len(SEEDS)}. Failed fits {clean['failures']}. "
+        f"All {clean['scalar_checks']:,} safety checks enter the deployment decision. "
+        "These checks screen observed means and do not certify population safety.",
+        _expected_table(FIT_HEADER, fits),
+        _expected_table("| Test | Median | Range | Worst fits |", summaries),
+        _expected_table("| Fit | Stress | MPC gain | Sign | Raw margin | Common margin | Raw ratio | Common ratio |",
+                        retention),
+        "Full strict core rows and worst cells accompany the integer gaps in JSON.",
+        _expected_table(VETO_HEADER, vetoes),
+    ]
+
+
+def _operation_rows(clean):
+    for policy, totals in sorted(clean["operations"].items()):
+        for cohort in ("core", "bg"):
+            counts = totals[cohort]
+            yield (policy, cohort, counts["entrants"], format(counts["R"], ".6f"),
+                   counts["waiting"], counts["onboard"], counts["denials"],
+                   format(totals["bus_hours"], ".6f"), totals["peak_fleet"], totals["service_failures"])
+
+
+def _expected_markdown(clean):
+    """Reconstruct the complete UTF-8 publication from verified JSON without renderer or reducer code."""
+    mini = clean["mode"] == "development"
+    census = ("SUMO 1.25.0 matched {episodes:,} independent fast episodes, {visits:,} visits, "
+              "{passengers:,} passengers and {opportunities:,} opportunities at stops 2–5. "
+              "No differing records, warnings, premature releases, missed alightings or teleports occurred. "
+              "Sentinels cover two stress cells and only one live student, fit 45.").format_map(clean["native"])
+    blocks = [
+        "# Phase 5 permitted-day verification" if mini else "# Phase 5 paired confirmation",
+        f"Scientific JSON SHA-256 `{digest(clean)}`",
+        f"Contract SHA-256 `{clean['contract_sha256']}`",
+        f"Checkpoint manifest SHA-256 `{clean['manifest_sha256']}`",
+        f"Logical records SHA-256 `{clean['records_sha256']}`",
+    ]
+    if mini:
+        # Development has an extra blank line between the census and the cost section.
+        blocks.extend(["Development only. The two days and four arms support a parity check. "
+                       "No formal claim or safety clearance follows.", census + "\n"])
+    else:
+        blocks.extend(["Inference conditions on the frozen training archives and ten paired fits. "
+                       "One deployment draws a single fit uniformly. Day clusters supply uncertainty. "
+                       "Marginal t intervals assume a valid day model and are approximate under non-normality.",
+                       census])
+        blocks.extend(_confirmation_blocks(clean))
+
+    blocks.extend(["## Accrued cost by entry cohort",
+                   "Values are generalized seconds per entrant through 14,400 s with marginal 95% day intervals. "
+                   "Each cell has equal weight except in the final column."])
+    for title, values in [("Levels", clean["welfare"]), *sorted(clean["contrasts"].items())]:
+        rows = ((name, *(_interval(row[key]) for key in METRICS)) for name, row in sorted(values.items()))
+        blocks.append("### " + title)
+        blocks.append(_expected_table("| Policy or contrast | Core | Background | All | Pooled all |", rows))
+    blocks.append("## Operating totals")
+    blocks.append(_expected_table(
+        "| Policy | Cohort | Entrants | Completion | Waiting | Onboard | Denials | Bus h | Peak | Failures |",
+        _operation_rows(clean)))
+    return ("\n\n".join(blocks) + "\n").encode("utf-8")
 
 
 def check_markdown(report, content):
@@ -490,9 +593,10 @@ def check_markdown(report, content):
     _scope(report, mini)
     require(_verified_report.get() == digest(report), "unverified or changed report")
     clean = strict(canonical(report))
+    expected = _expected_markdown(clean)
     require(type(content) is bytes and content == markdown(report) == markdown(clean)
             == markdown(dict(reversed(list(clean.items()))))
-            and digest(report) == _verified_report.get(),
+            and digest(report) == digest(clean) == _verified_report.get(),
             "non-deterministic Markdown")
     lines = content.decode().splitlines()
     for label, value in (("Scientific JSON", digest(clean)), ("Contract", PIN),
@@ -500,3 +604,4 @@ def check_markdown(report, content):
         require(lines.count(f"{label} SHA-256 `{value}`") == 1, "Markdown provenance")
     if not mini:
         _confirmation_sections(clean, lines)
+    require(content == expected, "independent Markdown byte mismatch")
