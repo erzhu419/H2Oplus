@@ -46,3 +46,45 @@ The Phase 4 simulator subclasses the frozen Network B engine. The original class
 - The telemetry router holds privileged event buffers. Bind controllers through controllers_p4.bind, which gives them only the current policy view. Dedicated deterministic streams feed link-two innovations, rider ranks, telemetry noise, missing updates and feeder jitter.
 
 See [the native audit](diagnostics/stage41_physics_native_report.md) and [per-run evidence](diagnostics/stage41_physics_native_report.json). The two-berth saturation counterexample is an excluded trajectory. Keep the native occupancy check enabled.
+
+## Stage 4.2 benchmark bridge and Panel 4A
+
+Read the [development report](diagnostics/panel4a_report.md) and
+[paired estimates and integer ledgers](diagnostics/panel4a_report.json).
+From the repository root in the pinned environment, run these commands sequentially.
+
+~~~bash
+export PATH=/home/erzhu419/anaconda3/envs/LSTM-RL/bin:$PATH
+export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1 LIBSUMO_AS_TRACI=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+python -m bus_h2o.phase4_applicability.panel4a --workers 8
+python -m bus_h2o.phase4_applicability.report_panel4a
+python -m bus_h2o.phase4_applicability.audit_panel4a --cache --manifests --workers 8
+PYTEST_ADDOPTS="-p no:cacheprovider" python -m pytest -q bus_h2o/phase4_applicability/
+git diff --check
+~~~
+
+The runner needs the bound Pilot 1C training file, frozen checkpoints, Phase 3
+comparator fits and RL artifacts, and Stage 4.1 dropout checkpoints. It verifies
+the encoder contract first, including its mandatory training-day fixture.
+All evaluation tapes use days 14001–14016 and their paired donors 14901–14916.
+Each distinct cell and day has a single writer. Rerunning the first command
+resumes completed controller keys in the same generation. Source and frozen
+input hashes define a generation. Checksummed JSONL files live under the
+ignored `diagnostics/artifacts/panel4a/` directory.
+
+The standalone command `python -m bus_h2o.phase4_applicability.audit_panel4a`
+needs only the published reports and the code environment. It rebuilds summaries
+and intervals from the embedded integer columns, checks the original release
+criteria and compares the Markdown bytes. The optional `--cache` flag also
+checks checkpoint bindings, raw ledger equality and overlapping Stage 4.1 SUMO
+sentinels. The `--manifests` flag regenerates the exogenous tapes and noise
+statistics without running the controllers.
+
+Under `results`, each stratum lists its cells and the three day blocks. The
+`outcomes` keys with an `@seed` suffix give individual fits. Unsuffixed learned
+arms average seeds inside each day-cell. Paired cost triples contain the mean,
+lower and upper 95% limits. For `ledger`, use `protocol.fields` and, only at
+pressure 1.4, `protocol.overload_suffix`. The original 14,400-second clock
+remains the cutoff for accrued outcomes. Recovery starts after that cutoff
+with an unchanged passenger roster and ends at 19,800 seconds.
