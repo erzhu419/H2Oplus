@@ -210,6 +210,8 @@ def analyze(rows, days, cells, mini=False):
     out["scalar_checks"] = 4928
     out["deployment_veto"] = (any(x["veto"] for x in screens.values())
                               or any(x["service_failures"] for x in operations.values()))
+    screens["overall_veto"] = out["deployment_veto"]
+
     def stressed(x):
         return aggregate(x, "Stressed")
 

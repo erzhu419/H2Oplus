@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -28,12 +29,37 @@ def test_executed_numerical_files_and_frozen_lineage():
         assert runtime["binaries"][str(path)] == file_sha(path)
 
 
+def test_all_mapped_numerical_libraries_are_bound():
+    observed = provenance.runtime()
+    signed = attestation.verify(attestation.RECEIPT)["runtime"]
+    assert observed == signed
+    binaries = signed["binaries"]
+    prefix = Path(sys.prefix).resolve()
+    prefixes = ("libblas", "libcblas", "liblapack", "libopenblas", "libmkl",
+                "libomp", "libiomp", "libgomp", "libtorch", "libsumo", "libxerces",
+                "libproj", "libgdal", "libgfortran", "libquadmath")
+    paths = {Path(line[line.index("/"):]).resolve()
+             for line in Path("/proc/self/maps").read_text().splitlines()
+             if "/" in line and re.search(r"\.so(?:\.|$)", line)}
+    relevant = {p for p in paths if prefix in p.parents or p.name.startswith(prefixes)}
+    assert {"libblas.so.3.9.0", "libcblas.so.3.9.0", "liblapack.so.3.9.0",
+            "libmkl_core.so.2", "libmkl_def.so.2", "libmkl_gnu_thread.so.2",
+            "libmkl_intel_lp64.so.2", "libmkl_intel_thread.so.2", "libmkl_vml_def.so.2"
+            } <= {p.name for p in relevant}
+    assert not {str(p) for p in relevant} - binaries.keys()
+    for path in relevant:
+        assert binaries[str(path)] == file_sha(path)
+
+
 def test_reject_each_file_drift_at_admission(monkeypatch):
     signed = attestation.verify(attestation.RECEIPT)
     observed = deepcopy(signed["runtime"])
     monkeypatch.setattr(attestation, "runtime", lambda: observed)
     for path, checksum in signed["runtime"]["binaries"].items():
         observed["binaries"][path] = "0" * 64
+        with pytest.raises(ValueError, match="preparation binding"):
+            contract_gate.authorize("dry_run")
+        del observed["binaries"][path]
         with pytest.raises(ValueError, match="preparation binding"):
             contract_gate.authorize("dry_run")
         observed["binaries"][path] = checksum

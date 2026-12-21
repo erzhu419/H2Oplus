@@ -30,6 +30,14 @@ HELPERS = {
         "6251b806b052a406b9f9c511d65ad7cfdfbafae8eb6fc1d8f9d678d8e14d37af",
 }
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+LIBRARY_PREFIXES = ("libblas", "libcblas", "liblapack", "libopenblas", "libmkl",
+                    "libomp", "libiomp", "libgomp", "libtorch", "libsumo", "libxerces",
+                    "libproj", "libgdal", "libgfortran", "libquadmath")
+REQUIRED_DISPATCH = frozenset((
+    "libblas.so.3.9.0", "libcblas.so.3.9.0", "liblapack.so.3.9.0", "libmkl_core.so.2",
+    "libmkl_def.so.2", "libmkl_gnu_thread.so.2", "libmkl_intel_lp64.so.2",
+    "libmkl_intel_thread.so.2", "libmkl_vml_def.so.2",
+))
 SEEDS = tuple(range(45, 55))
 B0, B1 = "BC_MPC_student_L0", "BC_MPC_student_L1"
 
@@ -125,6 +133,28 @@ def verify_inputs():
                 planning_receipt=planning, allocation=c["allocation"])
 
 
+def _mapped_libraries():
+    """Collect the loaded files, rejecting deleted or replaced mappings."""
+    prefix = Path(sys.prefix).resolve(strict=True)
+    mapped = set()
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        fields = line.split(None, 5)
+        if len(fields) != 6 or not fields[5].startswith("/"):
+            continue
+        path = Path(fields[5]).resolve()
+        if (not re.search(r"\.so(?:\.|$| \(deleted\)$)", path.name)
+                or not (prefix in path.parents or path.name.startswith(LIBRARY_PREFIXES))):
+            continue
+        require(not fields[5].endswith(" (deleted)"), "deleted shared library")
+        stat = path.stat()
+        device = tuple(int(n, 16) for n in fields[3].split(":"))
+        require((os.major(stat.st_dev), os.minor(stat.st_dev)) == device
+                and stat.st_ino == int(fields[4]), "replaced shared library")
+        mapped.add(path)
+    require(REQUIRED_DISPATCH <= {p.name for p in mapped}, "incomplete numerical dispatch")
+    return mapped
+
+
 def runtime():
     require(all(os.environ.get(k) == "1" for k in THREADS), "set all three thread limits to 1")
     import numpy as np
@@ -136,6 +166,15 @@ def runtime():
     import sumo
     import threadpoolctl
     torch.set_num_threads(1)
+    # Preload the lazy dependencies of custody, analysis and the first-update
+    # check so that all three paths bind the same complete set of extensions.
+    import fcntl
+    import statistics
+    import torch._dynamo
+    scipy.stats.t.cdf(0.0, 99)
+    scipy.stats.t.ppf(0.975, 99)
+    np.linalg.svd(np.eye(2))
+    torch.mm(torch.eye(2), torch.eye(2))
     # Both reducers use the Student t distribution via complementary tail methods.
     special = scipy.special
     require(special.stdtr is special._ufuncs.stdtr and special.stdtrit is special._ufuncs.stdtrit
@@ -169,6 +208,7 @@ def runtime():
             and all(p["num_threads"] == 1 for p in pools) and torch.get_num_threads() == 1,
             "thread discipline")
     bins.extend(p["filepath"] for p in pools)
+    files = {Path(f).resolve(strict=True) for f in bins} | _mapped_libraries()
     return dict(versions=versions, distributions=distributions, imports=paths, libraries=pools,
                 torch_threads=1, blas_threads=1,
-                binaries={str(Path(f).resolve()): file_sha(Path(f).resolve()) for f in bins})
+                binaries={str(path): file_sha(path) for path in sorted(files)})

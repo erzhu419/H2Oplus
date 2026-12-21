@@ -11,12 +11,19 @@ def estimate(v):
     return f"{v['mean']:.6f} [{v['lower']:.6f}, {v['upper']:.6f}]"
 
 
+def _status(veto):
+    return "VETO" if veto else "CLEAR"
+
+
 def markdown(report):
     from .reducer import ENDPOINTS, TESTS
     mini = report["mode"] == "development"
     n = report["native"]
     lines = ["# Phase 5 permitted-day verification" if mini else "# Phase 5 paired confirmation", "",
              f"Scientific JSON SHA-256 `{digest(report)}`", "",
+             f"Contract SHA-256 `{report['contract_sha256']}`", "",
+             f"Checkpoint manifest SHA-256 `{report['manifest_sha256']}`", "",
+             f"Logical records SHA-256 `{report['records_sha256']}`", "",
              ("Development only. The two days and four arms support a parity check. "
               "No formal claim or safety clearance follows." if mini else
               "Inference conditions on the frozen training archives and ten paired fits. "
@@ -28,6 +35,8 @@ def markdown(report):
              "warnings, premature releases, missed alightings or teleports occurred. "
              "Sentinels cover two stress cells and only one live student, fit 45.", ""]
     if not mini:
+        safety = report["safety"]
+        screens = sorted((k, v) for k, v in safety.items() if k != "overall_veto")
         lines += ["## Ordered core tests", "",
                   "The 1 s noninferiority allowance is about half the developmental broad MPC gain. "
                   "A passing retention margin applies to the pooled stress stratum. "
@@ -45,17 +54,19 @@ def markdown(report):
             for name, r in zip(TESTS, values):
                 lines.append(f"| {e} | {name} | {estimate(r)} |")
         lines += ["", "## Individual fits and operational vetoes", "",
+                  f"Deployment status **{_status(safety['overall_veto'])}**", "",
                   f"Point passes {report['point_passes']}/10. Failed fits {report['failures']}. "
-                  f"Deployment veto {report['deployment_veto']} across 4,928 checks. "
+                  "All 4,928 safety checks enter the deployment decision. "
                   "These checks screen observed means and do not certify population safety.", "",
                   "| Fit | Seven means in order | Veto | Zero loss in every core comparison |",
                   "|---|---|---|---|"]
-        for k, block in sorted(report["safety"].items()):
+        for k, block in screens:
             if k == "portfolio":
                 means = [v["mean"] for v in report["primary"]]
             else:
                 means = report["fits"][k]["means"]
-            lines.append(f"| {k} | {', '.join(map(number, means))} | {block['veto']} | {block['strict_core']} |")
+            lines.append(f"| {k} | {', '.join(map(number, means))} | {_status(block['veto'])} | "
+                         f"{block['strict_core']} |")
         lines += ["", "| Test | Median | Range | Worst fits |", "|---|---|---|---|"]
         for name, v in zip(TESTS, report["fit_summary"]):
             lines.append(f"| {name} | {number(v['median'])} | {number(v['minimum'])} to "
@@ -68,7 +79,7 @@ def markdown(report):
                 lines.append(f"| {k} | {g} | " + " | ".join(number(v[x]) for x in fields) + " |")
         lines += ["", "Full strict core rows and worst cells accompany the integer gaps in JSON.", "",
                   "| Vetoed fit | Cell | Reference | Cohort | Harm s | Loss pp |", "|---|---|---|---|---|---|"]
-        for k, block in sorted(report["safety"].items()):
+        for k, block in screens:
             for v in block["rows"]:
                 if v["harm_veto"] or v["completion_veto"]:
                     lines.append(f"| {k} | {v['cell']} | {v['reference']} | {v['cohort']} | "

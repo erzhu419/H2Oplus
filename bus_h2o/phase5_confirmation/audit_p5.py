@@ -1,6 +1,7 @@
 """Independent scalar reconstruction from a complete set of integer episode records."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+from contextvars import ContextVar
 from functools import lru_cache
 from fractions import Fraction
 from math import fsum, isfinite, sqrt
@@ -10,10 +11,22 @@ from scipy.stats import t
 
 from .contract_gate import B0, B1, CELLS, FITS, M0, M1, O4, REFS, SEEDS, STRESS, TREE
 from .ledger import logical
-from .provenance import canonical, digest, is_sha256, require, strict
+from .provenance import MANIFEST_PIN, PIN, canonical, digest, is_sha256, require, strict
 
 METRICS = ("Y_core", "Y_bg", "Y_all", "pooled_Y_all")
 FIELDS = ("entrants", "W", "V", "completed", "waiting", "onboard", "denials")
+REPORT_FIELDS = {"mode", "days", "units", "contract_sha256", "manifest_sha256", "records_sha256",
+                 "operations", "welfare", "contrasts", "native"}
+DEVELOPMENT_FIELDS = {"runner_sha256", "runtime_sha256"}
+CONFIRMATION_FIELDS = {"primary", "companions", "safety", "scalar_checks", "deployment_veto",
+                       "retention", "fits", "point_passes", "failures", "fit_summary"}
+SCREENS = ("portfolio", *map(str, SEEDS))
+# Independent of the renderer and the reducer's labels.
+CORE_TESTS = ("A(M0−M1)", "A(B0−B1)", "1+A(M1−B1)", "A(O4−B1)", "S(M0−M1)",
+              "S(B0−B1−0.8M)", "S(M0−B1−0.8M)")
+# Markdown alone cannot prove a records digest. Keep the last independently
+# verified JSON digest in this execution context, without retaining any rows.
+_verified_report = ContextVar("phase5_verified_report", default=None)
 
 
 def expected(days, mini):
@@ -179,6 +192,25 @@ def _check_row(key, r, rows, weights, tapes, totals):
         if engine == "fast":
             totals[role, d, a, fit, cohort] += n
     require(3*r["core"]["entrants"] == 4*r["bg"]["entrants"], "welfare weights")
+    _check_episode_view(r)
+
+
+def _check_episode_view(row):
+    """Reconstruct the registered fields from validated integer evidence, without tolerances."""
+    from .engines import contract_episode_view
+    c, b = row["core"], row["bg"]
+    nc, nb = c["entrants"], b["entrants"]
+    sc, sb = 2*c["W"] + c["V"], 2*b["W"] + b["V"]
+    expected = dict(N_core=nc, N_bg=nb, W_core=c["W"], W_bg=b["W"], V_core=c["V"], V_bg=b["V"],
+                    completed_core=c["completed"], completed_bg=b["completed"],
+                    Y_core=sc/nc, Y_bg=sb/nb, Y_all=(sc+sb)/(nc+nb),
+                    R_core=c["completed"]/nc, R_bg=b["completed"]/nb,
+                    denials_core=c["denials"], denials_bg=b["denials"],
+                    bus_hours=row["bus_seconds"]/3600, peak_active=row["peak_fleet"],
+                    unserved_core=nc-c["completed"], unserved_bg=nb-b["completed"],
+                    service_failures=sum(row["failures"].values()))
+    actual = contract_episode_view(row)
+    require(type(actual) is dict and canonical(actual) == canonical(expected), "episode projection")
 
 
 def _summary(v, detailed=False):
@@ -198,10 +230,33 @@ def _summary(v, detailed=False):
     return ans
 
 
-def verify(rows, days, mini, m, report):
-    """Use scalar passenger sums and explicit reference duplication, without reducer imports."""
-    reconcile(rows, days, mini, m)
+def _scope(report, mini):
+    from .engines import UNITS
+    fields = DEVELOPMENT_FIELDS if mini else CONFIRMATION_FIELDS
+    require(type(report) is dict and set(report) == REPORT_FIELDS | fields
+            and report["mode"] == ("development" if mini else "confirmation"), "report mode or fields")
+    days = report["days"]
+    require(type(days) is list and all(type(d) is int for d in days)
+            and len(days) == len(set(days)) == (2 if mini else 100)
+            and report["units"] == UNITS, "report days or units")
+    require(report["contract_sha256"] == PIN and report["manifest_sha256"] == MANIFEST_PIN,
+            "report provenance")
     _check_digests(report)
+
+
+def verify(rows, days, mini, m, report):
+    """Bind the exact report only after all independent evidence checks succeed."""
+    _verify(rows, days, mini, m, report)
+    _verified_report.set(digest(report))
+
+
+def _verify(rows, days, mini, m, report):
+    """Reconstruct from scalar passenger sums without importing the reducer."""
+    _scope(report, mini)
+    require(report["days"] == list(days), "report day sequence")
+    reconcile(rows, days, mini, m)
+    require(report["records_sha256"] == digest([digest(rows[k]) for k in sorted(rows)]),
+            "report records digest")
     cells = STRESS if mini else CELLS
     expected_native = dict(episodes=16, visits=17920, passengers=71680, opportunities=7168) if mini else dict(
         episodes=80, visits=89600, passengers=358400, opportunities=35840)
@@ -268,7 +323,6 @@ def verify(rows, days, mini, m, report):
             compare({e: _summary([x-y for x, y in zip(daily(left, g, e), daily(right, g, e))])
                      for e in METRICS}, report["contrasts"][g][name])
     if mini:
-        require(report["mode"] == "development" and "primary" not in report, "dry scope")
         return
 
     def vectors(suffix, e):
@@ -295,7 +349,8 @@ def verify(rows, days, mini, m, report):
             compare(row, actual)
 
     checks, veto, failures, points = 0, False, [], []
-    for key in ("portfolio", *map(str, SEEDS)):
+    require(set(report["safety"]) == {*SCREENS, "overall_veto"}, "safety coverage")
+    for key in SCREENS:
         seeds = SEEDS if key == "portfolio" else [int(key)]
         block = report["safety"][key]
         by_key = {(x["reference"], tuple(x["cell"]), x["cohort"]): x for x in block["rows"]}
@@ -340,7 +395,8 @@ def verify(rows, days, mini, m, report):
                          raw_margin=float(x-y-4*delta/5), common_margin=float(a-y-4*delta/5),
                          raw_ratio=float((x-y)/delta) if delta > 0 else None,
                          common_ratio=float((a-y)/delta) if delta > 0 else None), report["retention"][key][g])
-    require(report["deployment_veto"] is veto and checks == report["scalar_checks"] == 4928
+    require(report["deployment_veto"] is report["safety"]["overall_veto"] is veto
+            and checks == report["scalar_checks"] == 4928
             and report["failures"] == failures and report["point_passes"] == 10-len(failures),
             "portfolio verdict")
     for i, column in enumerate(zip(*points)):
@@ -350,9 +406,59 @@ def verify(rows, days, mini, m, report):
                 report["fit_summary"][i])
 
 
+def _table(lines, header):
+    """Read one mandatory Markdown table without relying on the renderer."""
+    require(lines.count(header) == 1, "missing or duplicate table")
+    start = lines.index(header) + 1
+    width = header.count("|") - 1
+    require(lines[start:start+1] == ["|---"*width+"|"], "missing table separator")
+    rows = []
+    for line in lines[start+1:]:
+        if not line.startswith("|"):
+            break
+        fields = tuple(x.strip() for x in line.split("|")[1:-1])
+        require(line.endswith("|") and len(fields) == width and all(fields), "malformed table row")
+        rows.append(fields)
+    return rows
+
+
+def _confirmation_sections(report, lines):
+    require(lines.count("## Ordered core tests") == 1, "missing ordered tests")
+    tests = _table(lines, "| Test | Mean and marginal 95% interval | p | Adjusted p | Status |")
+    require(tuple(row[0] for row in tests) == CORE_TESTS, "ordered test sequence")
+    safety = report["safety"]
+    require(set(safety) == {*SCREENS, "overall_veto"}, "safety coverage")
+    veto = any(safety[k]["veto"] for k in SCREENS)
+    decision = "VETO" if veto else "CLEAR"
+    require(report["deployment_veto"] is safety["overall_veto"] is veto
+            and [s for s in lines if s.startswith("Deployment status ")]
+            == [f"Deployment status **{decision}**"], "deployment status")
+    fits = _table(lines, "| Fit | Seven means in order | Veto | Zero loss in every core comparison |")
+    expected = {k: "VETO" if safety[k]["veto"] else "CLEAR" for k in SCREENS}
+    require(len(fits) == len(expected) and {row[0]: row[2] for row in fits} == expected,
+            "fit safety status")
+    rows = _table(lines, "| Vetoed fit | Cell | Reference | Cohort | Harm s | Loss pp |")
+    vetoes = Counter((k, str(r["cell"]), r["reference"], r["cohort"])
+                     for k in SCREENS for r in safety[k]["rows"] if r["harm_veto"] or r["completion_veto"])
+    require(Counter(row[:4] for row in rows) == vetoes
+            and {row[0] for row in rows} == {k for k in SCREENS if safety[k]["veto"]},
+            "missing or changed veto rows")
+
+
 def check_markdown(report, content):
+    """Check both the rendered bytes and the independently verified publication scope."""
     from .render import markdown
-    _check_digests(report)
+    mini = report.get("mode") == "development"
+    _scope(report, mini)
+    require(_verified_report.get() == digest(report), "unverified or changed report")
     clean = strict(canonical(report))
-    require(content == markdown(clean) == markdown(dict(reversed(list(clean.items())))),
+    require(type(content) is bytes and content == markdown(report) == markdown(clean)
+            == markdown(dict(reversed(list(clean.items()))))
+            and digest(report) == _verified_report.get(),
             "non-deterministic Markdown")
+    lines = content.decode().splitlines()
+    for label, value in (("Scientific JSON", digest(clean)), ("Contract", PIN),
+                         ("Checkpoint manifest", MANIFEST_PIN), ("Logical records", clean["records_sha256"])):
+        require(lines.count(f"{label} SHA-256 `{value}`") == 1, "Markdown provenance")
+    if not mini:
+        _confirmation_sections(clean, lines)

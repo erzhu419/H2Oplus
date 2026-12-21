@@ -1,9 +1,19 @@
-"""One-time selection and independent CPU replay of the complete paired inventory."""
+"""Read-only inspection and independent CPU replay of the frozen paired inventory."""
+
+
+def freeze():
+    raise RuntimeError("Prospective training and checkpoint selection are permanently frozen "
+                       "(manifest be95aa89...); re-running freeze is prohibited.")
+
+
+# Direct script and module invocations must stop before any training imports or I/O.
+if __name__ == "__main__":
+    freeze()
+
 
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
-import json
 import subprocess
 import sys
 
@@ -12,12 +22,13 @@ import torch
 
 from bus_h2o.network_b_pilot1c import checks, trainer
 from . import attestation, student
-from .provenance import (ART, B0, B1, DIAG, MANIFEST, MANIFEST_PIN, PACKAGE, PILOT, PIN, ROOT, SEEDS,
-                         WEIGHTS, canonical, contract, digest, file_sha, require, runtime,
+from .provenance import (DIAG, MANIFEST, MANIFEST_PIN, PACKAGE, PILOT, PIN, ROOT,
+                         WEIGHTS, canonical, digest, file_sha, require, runtime,
                          sources, strict, verify_inputs)
 
 REPORT = DIAG / "prospective_training_report.md"
-MODULE = "bus_h2o.phase5_confirmation.train_prospective"
+REPLAY = ("import sys; from bus_h2o.phase5_confirmation.train_prospective import _replay; "
+          "_replay(sys.argv[1], int(sys.argv[2]))")
 
 
 def inventory(expected, *, frozen=True):
@@ -118,7 +129,7 @@ def replay_all(expected):
     m = inventory(expected, frozen=False)
 
     def run(i):
-        out = subprocess.check_output([sys.executable, "-B", "-m", MODULE, "_replay", expected, str(i)],
+        out = subprocess.check_output([sys.executable, "-B", "-c", REPLAY, expected, str(i)],
                                       cwd=ROOT.parent, text=True)
         r = m["training"][i]
         best = next(p for p in r["history"] if p["step"] == r["best_step"])
@@ -153,40 +164,3 @@ def training_report(m, expected):
         lines.append(f"| {r['seed']} | {r['public'][-2:]} | {curve} | {r['best_step']} | "
                      f"`{r['checkpoint']['sha256']}` |")
     return "\n".join(lines) + "\n"
-
-
-def freeze():
-    require(not MANIFEST.exists(), "refusing to replace manifest")
-    meta = strict((ART / "inputs.json").read_bytes())
-    require(all(file_sha(PACKAGE / k) == v for k, v in meta["training_code"].items())
-            and meta["inputs"] == verify_inputs() and meta["runtime"] == runtime(),
-            "training provenance changed")
-    rows = [strict(student.receipt(*job).read_bytes()) for job in student.JOBS]
-    runner = sources(PACKAGE)
-    m = checks.bind_training(dict(meta, training=rows, runner=runner, runner_sha256=digest(runner),
-                                  recipe=contract()["candidate"]))
-    with MANIFEST.open("x") as stream:
-        json.dump(m, stream, allow_nan=False, sort_keys=True, indent=2)
-        stream.write("\n")
-    expected = file_sha(MANIFEST)
-    validated(expected, frozen=False)
-    replay_all(expected)
-    for path in WEIGHTS.iterdir():
-        path.chmod(0o444)
-    inventory(expected)
-    with REPORT.open("x") as out:
-        out.write(training_report(m, expected))
-    MANIFEST.chmod(0o444)
-    from .attestation import RECEIPT, attest, preparation
-    attest(RECEIPT, preparation())
-    print("Verified 20/20", expected)
-
-
-if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "_replay":
-        _replay(sys.argv[2], int(sys.argv[3]))
-    elif sys.argv[1:] == ["train"]:
-        student.train()
-        freeze()
-    else:
-        raise SystemExit("Expected train without overrides")

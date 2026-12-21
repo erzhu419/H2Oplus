@@ -11,6 +11,7 @@ from bus_h2o.phase3_comparators import d1_mpc
 from bus_h2o.phase4_applicability.protocol_p4 import make_tape_p4
 from . import engines
 from .contract_gate import B1, DRY, M0, M1, STRESS, authorize
+from .provenance import contract, digest
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +47,54 @@ def test_wrong_noise_and_tampered_history(permission, cell, substitute):
         history._binding = replace(bound, **{field: value})
         with pytest.raises(ValueError):
             history.match(job, tracker, recipient)
+
+
+def test_strict_history_through_recipient_read(permission):
+    day, cell = DRY[0], STRESS[1]
+    job = day, cell, M1, None
+    recipient = engines.generate(permission, "recipient", day, cell)
+    other = engines.align(recipient, engines.generate(permission, "donor", day+900, cell), job)
+    history = engines.History(other, job)
+    engines._fast(permission, job, other, history=history)
+    sim = FastSimulator(recipient, forecast_mode="link_one")
+    obs = sim.next_decision()
+    while obs["stop_index"] not in engines.CONTROL_STOPS:
+        sim.apply_hold(0)
+        obs = sim.next_decision()
+    assert obs["time"] == 455
+    history.match(job, sim.tracker, recipient)
+    history(obs, sim.tracker)
+    line = history.timeline["B_EB_000"]
+    sentinel, launch = line[:2]
+    assert sentinel[0] == float("-inf") and launch[0] == 501
+    line[0] = (obs["time"], *sentinel[1:])
+    # Check the already matched reader before a new match can clear it.
+    for check in (lambda: history(obs, sim.tracker), lambda: history._check(job),
+                  history.fingerprint, lambda: history.match(job, sim.tracker, recipient),
+                  lambda: engines.bind(permission, job, sim.tracker, history, recipient)):
+        with pytest.raises(ValueError, match="donor sentinel"):
+            check()
+    line[0] = sentinel
+    for t in (float("nan"), float("inf"), -1, line[2][0]+1):
+        line[1] = (t, *launch[1:])
+        with pytest.raises(ValueError, match="donor chronology"):
+            history.fingerprint()
+    for slot in (-1, len(history.snapshots[launch[1]])):
+        line[1] = (*launch[:2], slot)
+        with pytest.raises(ValueError, match="donor snapshot index"):
+            history.fingerprint()
+    line[1] = launch
+    history.match(job, sim.tracker, recipient)
+    eta, departures = history.snapshots[launch[1]][0][0], history.departures["B_EB", 0]
+    for table, index, change in ((line, 1, (launch[0]-1, *launch[1:])),
+                                 (line, 1, (*launch[:2], 0)), (eta, 0, eta[0]+1),
+                                 (departures, 0, departures[0]+1)):
+        original = table[index]
+        table[index] = change
+        with pytest.raises(ValueError, match="changed donor history"):
+            history(obs, sim.tracker)
+        table[index] = original
+    history.match(job, sim.tracker, recipient)
 
 
 def test_m1_cannot_populate_b1_history(permission):
@@ -122,3 +171,47 @@ def test_exact_passenger_maps(handoff):
                 with pytest.raises(ValueError):
                     validate(tape, dict(result, passenger_ledger=tuple(records[:3]),
                                         passenger_carrier=records[3]))
+
+
+def test_passenger_service_windows_and_drain(handoff):
+    tape, raw, full = handoff
+    pid = "p0000000"
+    for result, validate in ((raw, engines._handoff), (full, engines.evidence)):
+        boards, exits, denied = result["passenger_ledger"]
+        carriers = result["passenger_carrier"].copy()
+        assert (carriers[pid], boards[pid], exits[pid]) == ("A_EB_000", 207, 942)
+        carriers[pid] = "A_EB_020"
+        with pytest.raises(ValueError, match="carrier service window"):
+            validate(tape, dict(result, passenger_carrier=carriers))
+        with pytest.raises(ValueError, match="carrier service window"):
+            validate(tape, dict(result, passenger_ledger=(boards, dict(exits, p0000000=14400), denied)))
+        onboard = exits.copy()
+        if result is raw:
+            del onboard[pid]
+        else:
+            onboard[pid] = None
+        with pytest.raises(ValueError, match="onboard after service drain"):
+            validate(tape, dict(result, passenger_ledger=(boards, onboard, denied), onboard_combined=1,
+                                completed_combined=result["completed_combined"]-1))
+
+
+def test_permitted_contract_episode_view(handoff):
+    tape, raw, full = handoff
+    row = engines.evidence(tape, full)
+    before = digest(row)
+    view = engines.contract_episode_view(row)
+    assert list(view) == contract()["output_schema"]["fields"] and len(view) == 20
+    assert engines.contract_episode_view(row) == view and digest(row) == before
+    boards, exits, _ = raw["passenger_ledger"]
+    for cohort, tag in (("core", "core"), ("bg", "background")):
+        riders = [p for p in tape.passengers if (p.cohort_tag == "core") == (cohort == "core")]
+        for name in ("N", "completed", "Y", "R", "denials"):
+            assert view[name + "_" + cohort] == raw[name + "_" + tag]
+        assert view["W_" + cohort] == sum(boards.get(p.pid, 14400) - p.depart_time for p in riders)
+        assert view["V_" + cohort] == sum(exits.get(p.pid, 14400) - boards.get(p.pid, 14400)
+                                         for p in riders)
+        assert view["unserved_" + cohort] == len(riders) - raw["completed_" + tag]
+    assert view["Y_all"] == raw["Y_combined"]
+    assert view["bus_hours"] == raw["bus_hours"] == row["bus_seconds"] / 3600
+    assert view["peak_active"] == raw["peak_active_vehicles"]
+    assert view["service_failures"] == 0

@@ -1,18 +1,16 @@
 """Fixed Phase 5 dispatcher. The command line accepts a single mode and no overrides."""
 
 from collections import Counter
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from itertools import islice, product
 import multiprocessing
 import os
-from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 
 from . import contract_gate as gate
 from .ledger import Ledger, logical, sync_directory
-from .provenance import B1, PIN, canonical, digest, require
+from .provenance import B1, PIN, canonical, digest, file_sha, require, strict
 
 
 def bundle(job, native_days):
@@ -52,15 +50,10 @@ def _worker(job):
     try:
         gate.check_job(_access, job)
         from .engines import episode
-        return episode(_access, job)
-    except BrokenProcessPool:
-        # A policy exception with this name is not evidence that this pool lost a process.
-        raise RuntimeError("worker policy failure") from None
-    except Exception:
-        raise
-    except BaseException:
-        # A worker's SystemExit must not abort the coordinator's drain.
-        raise RuntimeError("worker aborted") from None
+        # Normalize even successful output to plain data before the executor pickles it.
+        return "ok", strict(canonical(episode(_access, job)))
+    except BaseException as exc:
+        return "fail", type(exc).__name__
 
 
 class WorkerLoss(BrokenProcessPool):
@@ -68,51 +61,62 @@ class WorkerLoss(BrokenProcessPool):
 
 
 def _drain(ledger, days, active):
-    """Resolve a bounded batch, including submit failures, before classifying missing outcomes."""
-    results, failures, lost, missing = {}, {}, [], []
-    for future, job in active.items():
+    """Commit resolved outcomes immediately. Only pool loss depends on sibling outcomes."""
+    # A pre-cancelled Python 3.8 Future may never notify an as_completed waiter.
+    missing = [job for future, job in active.items() if future.cancelled()]
+    if missing:
+        active = {f: job for f, job in active.items() if job not in missing}
+    lost = []
+    for future in as_completed(active):
+        job = active[future]
         if future.cancelled():
             missing.append(job)
             continue
         try:
-            block = future.result()
+            outcome = future.result()
         except BrokenProcessPool:
             lost.append(job)
-        except Exception as exc:
-            failures[job] = exc
-        else:
-            try:
+            continue
+        except BaseException as exc:
+            # Propagate coordinator interrupts, but persist any exception actually
+            # carried by a completed future, including SystemExit.
+            if not isinstance(exc, Exception) and not (future.done() and future.exception() is exc):
+                raise
+            ledger.append("failure", job=job, reason=type(exc).__name__)
+            continue
+        try:
+            require(type(outcome) is tuple and len(outcome) == 2, "worker envelope")
+            tag, value = outcome
+            require(type(tag) is str and tag in ("ok", "fail"), "worker outcome")
+            if tag == "fail":
+                require(type(value) is str and value.isidentifier(), "worker exception type")
+            else:
                 expected = bundle(job, days[:10])
-                require(len(block) == len(expected) and {logical(r) for r in block} == set(expected),
-                        "bundle mismatch")
-                canonical(block)
-                results[job] = block
-            except Exception as exc:
-                failures[job] = exc
-
-    if missing and not lost and not failures:
-        failures.update((job, RuntimeError("unverified cancellation")) for job in missing)
-        missing.clear()
-
-    # Preserve terminal faults first. A loss never erases a completed sibling or permits a
-    # retry after a substantive failure, even across an interrupted coordinator restart.
-    for job in sorted(failures):
-        ledger.append("failure", job=job, reason=type(failures[job]).__name__)
-    for job in sorted(results):
-        ledger.append("result", job=job, rows=results[job])
-    for job in sorted(lost):
-        ledger.append("infrastructure", job=job, reason="BrokenProcessPool")
-    for job in sorted(missing):
-        if failures:
-            ledger.append("unresolved", job=job)
+                require(type(value) is list and len(value) == len(expected)
+                        and {logical(r) for r in value} == set(expected), "bundle mismatch")
+                canonical(value)
+        except Exception as exc:
+            ledger.append("failure", job=job, reason=type(exc).__name__)
+            continue
+        if tag == "fail":
+            ledger.append("failure", job=job, reason=value)
         else:
+            ledger.append("result", job=job, rows=value)
+
+    if ledger.faults:
+        for job in sorted(lost + missing):
+            ledger.append("unresolved", job=job)
+    elif lost:
+        for job in sorted(lost):
             ledger.append("infrastructure", job=job, reason="BrokenProcessPool")
-    if failures:
-        if ledger.mode == "dry_run":
-            raise failures[min(failures)]
-        raise RuntimeError("Policy or integrity failure. Attempt on hold") from None
-    if lost:
+        for job in sorted(missing):
+            ledger.append("cancelled", job=job, pool_loss_job=max(lost))
         raise WorkerLoss("Verified worker loss. Resume against the same custody record")
+    else:
+        for job in sorted(missing):
+            ledger.append("failure", job=job, reason="UnverifiedCancellation")
+    if ledger.faults:
+        raise RuntimeError("Policy or integrity failure. Attempt on hold")
 
 
 def dispatch(permission, ledger, days, jobs):
@@ -135,9 +139,7 @@ def dispatch(permission, ledger, days, jobs):
                 try:
                     future = pool.submit(_worker, job)
                 except Exception as exc:
-                    future = Future()
-                    future.set_exception(exc)
-                    active[future] = job
+                    ledger.append("failure", job=job, reason=type(exc).__name__)
                     break
                 active[future] = job
             _drain(ledger, days, active)
@@ -163,7 +165,7 @@ def reduce_and_verify(permission, rows, manifest=None):
     mini = mode == "dry_run"
     m = manifest if manifest is not None else reconcile(permission, rows, days, mini)
     report = reducer.analyze(rows, days, cells, mini)
-    report.update(units=UNITS, days=list(days), contract_sha256=PIN,
+    report.update(units=dict(UNITS), days=list(days), contract_sha256=PIN,
                   manifest_sha256=gate.state(permission, (mode,))[3],
                   records_sha256=digest([digest(rows[k]) for k in sorted(rows)]))
     if mini:
@@ -208,29 +210,58 @@ def _execute(permission, ledger, days, jobs):
         raise RuntimeError("Terminal execution failure. HOLD") from None
 
 
+def _finish_disclosure(ledger):
+    """Resume on either side of the rename, using only the authenticated staged bytes."""
+    require(ledger.staged and not ledger.disclosed, "no staged disclosure")
+    ledger.verify(full=True)
+    location = ledger.path.parent
+    stage, published = location/".disclosure_stage", location/"disclosure"
+    require(os.path.lexists(stage) != os.path.lexists(published), "missing or ambiguous disclosure")
+    directory = stage if os.path.lexists(stage) else published
+    require(not directory.is_symlink() and directory.is_dir()
+            and {p.name for p in directory.iterdir()} == {"report.json", "report.md"},
+            "invalid disclosure directory")
+    for name, field in (("report.json", "report_sha256"), ("report.md", "markdown_sha256")):
+        path = directory/name
+        require(path.lstat().st_nlink == 1 and file_sha(path) == ledger.staged[field],
+                "staged disclosure changed")
+    if directory == stage:
+        os.rename(stage, published)
+    sync_directory(location)
+    ledger.append("disclosure", **ledger.staged)
+    ledger.verify()
+
+
 def _publish(ledger, result, text):
     from hashlib import sha256
     location = ledger.path.parent
-    require(not os.path.lexists(location/"disclosure"), "already disclosed")
-    with TemporaryDirectory(dir=location) as temp:
-        stage = Path(temp)/"release"
-        stage.mkdir()
-        for name, content in (("report.json", canonical(result)), ("report.md", text)):
-            with (stage/name).open("xb") as out:
-                out.write(content)
-                out.flush()
-                os.fsync(out.fileno())
-        sync_directory(stage)
-        ledger.verify(full=True)
-        ledger.append("disclosure", report_sha256=digest(result), markdown_sha256=sha256(text).hexdigest())
-        ledger.verify()
-        os.rename(stage, location/"disclosure")
-        sync_directory(location)
+    require(not ledger.staged and not os.path.lexists(location/"disclosure"), "already disclosed")
+    ledger.verify(full=True)
+    stage = location/".disclosure_stage"
+    stage.mkdir(mode=0o700)
+    for name, content in (("report.json", canonical(result)), ("report.md", text)):
+        with (stage/name).open("xb") as out:
+            out.write(content)
+            out.flush()
+            os.fsync(out.fileno())
+    sync_directory(stage)
+    sync_directory(location)
+    ledger.append("disclosure_staged", report_sha256=digest(result), markdown_sha256=sha256(text).hexdigest())
+    _finish_disclosure(ledger)
 
 
 def _report(permission, ledger, days):
-    from .render import terminal_failure
     require(not ledger.disclosed and (ledger.closed or ledger.faults), "no interim reporting")
+    if ledger.staged:
+        _finish_disclosure(ledger)
+    else:
+        _prepare_disclosure(permission, ledger, days)
+    if ledger.faults:
+        raise RuntimeError("HOLD / TERMINAL_FAILURE. Integrity disclosure recorded") from None
+
+
+def _prepare_disclosure(permission, ledger, days):
+    from .render import terminal_failure
     if not ledger.faults:
         phase = "reconciliation_fault"
         try:
@@ -242,8 +273,6 @@ def _report(permission, ledger, days):
     if ledger.faults:
         result, text = terminal_failure(ledger)
     _publish(ledger, result, text)
-    if ledger.faults:
-        raise RuntimeError("HOLD / TERMINAL_FAILURE. Integrity disclosure recorded") from None
 
 
 def sealed(permission):

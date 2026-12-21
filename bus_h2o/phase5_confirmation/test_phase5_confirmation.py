@@ -421,7 +421,8 @@ def test_worker_reordering_and_crash(permission):
     assert hashes[0] == hashes[1]
 
 
-def test_mixed_failure_both_completion_orders(permission):
+def test_mixed_failure_both_completion_orders(permission, monkeypatch):
+    monkeypatch.setattr(runner, "as_completed", iter)
     jobs = [(DRY[0], STRESS[0], arm, None) for arm in (M0, O4)] + [
         (DRY[1], STRESS[0], M0, None), (DRY[1], STRESS[0], O4, None)]
     states = []
@@ -436,15 +437,17 @@ def test_mixed_failure_both_completion_orders(permission):
                     future.set_exception(BrokenProcessPool() if i == 0 else ValueError("policy"))
                     active[future] = jobs[i]
                 done, missing = Future(), Future()
-                done.set_result([_row(key) for key in runner.bundle(jobs[2], DRY)])
+                done.set_result(("ok", [_row(key) for key in runner.bundle(jobs[2], DRY)]))
                 missing.cancel()
                 active.update({done: jobs[2], missing: jobs[3]})
-                with pytest.raises(ValueError, match="policy"):
+                with pytest.raises(RuntimeError, match="Policy"):
                     runner._drain(log, DRY, active)
             with Ledger(permission, path) as log:
-                assert len(log.infrastructure) == len(log.faults) == 1
+                assert not log.infrastructure and len(log.faults) == 1
                 assert log.faults[0]["reason"] == "ValueError" and not log.retry_allowed
                 assert log.done == {jobs[2]} and len(log.rows) == 2 and not log.pending
+                assert [strict(line)["event"] for line in path.read_bytes().splitlines()[-2:]] == [
+                    "unresolved", "unresolved"]
                 with pytest.raises(ValueError, match="consumed"):
                     log.recover()
                 states.append((log.head, log.faults, log.infrastructure, log.retry_allowed))
@@ -469,7 +472,11 @@ def test_unresolved_requires_independent_loss(permission, verified):
                 runner._drain(log, DRY, active)
         with Ledger(permission, path) as log:
             assert log.retry_allowed is verified
-            assert len(log.infrastructure if verified else log.faults) == 2
+            if verified:
+                assert len(log.infrastructure) == 1 and not log.faults and not log.pending
+                assert strict(path.read_bytes().splitlines()[-1])["event"] == "cancelled"
+            else:
+                assert len(log.faults) == 2 and not log.infrastructure
 
 
 def test_unknown_interruption_is_terminal(permission):
@@ -524,13 +531,22 @@ def algebraic():
     return days, rows, m
 
 
-def test_full_synthetic_census_and_unsafe_fit():
+@pytest.fixture(scope="module")
+def synthetic_confirmation():
     days, rows, m = algebraic()
+    report = reducer.analyze(rows, days, CELLS)
+    report.update(days=list(days), units=dict(engines.UNITS), contract_sha256=PIN,
+                  manifest_sha256=gate.MANIFEST_PIN,
+                  records_sha256=digest([digest(rows[k]) for k in sorted(rows)]))
+    audit_p5.verify(rows, days, False, m, report)
+    return days, rows, m, report
+
+
+def test_full_synthetic_census_and_unsafe_fit(synthetic_confirmation):
+    days, rows, m, report = synthetic_confirmation
     assert rows.keys() == {key for d in days for c in CELLS for a, s in gate.FITS
                            for key in runner.bundle((d, c, a, s), days[:10])}
-    report = reducer.analyze(rows, days, CELLS)
-    audit_p5.verify(rows, days, False, m, report)
-    assert report["scalar_checks"] == 4928 and report["deployment_veto"]
+    assert report["scalar_checks"] == 4928 and report["safety"]["overall_veto"] and report["deployment_veto"]
     assert report["safety"]["54"]["veto"] and not report["safety"]["portfolio"]["veto"]
     assert report["primary"][0]["formal"]
     assert report["point_passes"] == len(SEEDS)-len(report["failures"])
@@ -553,20 +569,86 @@ def test_full_synthetic_census_and_unsafe_fit():
     bad[first] = dict(bad[first], core=dict(bad[first]["core"], completed=0))
     with pytest.raises(ValueError):
         audit_p5.reconcile(bad, days, False, m)
-    audit_p5.check_markdown(report, markdown(report))
+    rendered = markdown(report)
+    assert b"Deployment status **VETO**" in rendered and b"| 54 | [" in rendered
+    audit_p5.check_markdown(report, rendered)
     native = next(k for k in rows if k[5] == "native")
-    rows[native]["visits"] -= 1
+    bad = dict(rows)
+    bad[native] = dict(rows[native], visits=rows[native]["visits"]-1)
     with pytest.raises(audit_p5.AuditMismatch) as mismatch:
-        audit_p5.reconcile(rows, days, False, m)
+        audit_p5.reconcile(bad, days, False, m)
     metadata = audit_p5.fault_metadata(mismatch.value)
     assert metadata["logical_key"] == native
     assert metadata["expected_sha256"] != metadata["actual_sha256"]
-    rows[native]["visits"] += 1
-    rows.pop(("genuine", 1, CELLS[0], B0, 50, "fast", None))
+    bad.pop(first)
     with pytest.raises(ValueError, match="incomplete"):
-        audit_p5.reconcile(rows, days, False, m)
+        audit_p5.reconcile(bad, days, False, m)
     with pytest.raises(ValueError):
         audit_p5.compare(10000000., 10000000.000001)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("mode", "development"), ("days", []), ("days", list(range(100, 0, -1))), ("units", {}),
+    ("contract_sha256", "a"*64), ("manifest_sha256", "b"*64), ("records_sha256", "c"*64),
+    ("runtime_sha256", PIN), ("extra", True), ("units", None),
+])
+def test_synthetic_publication_metadata(synthetic_confirmation, field, value):
+    days, rows, m, report = synthetic_confirmation
+    bad = dict(report)
+    if value is None:
+        del bad[field]
+    else:
+        bad[field] = value
+    with pytest.raises(ValueError):
+        audit_p5.verify(rows, days, False, m, bad)
+    with pytest.raises(ValueError):
+        audit_p5.check_markdown(bad, markdown(report))
+    # Even regenerated bytes must remain bound to the independently verified JSON.
+    with pytest.raises(ValueError):
+        audit_p5.check_markdown(bad, markdown(bad))
+
+
+def test_synthetic_mandatory_publication_sections(synthetic_confirmation, monkeypatch):
+    from . import render
+    _, _, _, report = synthetic_confirmation
+    content = markdown(report)
+    lines = content.splitlines(keepends=True)
+    missing = [b"## Ordered core tests", b"Deployment status ", b"| 54 | [",
+               *(f"| {test} |".encode() for test in audit_p5.CORE_TESTS)]
+    corrupt = [content.replace(next(line for line in lines if line.startswith(prefix)), b"", 1)
+               for prefix in missing]
+    corrupt.append(content.replace(b"**VETO**", b"**CLEAR**"))
+    corrupt.append(content.replace(b"| VETO |", b"| CLEAR |"))
+    for bad in corrupt:
+        assert bad != content
+        # Equality against a defective renderer alone would pass each of these cases.
+        monkeypatch.setattr(render, "markdown", lambda _: bad)
+        with pytest.raises(ValueError):
+            audit_p5.check_markdown(report, bad)
+
+
+def test_synthetic_contract_episode_projection(monkeypatch):
+    row = dict(core=dict(entrants=4, W=15, V=27, completed=2, waiting=1, onboard=1, denials=2),
+               bg=dict(entrants=3, W=10, V=31, completed=2, waiting=0, onboard=1, denials=5),
+               bus_seconds=1234, peak_fleet=3,
+               failures=dict(warnings=1, teleports=2, missed_alightings=1, premature_departures=3))
+    evidence = canonical(row)
+    projected = engines.contract_episode_view(row)
+    assert list(projected) == contract()["output_schema"]["fields"]
+    assert projected == dict(N_core=4, N_bg=3, W_core=15, W_bg=10, V_core=27, V_bg=31,
+                             completed_core=2, completed_bg=2, Y_core=57/4, Y_bg=51/3, Y_all=108/7,
+                             R_core=2/4, R_bg=2/3, denials_core=2, denials_bg=5, bus_hours=1234/3600,
+                             peak_active=3, unserved_core=2, unserved_bg=1, service_failures=7)
+    audit_p5._check_episode_view(row)
+    assert canonical(row) == evidence
+    cases = [dict(projected, unknown=0), dict(projected, N_core=4.0)]
+    for key, value in projected.items():
+        drift = 1 if type(value) is int else 1e-12
+        cases.append(dict(projected, **{key: value+drift}))
+    for bad in cases:
+        monkeypatch.setattr(engines, "contract_episode_view", lambda _: bad)
+        with pytest.raises(ValueError, match="projection"):
+            audit_p5._check_episode_view(row)
 
 
 def test_permitted_fast_native_and_rendering(permission):

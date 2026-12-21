@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
+import math
 from random import Random
 from tempfile import TemporaryDirectory
 from typing import Optional
@@ -154,6 +155,7 @@ class History(_DonorTracker):
                 and self.origin == b.dispatch_phase
                 and _layout(source.permission, self._tape, cell, day) == (b.roster_digest, b.dispatch_phase)
                 and source.manifest_digest == b.donor_manifest_digest, "donor provenance")
+        return self.fingerprint()
 
     def match(self, job, tracker, recipient):
         self._reader = None
@@ -168,22 +170,45 @@ class History(_DonorTracker):
                 and replace(self.config, seed=own.day) == tracker.config
                 and _layout(own.permission, recipient, own.cell, own.day) == (b.roster_digest, b.dispatch_phase)
                 and recipient.sha256 == own.manifest_digest == b.recipient_manifest_digest
-                and self._tape.sha256 == b.donor_manifest_digest
-                and _recorded[self] == self.fingerprint(), "unmatched placebo")
+                and self._tape.sha256 == b.donor_manifest_digest, "unmatched placebo")
         self._reader = tracker
 
     def __call__(self, obs, tracker):
-        require(tracker is self._reader and tracker.origin == self.origin
-                and tracker.config.seed == self.binding.donor_day - 900,
+        require(self in _recorded and tracker is self._reader and tracker.origin == self.origin
+                and tracker.config.seed == self.binding.donor_day - 900 and _clock(obs["time"]),
                 "nonzero offset")
+        # The inherited bisect reader consults mutable tables even after matching.
+        self.fingerprint()
         return super().__call__(obs, tracker)
 
     def fingerprint(self):
-        return digest(dict(binding=asdict(self.binding),
-                           events={k: [(None if i == 0 else t, key, self.snapshots[key][slot])
-                                       for i, (t, key, slot) in enumerate(v)]
-                                   for k, v in self.timeline.items()},
-                           departures=sorted(self.departures.items())))
+        require(self.timeline.keys() == {t.bus_id for t in self._tape.trips}, "donor roster")
+        events = {}
+        for bus, timeline in self.timeline.items():
+            require(timeline and all(type(event) is tuple and len(event) == 3 for event in timeline),
+                    "invalid donor timeline")
+            require(type(timeline[0][0]) is float and timeline[0][0] == -math.inf, "donor sentinel")
+            previous = -math.inf
+            for i, (t, key, slot) in enumerate(timeline):
+                if i:
+                    require(_clock(t) and t >= previous, "donor chronology")
+                previous = t
+                require(type(key) is tuple and key in self.snapshots
+                        and type(slot) is int and 0 <= slot < len(self.snapshots[key]),
+                        "donor snapshot index")
+            events[bus] = [("-inf", *timeline[0][1:]), *timeline[1:]]
+        for times in self.departures.values():
+            require(all(_clock(t) for t in times) and times == sorted(times), "donor departures")
+        # Include indices and complete tables, even entries not selected by a reader.
+        # JSON object keys stringify integers, so enforce the native ETA index type.
+        require(all(type(eta) is dict and all(type(j) is int for j in eta)
+                    for entries in self.snapshots.values() for eta, _, _, _ in entries),
+                "donor snapshot")
+        current = digest(dict(binding=asdict(self.binding), events=events,
+                              snapshots=sorted(self.snapshots.items()),
+                              departures=sorted(self.departures.items())))
+        require(self not in _recorded or current == _recorded[self], "changed donor history")
+        return current
 
 
 @lru_cache(maxsize=1)
@@ -282,7 +307,7 @@ def _check_visits(tape, result):
 _SERVICE = ("teleports", "missed_alightings", "warnings", "premature_departures")
 
 
-def _passenger_census(tape, result, *, sparse):
+def _passenger_census(tape, result, *, sparse, visits):
     ids = {p.pid for p in tape.passengers}
     boards, exits, denied = result["passenger_ledger"]
     carriers = result["passenger_carrier"]
@@ -307,13 +332,21 @@ def _passenger_census(tape, result, *, sparse):
             and len(boarded - completed) == result["onboard_combined"]
             and all(type(n) is int and n >= int(sparse) for n in denied.values())
             and sum(denied.values()) == result["denials_combined"], "passenger cardinality")
+    # Both frozen engines require complete service drain before returning.
+    require(boarded == completed, "passenger onboard after service drain")
     lines = {t.bus_id: t.line for t in tape.trips}
+    stops = {(bus, v["stop_id"]): v for (bus, _), v in visits.items()}
+    require(len(stops) == len(visits), "ambiguous stop visit")
     for p in tape.passengers:
         if p.pid in boarded:
-            b = boards[p.pid]
-            e = exits[p.pid] if p.pid in completed else 14400
-            require(lines.get(carriers[p.pid]) in p.eligible_lines and _clock(b) and _clock(e)
+            bus, b, e = carriers[p.pid], boards[p.pid], exits[p.pid]
+            require(lines.get(bus) in p.eligible_lines and _clock(b) and _clock(e)
                     and p.depart_time <= b <= e, "passenger carrier or clock")
+            origin, dest = stops.get((bus, p.origin_stop)), stops.get((bus, p.dest_stop))
+            require(origin is not None and dest is not None and origin["stop_index"] < dest["stop_index"]
+                    and origin["arrival_time"] <= b <= origin["departure_time"]
+                    and dest["arrival_time"] <= e <= dest["departure_time"],
+                    "passenger outside carrier service window")
     return ids
 
 
@@ -322,7 +355,7 @@ def _handoff(tape, result):
     _counts(result, _SERVICE[:-1])
     require("premature_departures" not in result, "unexpected departure counter")
     visits = _check_visits(tape, result)
-    ids = _passenger_census(tape, result, sparse=True)
+    ids = _passenger_census(tape, result, sparse=True, visits=visits)
     premature = _premature(visits)
     require(not premature and not any(result[k] for k in _SERVICE[:-1]), "unclean service")
     boards, exits, denied = result["passenger_ledger"]
@@ -336,7 +369,7 @@ def evidence(tape, result):
     """Rebuild passenger accounts from individual clocks. Include unserved passengers."""
     _counts(result, _SERVICE)
     visits = _check_visits(tape, result)
-    _passenger_census(tape, result, sparse=False)
+    _passenger_census(tape, result, sparse=False, visits=visits)
     failures = {k: result[k] for k in _SERVICE}
     require(not any(failures.values()) and failures["premature_departures"] == _premature(visits)
             and result["manifest_sha256"] == tape.sha256, "unclean handoff")
@@ -378,6 +411,22 @@ def evidence(tape, result):
                 visits_sha256=digest(trace), passengers_sha256=digest(people))
 
 
+def contract_episode_view(row):
+    """Project integer ledger evidence into the registered episode field order."""
+    core, bg = row["core"], row["bg"]
+    n, m = core["entrants"], bg["entrants"]
+    s_core, s_bg = 2 * core["W"] + core["V"], 2 * bg["W"] + bg["V"]
+    return dict(N_core=n, N_bg=m, W_core=core["W"], W_bg=bg["W"], V_core=core["V"], V_bg=bg["V"],
+                completed_core=core["completed"], completed_bg=bg["completed"],
+                Y_core=s_core / n, Y_bg=s_bg / m, Y_all=(s_core + s_bg) / (n + m),
+                R_core=core["completed"] / n, R_bg=bg["completed"] / m,
+                denials_core=core["denials"], denials_bg=bg["denials"],
+                bus_hours=row["bus_seconds"] / 3600, peak_active=row["peak_fleet"],
+                unserved_core=core["waiting"] + core["onboard"],
+                unserved_bg=bg["waiting"] + bg["onboard"],
+                service_failures=sum(row["failures"].values()))
+
+
 def _fast(permission, job, tape, history=None, donor=None):
     check_job(permission, job)
     source = _source(tape, "recipient" if history is None else "donor")
@@ -399,8 +448,7 @@ def _fast(permission, job, tape, history=None, donor=None):
     record = evidence(tape, _handoff(tape, result))
     require(record["manifest_sha256"] == source.manifest_digest, "substituted manifest")
     if history is not None:
-        history._check(job)
-        _recorded[history] = history.fingerprint()
+        _recorded[history] = history._check(job)
     return record
 
 

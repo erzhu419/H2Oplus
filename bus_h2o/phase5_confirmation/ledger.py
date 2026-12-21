@@ -79,7 +79,8 @@ class CustodyStore:
                 require(hmac.compare_digest(mac, self._mac(record))
                         and all(record[k] == v for k, v in self.identity.items()), "custody binding")
                 require(record["status"] == "ACTIVE" if self.mode == "execute" else
-                        record["status"] in ("COMPLETE", "TERMINAL_FAILURE"), "consumed attempt")
+                        record["status"] in ("COMPLETE", "TERMINAL_FAILURE", "DISCLOSURE_STAGED"),
+                        "consumed attempt")
             return self
         except BaseException:
             os.close(self.fd)
@@ -92,11 +93,13 @@ class CustodyStore:
         return hmac.digest(self.key, canonical(["phase5-custody", record]), "sha256").hex()
 
     def snapshot(self, ledger):
-        status = ("DISCLOSED" if ledger.disclosed else "TERMINAL_FAILURE" if ledger.faults else
-                  "COMPLETE" if ledger.closed else "ACTIVE")
+        status = ("DISCLOSED" if ledger.disclosed else "DISCLOSURE_STAGED" if ledger.staged else
+                  "TERMINAL_FAILURE" if ledger.faults else "COMPLETE" if ledger.closed else "ACTIVE")
         record = dict(self.identity, ledger_head_sha256=ledger.head, ledger_seq=ledger.sequence,
                       terminal_fault_count=len(ledger.faults), terminal_faults=ledger.terminal_faults,
                       retry_allowed=ledger.retry_allowed, status=status)
+        if ledger.staged:
+            record.update(ledger.staged)
         _digests(record)
         return dict(record, mac=self._mac(record))
 
@@ -161,11 +164,12 @@ class Ledger:
         self.rows, self.pending, self.done, self.faults = {}, {}, set(), []
         self.infrastructure = []
         self.closed = self.disclosed = False
+        self.staged = None
         self.sequence = 0
 
     @property
     def retry_allowed(self):
-        return not (self.closed or self.faults or self.disclosed)
+        return not (self.closed or self.faults or self.staged or self.disclosed)
 
     @property
     def terminal_faults(self):
@@ -247,10 +251,16 @@ class Ledger:
         if event == "consume":
             require(self.custody and not self.sequence, "duplicate run ID")
             return
-        if event == "disclosure":
-            require(self.closed or self.faults, "no interim reporting")
+        if self.staged is not None:
+            require(record == dict(self.staged, event="disclosure"), "staged disclosure mismatch")
             self.disclosed = True
             return
+        if event == "disclosure_staged":
+            require((self.closed or self.faults) and self.mode == "report", "no interim reporting")
+            require(set(record) == {"event", "report_sha256", "markdown_sha256"}, "disclosure digests")
+            self.staged = {k: record[k] for k in ("report_sha256", "markdown_sha256")}
+            return
+        require(event != "disclosure", "missing staged disclosure")
         if event in ("reconciliation_fault", "analysis_fault"):
             require(not self.faults and (event != "analysis_fault" or self.closed), "invalid terminal fault")
             self.faults.append(record)
@@ -279,14 +289,19 @@ class Ledger:
             self.rows.update(block)
             self.done.add(job)
         else:
-            require(event in ("infrastructure", "failure", "unresolved") and job in self.pending,
+            require(event in ("infrastructure", "failure", "unresolved", "cancelled") and job in self.pending,
                     "invalid attempt")
             if event == "failure":
                 self.faults.append(record)
             elif event == "infrastructure":
-                require(record["reason"] in ("BrokenProcessPool", "coordinator_terminated"),
+                require(not self.faults and record["reason"] in ("BrokenProcessPool", "coordinator_terminated"),
                         "unverified infrastructure loss")
                 self.infrastructure.append(record)
+            elif event == "cancelled":
+                require(not self.faults and self.infrastructure
+                        and self.infrastructure[-1]["reason"] == "BrokenProcessPool"
+                        and assignment(record["pool_loss_job"]) == assignment(self.infrastructure[-1]["job"]),
+                        "unverified cancellation")
             else:
                 require(self.faults, "unexplained missing outcome")
         del self.pending[job]
@@ -294,9 +309,10 @@ class Ledger:
     def append(self, event, **fields):
         require(not self.readonly and not self.stream.closed, "read-only ledger")
         if self.mode == "report":
-            require(event in ("reconciliation_fault", "analysis_fault", "disclosure"), "report scope")
+            require(event in ("reconciliation_fault", "analysis_fault", "disclosure_staged", "disclosure"),
+                    "report scope")
         elif self.mode == "execute":
-            require(event not in ("disclosure", "analysis_fault"), "execution scope")
+            require(event not in ("disclosure_staged", "disclosure", "analysis_fault"), "execution scope")
         if event == "start":
             fields["coordinator"] = _process(os.getpid())
         data = dict(fields, event=event)

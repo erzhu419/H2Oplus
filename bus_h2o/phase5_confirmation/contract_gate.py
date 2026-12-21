@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 from weakref import WeakKeyDictionary
 
 from .attestation import EXECUTION_ANNEX_PIN, RECEIPT
-from .provenance import (ART, B0, B1, DIAG, MANIFEST, MANIFEST_PIN, PACKAGE, PIN, ROOT, SEEDS,
+from .provenance import (ART, B0, B1, DIAG, MANIFEST, MANIFEST_PIN, PACKAGE, PIN,
+                         REQUIRED_DISPATCH, ROOT, SEEDS,
                          canonical, contract, digest, file_sha, is_sha256, require, sources, strict)
 
 M0, M1, O4 = "L0_MPC_p4", "L_MPC_p4", "one_move_MPC_p4"
@@ -124,7 +125,11 @@ def _admit(mode):
     key = check_release(release, c) if sealed else None
     from .attestation import preparation, verify
     signed = verify(RECEIPT)
-    require(canonical(signed) == canonical(preparation()), "preparation binding")
+    binaries = signed["runtime"]["binaries"]
+    require(REQUIRED_DISPATCH <= {Path(name).name for name in binaries}
+            and all(is_sha256(value) for value in binaries.values())
+            and signed["runtime_sha256"] == digest(signed["runtime"])
+            and canonical(signed) == canonical(preparation()), "preparation binding")
     if sealed:
         from .render import markdown
         dry = verify(DRY_RESULT)

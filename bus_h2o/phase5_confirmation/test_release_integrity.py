@@ -1,12 +1,18 @@
 """Exercise release checks and custody with artificial records in isolated fixture directories."""
 
+from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import nullcontext
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
 
-from . import audit_p5, contract_gate as gate, reducer, runner
+from . import audit_p5, contract_gate as gate, engines, reducer, runner, train_prospective
 from .ledger import Ledger
 from .provenance import ART, MANIFEST_PIN, PIN, canonical, digest, file_sha, strict
 
@@ -207,21 +213,239 @@ def test_terminal_persistence_and_single_sanitized_disclosure(sandbox, developme
         assert terminal["status"] == "DISCLOSED" and terminal["terminal_fault_count"] == 1
         assert not terminal["retry_allowed"] and terminal["terminal_faults"][0]["event"] == phase
     records = [strict(line) for line in sandbox.path.read_bytes().splitlines()]
-    assert [r["event"] for r in records[-2:]] == [phase, "disclosure"]
+    assert [r["event"] for r in records[-3:]] == [phase, "disclosure_staged", "disclosure"]
     directory = sandbox.path.parent/"disclosure"
     report = strict((directory/"report.json").read_bytes())
     assert report["status"] == "HOLD" and report["outcome"] == "TERMINAL_FAILURE"
     assert report["deployment_veto"] and not report["formal"] and not report["retry_allowed"]
-    assert report["integrity"]["ledger_head_sha256"] == records[-2]["mac"]
+    assert report["integrity"]["ledger_head_sha256"] == records[-3]["mac"]
     assert terminal["terminal_faults"] == report["faults"]
     assert report["faults"] == [dict(event=phase, reason="AuditMismatch", logical_key=strict(canonical(key)),
                                      expected_sha256=expected, actual_sha256=actual)]
     for ext, field in (("json", "report_sha256"), ("md", "markdown_sha256")):
         path = directory/("report."+ext)
         content = path.read_text()
-        assert records[-1][field] == file_sha(path)
+        assert records[-1][field] == records[-2][field] == terminal[field] == file_sha(path)
         assert phase in content and expected in content and actual in content
         assert not any(word in content for word in ("0.01234567", "welfare", "primary", "p=", "mean", "Y_core"))
     with pytest.raises(ValueError, match="consumed attempt"):
         with sandbox.open():
             pass
+
+
+class BadArgsError(Exception):
+    def __init__(self, a, b):
+        super().__init__(f"{a}:{b}")
+
+
+def _jobs():
+    return [(d, cell, gate.M0, None) for d in gate.DRY for cell in gate.STRESS]
+
+
+def _success(job):
+    return [dict(key=k, manifest_sha256=PIN, passengers_sha256=PIN, visits_sha256=PIN,
+                 history_sha256=None, checkpoint_sha256=None) for k in runner.bundle(job, gate.DRY)]
+
+
+@pytest.mark.parametrize("exc", [BadArgsError(1, 2), SystemExit(2), BrokenProcessPool(), KeyboardInterrupt()])
+def test_real_worker_exception_is_terminal(sandbox, development, monkeypatch, exc):
+    good, bad = _jobs()[:2]
+
+    def episode(permission, job):
+        if job == bad:
+            raise exc
+        return _success(job)
+
+    monkeypatch.setattr(engines, "episode", episode)
+    with sandbox.open() as log:
+        with pytest.raises(RuntimeError, match="Policy"):
+            runner.dispatch(development, log, gate.DRY, [good, bad])
+        assert log.done == {good} and len(log.rows) == 2
+        assert not log.pending and not log.infrastructure and not log.retry_allowed
+        assert log.faults == [dict(job=bad, event="failure", reason=type(exc).__name__)]
+        log.verify(full=True)
+    record = strict(sandbox.custody.read_bytes())
+    assert record["status"] == "TERMINAL_FAILURE" and record["retry_allowed"] is False
+    assert record["terminal_faults"][0]["reason"] == type(exc).__name__
+    with pytest.raises(ValueError, match="consumed attempt"):
+        with sandbox.open():
+            pass
+
+
+def test_real_abrupt_worker_exit_is_retryable(sandbox, development, monkeypatch):
+    parent = os.getpid()
+
+    def crash(permission, job):
+        assert os.getpid() != parent
+        os._exit(17)
+
+    monkeypatch.setattr(engines, "episode", crash)
+    with sandbox.open() as log:
+        with pytest.raises(runner.WorkerLoss):
+            runner.dispatch(development, log, gate.DRY, _jobs()[:1])
+    with sandbox.open() as log:
+        assert log.retry_allowed and not log.faults and not log.pending
+        assert [e["reason"] for e in log.infrastructure] == ["BrokenProcessPool"]
+
+
+def test_interrupt_mid_drain_preserves_resolved_outcomes(sandbox, monkeypatch):
+    good, bad, slow = _jobs()[:3]
+    done, failed, running = Future(), Future(), Future()
+    done.set_result(("ok", _success(good)))
+    failed.set_result(("fail", "BadArgsError"))
+    running.set_running_or_notify_cancel()
+    active = {done: good, failed: bad, running: slow}
+    with sandbox.open() as log:
+        for job in active.values():
+            log.append("start", job=job)
+
+        def arrivals(futures):
+            assert set(futures) == set(active)
+            yield done
+            log.verify(full=True)
+            assert log.done == {good} and len(log.rows) == 2
+            assert strict(sandbox.path.read_bytes().splitlines()[-1])["event"] == "result"
+            assert strict(sandbox.custody.read_bytes())["ledger_head_sha256"] == log.head
+            yield failed
+            log.verify(full=True)
+            assert log.done == {good} and set(log.pending) == {slow} and running.running()
+            assert len(log.faults) == 1 and not log.retry_allowed and not log.infrastructure
+            record = strict(sandbox.custody.read_bytes())
+            assert record["status"] == "TERMINAL_FAILURE" and record["retry_allowed"] is False
+            assert record["ledger_head_sha256"] == log.head
+            assert record["terminal_faults"] == [dict(event="failure", reason="BadArgsError",
+                                                      job=strict(canonical(bad)))]
+            assert strict(sandbox.path.read_bytes().splitlines()[-1])["event"] == "failure"
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(runner, "as_completed", arrivals)
+        with pytest.raises(KeyboardInterrupt):
+            runner._drain(log, gate.DRY, active)
+    with pytest.raises(ValueError, match="consumed attempt"):
+        with sandbox.open():
+            pass
+    sandbox.mode = "report"
+    with sandbox.open() as replay:
+        assert replay.done == {good} and len(replay.rows) == 2 and len(replay.faults) == 1
+        with pytest.raises(ValueError, match="consumed attempt"):
+            replay.recover()
+        assert not replay.infrastructure and not replay.retry_allowed
+
+
+@pytest.mark.parametrize("payload", [None, ("ok", []), ("ok", {}), ("fail", ValueError()), ("other", "x")])
+def test_malformed_outcome_and_pool_loss_are_terminal(sandbox, payload):
+    bad, lost = _jobs()[:2]
+    first, second = Future(), Future()
+    first.set_result(payload)
+    second.set_exception(BrokenProcessPool())
+    with sandbox.open() as log:
+        for job in (bad, lost):
+            log.append("start", job=job)
+        with pytest.raises(RuntimeError, match="Policy"):
+            runner._drain(log, gate.DRY, {first: bad, second: lost})
+        assert not log.retry_allowed and len(log.faults) == 1 and not log.infrastructure
+        assert not log.pending and log.faults[0]["job"] == bad
+        assert strict(sandbox.path.read_bytes().splitlines()[-1])["event"] == "unresolved"
+
+
+def test_submit_failure_recorded_before_draining_existing_futures(sandbox, development, monkeypatch):
+    lost, bad = _jobs()[:2]
+    pending = Future()
+
+    def submit(fn, job):
+        if job == bad:
+            raise BrokenProcessPool()
+        return pending
+
+    def arrivals(active):
+        assert active == {pending: lost}
+        assert strict(sandbox.custody.read_bytes())["status"] == "TERMINAL_FAILURE"
+        pending.set_exception(BrokenProcessPool())
+        yield pending
+
+    monkeypatch.setattr(runner, "as_completed", arrivals)
+    monkeypatch.setattr(runner, "ProcessPoolExecutor",
+                        lambda **kw: nullcontext(SimpleNamespace(submit=submit)))
+    with sandbox.open() as log:
+        with pytest.raises(RuntimeError, match="Policy"):
+            runner.dispatch(development, log, gate.DRY, [lost, bad])
+        assert not log.retry_allowed and not log.infrastructure and not log.pending
+        assert log.faults == [dict(event="failure", job=bad, reason="BrokenProcessPool")]
+
+
+@pytest.mark.parametrize("after_rename", [False, True])
+def test_report_recovers_exact_staged_bytes_once(sandbox, development, monkeypatch, after_rename):
+    with sandbox.open() as log:
+        log.append("complete")
+    sandbox.mode = "report"
+    stage = sandbox.path.parent/".disclosure_stage"
+    published = sandbox.path.parent/"disclosure"
+    result, text = dict(fixture=[1, 2.5]), b"# Fixture\n"
+    expected = {"report.json": canonical(result), "report.md": text}
+    rename = os.rename
+
+    def interrupt(source, destination):
+        assert source == stage and destination == published
+        if after_rename:
+            rename(source, destination)
+        raise OSError("interrupted rename")
+
+    monkeypatch.setattr(runner, "reconcile", lambda *a: {})
+    monkeypatch.setattr(runner, "reduce_and_verify", lambda *a: (result, text))
+    with sandbox.open() as log:
+        with monkeypatch.context() as guard:
+            guard.setattr(os, "rename", interrupt)
+            with pytest.raises(OSError, match="interrupted rename"):
+                runner._report(development, log, gate.DRY)
+        record = strict(sandbox.custody.read_bytes())
+        assert record["status"] == "DISCLOSURE_STAGED" and record["ledger_head_sha256"] == log.head
+        assert log.staged and not log.disclosed and not log.retry_allowed
+        assert strict(sandbox.path.read_bytes().splitlines()[-1])["event"] == "disclosure_staged"
+        with pytest.raises(ValueError, match="staged disclosure mismatch"):
+            log.append("disclosure", **dict(log.staged, report_sha256="0"*64))
+    directory = published if after_rename else stage
+    assert {p.name: p.read_bytes() for p in directory.iterdir()} == expected
+    assert stage.exists() != published.exists()
+
+    def forbid(*args):
+        pytest.fail("recovery must use the original bytes")
+
+    monkeypatch.setattr(runner, "_prepare_disclosure", forbid)
+    for name in expected:
+        (directory/name).write_bytes(expected[name] + b" ")
+        with sandbox.open() as log:
+            with pytest.raises(ValueError, match="staged disclosure changed"):
+                runner._report(development, log, gate.DRY)
+        assert strict(sandbox.custody.read_bytes()) == record
+        (directory/name).write_bytes(expected[name])
+    with sandbox.open() as log:
+        runner._report(development, log, gate.DRY)
+        assert log.disclosed and not log.retry_allowed
+        log.verify(full=True)
+    assert not stage.exists() and {p.name: p.read_bytes() for p in published.iterdir()} == expected
+    final = strict(sandbox.custody.read_bytes())
+    assert final["status"] == "DISCLOSED"
+    records = [strict(line) for line in sandbox.path.read_bytes().splitlines()]
+    assert [r["event"] for r in records] == ["consume", "complete", "disclosure_staged", "disclosure"]
+    for name, field in (("report.json", "report_sha256"), ("report.md", "markdown_sha256")):
+        assert records[-1][field] == records[-2][field] == record[field] == final[field] == file_sha(published/name)
+    with pytest.raises(ValueError, match="consumed attempt"):
+        with sandbox.open():
+            pass
+
+
+def test_freeze_and_cli_are_permanently_retired(monkeypatch):
+    def trap(*args, **kwargs):
+        pytest.fail("retired bootstrap reached storage or training")
+
+    with monkeypatch.context() as guard:
+        for target, names in ((Path, ("open", "stat", "mkdir", "chmod", "iterdir")),
+                              (os, ("open",)), (train_prospective.student, ("train",))):
+            for name in names:
+                guard.setattr(target, name, trap)
+        with pytest.raises(RuntimeError, match="permanently frozen") as error:
+            train_prospective.freeze()
+    assert "be95aa89" in str(error.value) and "re-running freeze is prohibited" in str(error.value)
+    for args in ([train_prospective.__file__], ["-m", "bus_h2o.phase5_confirmation.train_prospective", "train"]):
+        run = subprocess.run([sys.executable, "-B", *args], capture_output=True, text=True)
+        assert run.returncode != 0 and run.stderr.strip().endswith("RuntimeError: " + str(error.value))
