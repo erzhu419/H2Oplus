@@ -1,4 +1,4 @@
-"""Architecture A with stationary action differences and clock-aware state values."""
+"""Shared stationary action differences and clock-aware state values."""
 
 import numpy as np
 import torch
@@ -8,19 +8,21 @@ from .features import ACTOR_LOCAL, Encoder, LOCAL
 
 
 def mlp(inputs, width):
-    return nn.Sequential(nn.Linear(inputs, width), nn.ReLU(), nn.Linear(width, width), nn.ReLU())
+    return nn.Sequential(
+        nn.Linear(inputs, width), nn.LayerNorm(width), nn.SiLU(),
+        nn.Linear(width, width), nn.LayerNorm(width), nn.SiLU(),
+    )
 
 
 class ResidualQ(nn.Module):
     def __init__(self, use_quad_prior=True):
         super().__init__()
         self.use_quad_prior = use_quad_prior
+        self.reference_only = False
         self.vehicle = mlp(7, 32)
         self.trunk = mlp(ACTOR_LOCAL + 64, 64)
         self.mean = nn.Linear(64, 4)
         self.difference = nn.Sequential(mlp(64 + (9 if use_quad_prior else 8), 64), nn.Linear(64, 4))
-        nn.init.zeros_(self.difference[-1].weight)
-        nn.init.zeros_(self.difference[-1].bias)
         # Independent critic parameters keep value gradients out of the actor.
         # Keep the existing actor initialization and minibatch RNG stream.
         with torch.random.fork_rng(devices=[]):
@@ -36,13 +38,16 @@ class ResidualQ(nn.Module):
 
     def advantages(self, local, vehicles, valid, phi, ref):
         """Stationary, reference-centered scores in advantage units."""
+        if self.reference_only:
+            # A cold batch-zero checkpoint deploys the reference via the tie rule.
+            return local.new_zeros((len(local), phi.size(1), 4))
         # Double accumulation makes floating point permutation error negligible.
         embeds = self.vehicle(vehicles).double()
         total = (embeds * valid.unsqueeze(-1)).sum(1)
         eta = vehicles[:, :, 0].masked_fill(~valid, torch.inf)
         nearest = (valid & (eta == eta.amin(1, keepdim=True))).unsqueeze(-1)
         pooled = (embeds * nearest).sum(1) / nearest.sum(1).clamp_min(1)
-        h = self.trunk(torch.cat((local[:, :ACTOR_LOCAL], total.float(), pooled.float()), dim=1))
+        h = self.trunk(torch.cat((local, total.float(), pooled.float()), dim=1))
         if not self.use_quad_prior:
             phi = phi[:, :, :8]
         delta = self.difference(torch.cat((h[:, None, :].expand(-1, phi.size(1), -1), phi), dim=2))

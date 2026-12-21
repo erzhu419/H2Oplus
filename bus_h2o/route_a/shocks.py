@@ -4,6 +4,7 @@ from __future__ import annotations
 
 PULSE_SHIFTS = {"pulse_early": -600, "pulse_late": 600}
 SPEED_ONSETS = {"speed_drop_primary": 8400, "speed_drop_val": 10800}
+SPEED_ONSETS["speed_drop_validation"] = SPEED_ONSETS["speed_drop_val"]
 SHOCK_TYPES = ("none", *PULSE_SHIFTS, *SPEED_ONSETS)
 PULSE = (6900, 7500)
 SPEED_FACTOR = 0.70

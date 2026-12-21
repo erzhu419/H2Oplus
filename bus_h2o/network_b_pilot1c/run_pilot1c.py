@@ -1,4 +1,4 @@
-"""Run the locked Network B falsification screen, starting with training seed 42."""
+"""Train and freeze all three paradigms before opening either evaluation panel."""
 
 import argparse
 import hashlib
@@ -59,7 +59,10 @@ def main():
         fit = dict(prices=prices, archives=stats, training=[])
         for training in train_replicates(args.seeds, args.workers):
             fit["training"].append(training)
-            write_json(saved, fit)
+            write_json(ARTIFACTS / "trajectory_training.json", fit)
+        from .arch_b import train_branches
+        train_branches(fit["training"], args.workers)
+        write_json(saved, fit)
     from .evaluate import evaluate
     from .report import render
     report = dict(fit, trials=[], source_sha256=fingerprint(), torch=torch.__version__,

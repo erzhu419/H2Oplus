@@ -20,9 +20,9 @@ from .protocol import FRESH_PANEL_A, HIGHLIGHTS, make_tape
 
 
 PLANNERS = ("L0_MPC_matched", "L_MPC_matched", "one_move_MPC")
-LEARNED = ("BC_MPC_student", "RL0_hybrid", "RL1_hybrid")
+LEARNED = ("BC_MPC_student_L0", "BC_MPC_student", "RL0_hybrid", "RL1_hybrid",
+           "ArchB_L0", "ArchB_L1")
 ARMS = PLANNERS + LEARNED
-L0_STUDENT = ("BC_MPC_student_L0",)
 
 
 def _ledger(tape, clocks, carrier):
@@ -51,7 +51,8 @@ def _episode(job, policies, penalties):
     different_metrics = sorted(k for k in (fast.keys() & native.keys()) - {"log", "terminal_log"}
                                if fast[k] != native[k])
     return dict(
-        day=day, cell=cell, arm=arm, manifest_sha256=tape.sha256, version=native["version"],
+        day=day, cell=cell, arm=arm, forecast="link_one", manifest_sha256=tape.sha256,
+        version=native["version"],
         Y_core=native["Y_core"], delta_Y_core=native["Y_core"] - fast["Y_core"],
         fast={k: fast[k] for k in METRICS}, sumo={k: native[k] for k in METRICS},
         stop_visits=len(nv), passenger_ids_reconciled=native["passenger_ids_reconciled"],
@@ -64,7 +65,7 @@ def _episode(job, policies, penalties):
     )
 
 
-def _summary(rows, arms=ARMS):
+def _summary(rows):
     totals = {key: sum(r[key] for r in rows) for key in (
         *CHECKS, "fast_premature_departures", "different_visits", "different_passengers",
         "stop_visits", "passenger_ids_reconciled")}
@@ -73,9 +74,10 @@ def _summary(rows, arms=ARMS):
                 and r["fast_passenger_sha256"] == r["sumo_passenger_sha256"]
                 and r["fast"] == r["sumo"]
                 for r in rows)
-    expected = set(product(FRESH_PANEL_A, HIGHLIGHTS, arms))
+    expected = set(product(FRESH_PANEL_A, HIGHLIGHTS, ARMS))
     actual = {(r["day"], tuple(r["cell"]), r["arm"]) for r in rows}
-    clean = all(r["version"] == "SUMO 1.25.0" and r["delta_Y_core"] == 0 for r in rows)
+    clean = all(r["version"] == "SUMO 1.25.0" and r["forecast"] == "link_one"
+                and r["delta_Y_core"] == 0 for r in rows)
     passed = (actual == expected and exact == len(rows) == len(expected) and clean
               and not any(totals[key] for key in (*CHECKS, "fast_premature_departures")))
     return dict(totals, episodes=len(rows), exact_episodes=exact, passed=passed,
@@ -94,17 +96,16 @@ def _worker(job):
     return _episode(job, _policies, _penalties)
 
 
-def verify(policies, penalties, workers=8, *, restricted_student=False):
-    """Reconcile the original 48 episodes or the eight additional L0 student episodes."""
+def verify(policies, penalties, workers=8):
+    """Reconcile all nine frozen policies on every highlighted Panel A tape."""
     started = perf_counter()
-    arms = L0_STUDENT if restricted_student else ARMS
     frozen = {a: (deepcopy(policies[a][0]).cpu().eval(), policies[a][1])
-              for a in arms if a not in PLANNERS}
-    jobs = list(product(FRESH_PANEL_A, HIGHLIGHTS, arms))
+              for a in LEARNED}
+    jobs = list(product(FRESH_PANEL_A, HIGHLIGHTS, ARMS))
     if workers == 1:
         rows = [_episode(job, frozen, penalties) for job in jobs]
     else:
         with ProcessPoolExecutor(max_workers=min(workers, len(jobs)), initializer=_initialize,
                                  initargs=(frozen, penalties)) as pool:
             rows = list(pool.map(_worker, jobs))
-    return dict(trials=rows, summary=_summary(rows, arms), wall_s=perf_counter() - started)
+    return dict(trials=rows, summary=_summary(rows), wall_s=perf_counter() - started)

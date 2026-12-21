@@ -1,14 +1,28 @@
-# Network B Pilot 1C falsification study
+# Network B Pilot 1C falsification study, Round 3D
 
 **Expansion decision — HOLD**
 
-Base commit `f95b0521edd9371ec0a40f3f7854bf38a0ec80e9` with working-tree source hashes in the JSON. Torch 2.4.1 on CPU. SUMO 1.25.0. The primary forecast extrapolates the measured first approach link only. No closed development or sealed confirmation days entered this pilot.
+- **RL** — Architecture A, unbranched trajectory-only RL
+- **BC** — Supervised search distillation from matched MPC
+- **ArchB** — Architecture B, paired-branch simulator RL without an MPC teacher
+
+Base commit `c4c683523b353ae49ae34bb4b1fd80ac4ea05abf` with working-tree source hashes in the JSON. Torch 2.4.1 on CPU. SUMO 1.25.0. The primary link_one forecast extrapolates the measured first approach link only. All choices used training and validation days. Panel A (12001–12004) and Panel B (12101–12104) entered the evaluation only after freezing the policies. No closed development or sealed confirmation days entered this pilot.
 
 The primary cost is 2W + V in seconds per core passenger. Positive differences favor the second policy. Each of the 16 recurring cells has weight 1/16 within a day. Intervals use two-sided Student t limits on whole-day paired means, with eight days overall and four days in each panel. Intervals describe traffic-day variation for each fixed training seed. All outcomes are developmental.
 
-### Training choices
+## Live policies on the 16-cell mixture
 
-The behavior mixture and each matched teacher use the same 48 traffic tapes. The behavior mixture assigns 40% to own_skip6 and 20% each to zero, restricted analytic and uniform feasible commands. Each logged transition has both observation masks. All arms use the same integer menu except the historical own_line_h_H sensitivity, which retains stop 6. The merge and analytic rules use nearest feasible projection. The common MPC price minimizes mean training Y across the two planners.
+Each row shows core cost, the gain against full matched MPC and the gain against one_move_MPC in s/pax. A positive gain favors the learner. The CPU p99 uses batch size one. The final scorecard gives every gate by seed.
+
+| Policy (ArchB = paired-branch simulator RL) | Y | G_learn vs full MPC | Gain vs one move | CPU p99 ms | Decision |
+|---|---|---|---|---|---|
+| RL1_hybrid | 801.1044 ± 3.8426 | -27.7585 ± 3.8426 | -26.3704 ± 3.8426 | 0.6336 ± 0.0724 | HOLD |
+| BC_MPC_student_L1 | 773.5786 ± 0.2048 | -0.2327 ± 0.2048 | 1.1554 ± 0.2048 | 0.6319 ± 0.0700 | HOLD |
+| ArchB_L1 | 777.7737 ± 1.2176 | -4.4277 ± 1.2176 | -3.0396 ± 1.2176 | 0.6493 ± 0.0853 | HOLD |
+
+## Training choices
+
+The behavior mixture and each matched teacher use the same 48 traffic tapes. The behavior mixture assigns 40% to own_skip6 and 20% each to zero, restricted analytic and uniform feasible commands. Each logged transition has both observation masks. All arms use the same integer menu except the historical own_line_h_H sensitivity, which retains stop 6. The merge and analytic rules use nearest feasible projection. The common MPC price minimizes mean training Y across the two planners. When an individual price equals the common price, both rows report the same rollout for that planner and observation mask.
 
 
 | Penalty | Restricted Y | Live Y | Mean Y |
@@ -18,146 +32,263 @@ The behavior mixture and each matched teacher use the same 48 traffic tapes. The
 | 1.0 | 777.725847 | 776.343792 | 777.034820 |
 | 4.0 | 777.435205 | 775.947212 | 776.691209 |
 
-Shared price 4.0, individual prices 4.0 and 4.0. Search used 384 fast episodes in 22.40 s.
+Shared price 4.0, individual prices 4.0 and 4.0. Search used 384 fast episodes in 15.18 s.
 
 | Archive | Teacher | Teacher Y | Days | Decisions | Wall s | SHA-256 |
 |---|---|---|---|---|---|---|
-| offline | none | — | 48 | 21504 | 1.90 | eaa0ff48af7b4a6f7f39cc63aac02891c675746ebb1ed8fb82fe108ae8da0fa3 |
-| teacher | L_MPC_matched | 775.947212 | 48 | 21504 | 4.82 | 3dcd94f745a500d3e3f8708be00b37df29ed6db7153f1c66dbcd516f4a5c0ead |
-| teacher_L0 | L0_MPC_matched | 777.435205 | 48 | 21504 | 2.76 | bbab735d7d4ee0874d56db9a34ea203824f89f662ee0ec4c2b7051ea06abdbac |
+| offline | none | — | 48 | 21504 | 1.30 | 6fc24305bcb2471d3ad9709462cdb254a3a177ef67a7653e2e0df08ae74774af |
+| teacher | L_MPC_matched | 775.947212 | 48 | 21504 | 2.19 | 155748719720ccf1e30be62c98d99b68d419ecc4197e91117d57a5b0af0d1a11 |
+| teacher_L0 | L0_MPC_matched | 777.435205 | 48 | 21504 | 2.02 | 90c82d44d518bbba16157b7a0b88ed0997a1a079736347f76561d9ecfe1003fc |
 
-BC_MPC_student is BC_MPC_student_L1, trained on L_MPC_matched decisions. BC_MPC_student_L0 uses the restricted mask and L0_MPC_matched labels. The two students use the same architecture. The teacher cost averages daily core passenger costs. RL uses only logged trajectories during fitting. All one-deviation forks occur after checkpoint selection.
+All three archives contain 21,504 decisions with two byte-identical 19-element local vectors per decision. The published nominal rate and stop-specific captive and shared rates are scaled by headway and capacity. The tracker removes pressure and shocks before computing the priors. Both the plain and quadratic actors use all 19 inputs. Two Linear, LayerNorm and SiLU stages encode each input block. The actor combines 19 local features with 64 pooled vehicle features. The separate critic combines the 19 local features with two clock features. Linear layers use standard PyTorch initialization. Subtracting the reference score gives an exact zero at own_skip6 for every head.
 
-Only the value branches receive the normalized clock, remaining core fraction and a published nominal load prior alongside the local state. The critic uses the same local information under both masks. The actor also receives the masked vehicle set. Mean calibration under greedy deployment is an empirical check. The mean head fits complete returns and the lower cost expectile (0.25) supplies offline continuation values for physical-time λ-returns with a 600 s decay horizon. The action head fits the λ-return minus the frozen mean, divided by the residual standard deviation for each cost. The reference difference starts at zero. Greedy decisions minimize core cost. The three other costs provide auxiliary targets.
+### BC students
 
-Offline fitting uses 10,000 Adam updates at 0.0003 with batch size 256. RL refreshes frozen targets every 500 updates. The conservative penalty uses temperature 1 in advantage units and α in {0.01, 0.05} for offline fitting only. Online training adds four new days per batch with exploration falling from 10% to 2%. Each batch uses 150 AdamW updates at learning rate and weight decay 0.0001, with gradient norm clipped at 1 throughout RL fitting. New days use on-policy traces with frozen mean continuation and complete returns for the mean head. Earlier trajectories receive fresh one-step targets with mean continuation for the mean head and lower expectile continuation for the other heads. Warm starts carry no offline transitions into replay. Only days 11201–11208 select the regularizer and the best checkpoint, including the initial model. Dropout validation averages both masks.
+BC_MPC_student_L1 (JSON key BC_MPC_student) learns L_MPC_matched decisions. BC_MPC_student_L0 uses the restricted mask and L0_MPC_matched labels. The two students use the same architecture. The teacher cost averages daily core passenger costs. Both use 10,000 AdamW updates in batches of 256 with weight decay 0.0001 and cosine decay from 0.001 to 0.0001, retaining the lowest validation cost across evaluations every 2,000 updates.
+
+The scores below separate final training fit from validation-based selection. Intermediate holds count predictions at 15, 30 and 45 seconds out of 21,504 training decisions.
+
+| Seed | Student | Final CE | Train accuracy | Intermediate holds | Selected step | Validation Y |
+|---|---|---|---|---|---|---|
+| 42 | BC_MPC_student_L1 | 0.068503 | 97.256% | 1582 | 6000 | 781.93157 |
+| 42 | BC_MPC_student_L0 | 0.056541 | 97.698% | 1575 | 8000 | 784.29926 |
+| 43 | BC_MPC_student_L1 | 0.064690 | 97.405% | 1610 | 8000 | 782.83920 |
+| 43 | BC_MPC_student_L0 | 0.053050 | 98.065% | 1552 | 2000 | 784.36443 |
+| 44 | BC_MPC_student_L1 | 0.061738 | 97.600% | 1497 | 6000 | 782.30183 |
+| 44 | BC_MPC_student_L0 | 0.057962 | 97.545% | 1509 | 8000 | 784.22492 |
+
+### Architecture A, unbranched trajectory-only RL
+
+RL fits only logged trajectories. Its action forks are held-out diagnostics. Only the value branches receive the normalized clock and remaining core fraction. The critic uses the same local information under both masks. The actor also receives the masked vehicle set. Mean calibration under greedy deployment is an empirical check. The mean head fits complete returns and the lower cost expectile (0.25) supplies offline continuation values for physical-time λ-returns with a 600 s decay horizon. The action head subtracts the same frozen value used in continuation. Offline and older replay use the lower expectile, and fresh online rows use the mean. Each cost is standardized by its own residual SD. Greedy decisions minimize core cost. The three other costs provide auxiliary targets.
+
+Offline RL fitting uses 10,000 Adam updates at 0.0003 with batch size 256. RL refreshes frozen targets every 500 updates. The conservative penalty uses temperature 1 in advantage units and α in {0.01, 0.05} for offline fitting only. Online training adds four new days per batch with exploration falling from 10% to 2%. Each batch uses 150 AdamW updates at learning rate and weight decay 0.0001, with gradient norm clipped at 1 throughout RL fitting. New days use on-policy traces with frozen mean continuation and complete returns for the mean head. Earlier trajectories receive fresh one-step targets with mean continuation for the mean head and lower expectile continuation for the other heads. Warm starts carry no offline transitions into replay. Only days 11201–11208 select the regularizer and the best checkpoint, including batch zero. The two cold arms validate own_skip6 before fitting and explore around it on the first batch. They deploy own_skip6 if no later batch improves its validation cost. Dropout validation averages both masks.
+
+### Architecture B, paired-branch simulator RL
+
+The first base and continuation policies use own_skip6. Three iterations use eight disjoint ONLINE days each, covering 11101–11124. Each iteration covers the complete headway × demand ratio × pressure factorial. Each day contributes the second visit in each of 64 strata crossing direction, control stop and 900 s core interval. A singleton contributes its only visit. Missing strata stop the run. After the full tape is drawn the simulator separates the two directions, whose routes, queues, passengers and observations are disjoint. Both interacting lines remain together. Each base episode covers both directions. Only the affected direction is simulated and charged again in each suffix. Every feasible hold, including the reference, runs to the horizon on the same traffic tape under that arm's frozen continuation. Differences from the reference use directional core and background passenger costs, unfinished core fraction and active bus-hours. No MPC teacher or fluid surrogate enters this training. The stationary ResidualQ actor uses the same masked vehicle set and menu at deployment with no simulator calls.
+
+ArchB_L0 uses only its own restricted continuation. ArchB_L1 uses live observations with the local quadratic feature, and ArchB_plain removes that feature. ArchB_drop shares weights across masks and randomizes the rival channel with probability 0.5, using common bus-stop mask draws for paired continuations. All training tapes are coupled. The uncoupled controls test unseen layouts.
+
+The first target is ΔY_stationary = ΔY_core + (N_bg / N_core) × ΔY_bg. This prices every passenger's 2W + V equally in seconds per core passenger. Whenever ΔY_bg is zero it recovers ΔY_core exactly. The three auxiliary targets remain ΔY_bg, Δu and ΔB. Training standardizes each target over all feasible actions in the cumulative buffer. Sampling weights are 1, 0.5 and 0.25 from newest to oldest. The final buffer contains 1,536 states per fit. The loss adds stationary MSE, 0.1 times mean auxiliary MSE and 0.1 times regret-weighted softmin cross-entropy. The temperature is 0.25 in stationary SD units and the range weight is capped at 2. A separate mean head fits normalized Monte Carlo returns from all base trajectories collected so far. Start MAPE tests how these estimates transfer to the selected greedy policy. Each iteration uses 3,000 AdamW updates in batches of 64 with cosine decay from 0.001 to 0.0001, weight decay 0.001 and gradient norm clipping at 1. The eight validation days select the lowest core cost at updates 1,000, 2,000 and 3,000. Each iteration's winner supplies the next continuation. The best of all nine checkpoints is deployed. Dropout selection averages the two validation masks.
 
 ## Training seed 42
 
 ### Decision scorecard
 
-| Pair | Gate | Status | Evidence |
+| Pair (ArchB = paired-branch simulator RL) | Gate | Status | Evidence |
 |---|---|---|---|
-| RL | Physical integrity | PASS | 48/48 exact, 0 fast violations, 7/7 information and trace checks |
+| RL | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
 | RL | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
-| RL | Learned live gain | PASS | A, B +0.191111, +0.254244 |
-| RL | Numerical 80% retention | FAIL | Pooled, H360, H600 margins +0.254827, +3.198273, -2.688620 |
-| RL | Day-shuffle falsification | FAIL | Restricted minus shuffled RL1 +3.998542 s/pax |
-| RL | Point superiority | FAIL | Full MPC minus RL1 -39.223771 |
-| RL | Best low-compute rival | FAIL | BC_MPC_student minus RL1 -38.396348 |
-| RL | Engineering margin | FAIL | RL1 loss +39.223771, p99 0.573177 vs 1.217512 ms |
-| RL | 1 s/pax vs low-compute rivals | FAIL | Worst RL1 loss +38.396348 vs BC_MPC_student |
-| RL | CPU measurement | PASS | 5 arms, 1,000 warm requests each, one thread |
+| RL | Learned live gain | FAIL | A, B -11.125615, -8.361751 |
+| RL | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -14.450375, -18.744031, -10.156719 |
+| RL | Day-shuffle falsification | FAIL | Restricted minus shuffled RL1 -8.166458 s/pax |
+| RL | Point superiority | FAIL | Full MPC minus RL1 -26.861197 |
+| RL | Best low-compute rival | FAIL | BC_MPC_student_L1 minus RL1 -26.862715 |
+| RL | Engineering margin | FAIL | RL1 loss +26.861197, p99 0.576553 vs 1.197510 ms |
+| RL | 1 s/pax vs low-compute rivals | FAIL | Worst RL1 loss +26.862715 vs BC_MPC_student_L1 |
+| RL | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
 | RL | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
 | RL | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
-| RL | Background completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
-| RL | Core harm | FAIL | 52.065039 s/pax vs one_move_MPC at (360, 'sigma_75', 0.5, 1.0), limit 5 |
-| RL | Background harm | FAIL | 50.596441 s/pax vs L0_MPC_matched at (600, 'sigma_120', 2.0, 1.0), limit 5 |
-| RL | Start value | PASS | MAPE 3.3431% over 16 starts |
-| RL | Action sign | FAIL | Balanced accuracy 50.0000%, 118/128 outside band |
+| RL | Background completion | PASS | 0.043403 pp vs BC_MPC_student_L1 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
+| RL | Core harm | FAIL | 42.545156 s/pax vs BC_MPC_student_L1 at (360, 'sigma_75', 0.5, 1.0), limit 5 |
+| RL | Background harm | FAIL | 35.708623 s/pax vs L0_MPC_matched at (600, 'sigma_120', 2.0, 0.6), limit 5 |
+| RL | Start value | PASS | MAPE 2.5233% over 16 starts |
+| RL | Action sign | FAIL | Balanced accuracy 54.7078%, 121/128 outside band |
 | RL | Three training seeds | PASS | 42, 43, 44 |
 | RL | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
-| BC | Physical integrity | PASS | 48/48 + 8/8 exact, 0 fast violations, 7/7 information and trace checks |
+| BC | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
 | BC | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
-| BC | Learned live gain | PASS | A, B +6.367089, +6.391350 |
-| BC | Numerical 80% retention | PASS | Pooled, H360, H600 margins +11.519911, +12.432414, +10.607409 |
-| BC | Day-shuffle falsification | FAIL | Restricted minus shuffled BC1 +10.084316 s/pax |
-| BC | Point superiority | FAIL | Full MPC minus BC1 -0.827423 |
-| BC | Best low-compute rival | PASS | one_move_MPC minus BC1 +0.560688 |
-| BC | Engineering margin | PASS | BC1 loss +0.827423, p99 0.607442 vs 1.217512 ms |
-| BC | 1 s/pax vs low-compute rivals | PASS | Worst BC1 loss -0.560688 vs one_move_MPC |
-| BC | CPU measurement | PASS | 5 arms, 1,000 warm requests each, one thread |
+| BC | Learned live gain | PASS | A, B +2.252432, +2.063690 |
+| BC | Numerical 80% retention | PASS | Pooled, H360, H600 margins +1.349130, +1.862727, +0.835534 |
+| BC | Day-shuffle falsification | PASS | Restricted minus shuffled BC1 -1.191777 s/pax |
+| BC | Point superiority | PASS | Full MPC minus BC1 +0.001517 |
+| BC | Best low-compute rival | PASS | one_move_MPC minus BC1 +1.389629 |
+| BC | Engineering margin | PASS | BC1 loss -0.001517, p99 0.562154 vs 1.197510 ms |
+| BC | 1 s/pax vs low-compute rivals | PASS | Worst BC1 loss -1.389629 vs one_move_MPC |
+| BC | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
 | BC | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
 | BC | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
-| BC | Background completion | PASS | 0.043403 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
-| BC | Core harm | PASS | 2.260221 s/pax vs L_MPC_matched at (600, 'sigma_120', 2.0, 1.0), limit 5 |
-| BC | Background harm | FAIL | 5.374711 s/pax vs L_MPC_matched at (600, 'sigma_75', 0.5, 0.6), limit 5 |
+| BC | Background completion | PASS | 0.008681 pp vs own_skip6 at (600, 'sigma_75', 0.5, 1.0), limit 0.1 |
+| BC | Core harm | PASS | 1.792513 s/pax vs L_MPC_matched at (600, 'sigma_120', 2.0, 1.0), limit 5 |
+| BC | Background harm | PASS | 1.124653 s/pax vs L0_MPC_matched at (600, 'sigma_120', 2.0, 1.0), limit 5 |
 | BC | Three training seeds | PASS | 42, 43, 44 |
 | BC | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
+| ArchB | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
+| ArchB | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
+| ArchB | Learned live gain | FAIL | A, B -0.049642, -0.004230 |
+| ArchB | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -3.258891, -5.554422, -0.963359 |
+| ArchB | Day-shuffle falsification | PASS | Restricted minus shuffled ArchB1 -3.041927 s/pax |
+| ArchB | Point superiority | FAIL | Full MPC minus ArchB1 -3.328563 |
+| ArchB | Best low-compute rival | FAIL | BC_MPC_student_L1 minus ArchB1 -3.330080 |
+| ArchB | Engineering margin | FAIL | ArchB1 loss +3.328563, p99 0.565780 vs 1.197510 ms |
+| ArchB | 1 s/pax vs low-compute rivals | FAIL | Worst ArchB1 loss +3.330080 vs BC_MPC_student_L1 |
+| ArchB | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
+| ArchB | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
+| ArchB | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
+| ArchB | Background completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
+| ArchB | Core harm | FAIL | 7.702582 s/pax vs L_MPC_matched at (600, 'sigma_120', 2.0, 0.6), limit 5 |
+| ArchB | Background harm | FAIL | 35.465712 s/pax vs BC_MPC_student_L1 at (600, 'sigma_120', 0.5, 0.6), limit 5 |
+| ArchB | Start value | PASS | MAPE 1.7523% over 16 starts |
+| ArchB | Action sign | FAIL | Balanced accuracy 62.6829%, 122/128 outside band |
+| ArchB | Three training seeds | PASS | 42, 43, 44 |
+| ArchB | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
 
 Retention divides each stressed live gain by the matched MPC live gain. A weak restricted twin can inflate retention. The restricted loss column compares each restricted learner to restricted MPC on the broad panel. Waiting, riding and total changes compare each live learner with full MPC on that same panel in seconds per passenger.
 
-| Pair | Stressed | H360 | H600 | Restricted loss | ΔW | ΔV | ΔY |
+| Pair (ArchB = paired-branch simulator RL) | Stressed | H360 | H600 | Restricted loss | ΔW | ΔV | ΔY |
 |---|---|---|---|---|---|---|---|
-| RL | 84.441% | 121.634% | 9.157% | +37.32808 | +4.89684 | +29.43009 | +39.22377 |
-| BC | 280.748% | 241.843% | 359.497% | +5.08827 | +0.25043 | +0.32656 | +0.82742 |
+| RL | -171.815% | -164.006% | -187.621% | +14.99914 | +1.30041 | +24.26037 | +26.86120 |
+| BC | 103.510% | 104.249% | 102.016% | +0.03817 | -0.11587 | +0.23021 | -0.00152 |
+| ArchB | 23.210% | 7.694% | 54.616% | +1.18325 | -3.35890 | +10.04636 | +3.32856 |
 
 The point and engineering claims are separate. The engineering check allows 1 s/pax loss against full MPC and requires a lower CPU p99. The 0.1 ms p99 aspiration is descriptive. The retention margin subtracts 80% of matched MPC live gain from learned live gain. Both highlighted strata and their average are shown. The low-compute rivals are one_move_MPC, the live student and own_skip6. When assessing the student, we exclude self-comparisons.
 
 ### Validation and interaction budget
 
-The training pool had run for 398.30 s when this seed was recorded. The following times include each candidate’s own validation overhead. The core Monte Carlo return SD is 310.9732 s/pax. Advantage SD uses the final offline target refresh and the same physical units.
+The trajectory and student training pool had run for 413.25 s when this seed was recorded. The following times include each candidate’s own validation overhead. The core Monte Carlo return SD is 310.9732 s/pax. Advantage SD uses the final offline target refresh and the same physical units.
 
-| Offline arm | Alpha | Validation Y | Advantage SD | Updates | Wall s |
+| Offline arm | Alpha | Validation Y | Advantage SD | Reference n | Post-fit mean residual | Mismatched mean | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|
+| RL0_hybrid | 0.01 | 816.31373 | 10.4983 | 12634 | -1.1636348625758086 | -15.089555572158922 | 10000 | 171.43 |
+| RL0_hybrid | 0.05 | 817.54476 | 12.5657 | 12634 | -2.815559115483804 | -17.830615059513804 | 10000 | 172.91 |
+| RL1_hybrid | 0.01 | 830.45475 | 11.6375 | 12634 | -2.0244844103966044 | -14.499936591337232 | 10000 | 170.80 |
+| RL1_hybrid | 0.05 | 826.35431 | 12.5147 | 12634 | -1.4994458791587815 | -19.489580140850016 | 10000 | 168.82 |
+| RL1_hybrid_plain | 0.01 | 830.18329 | 11.4964 | 12634 | -0.41130916939533774 | -30.60165787927233 | 10000 | 168.12 |
+| RL1_hybrid_plain | 0.05 | 829.66892 | 10.1419 | 12634 | -1.0490500740073048 | -16.791711316290808 | 10000 | 167.72 |
+| RL_drop | 0.01 | 831.02354 | 13.1847 | 12634 | -2.346561704053064 | -22.44662633542352 | 10000 | 177.62 |
+| RL_drop | 0.05 | 816.31888 | 12.7553 | 12634 | -1.1275417336593356 | -27.456435720346654 | 10000 | 174.23 |
+| BC_MPC_student_L1 | BC | 781.93157 | — | — | — | — | 10000 | 166.24 |
+| BC_MPC_student_L0 | BC | 784.29926 | — | — | — | — | 10000 | 165.80 |
+
+The post-fit core target on reference actions equals its residual in s/pax. For online models this uses replay through the selected batch, with the newest batch centered at the mean. Batch zero has no selected replay.
+
+| Online arm | Offline α | Initial Y | Best batch | Validation Y | Days | Decisions | Unique holds | Reference n | Post-fit mean residual | Mismatched mean | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RL0_hybrid | 0.01 | 816.31373 | 1 | 799.98426 | 24 | 10752 | 61 | 840 | 0.31041127304954524 | 0.31041127304954524 | 900 | 69.07 |
+| RL1_hybrid | 0.05 | 826.35431 | 3 | 809.78860 | 24 | 10752 | 61 | 2789 | 0.49976416332698537 | -5.964912139380778 | 900 | 68.65 |
+| RL1_hybrid_plain | 0.05 | 829.66892 | 1 | 808.88015 | 24 | 10752 | 61 | 944 | 0.15953804639845584 | 0.15953804639845584 | 900 | 69.85 |
+| RL_drop | 0.05 | 816.31888 | 3 | 809.07566 | 24 | 10752 | 61 | 3134 | 0.37517377959039994 | -5.604487418230189 | 900 | 91.80 |
+| RL1_scratch72 | none | 800.87422 | 3 | 793.79769 | 72 | 32256 | 61 | 4094 | 1.886959314138393 | -72.58335989615077 | 2700 | 248.84 |
+| RL1_online24 | none | 800.87422 | 5 | 793.26298 | 24 | 10752 | 61 | 5824 | 2.3980649081702516 | -71.81912218468418 | 900 | 91.87 |
+
+### Student checkpoint selection and paired-branch training
+
+Each student completed all five blocks. Bold scores mark the retained checkpoint on the eight validation days.
+
+| Student | 2,000 | 4,000 | 6,000 | 8,000 | 10,000 | Selected update |
+|---|---|---|---|---|---|---|
+| BC_MPC_student_L1 | 783.04958 | 782.21642 | **781.93157** | 782.76604 | 782.91265 | 6000 |
+| BC_MPC_student_L0 | 785.46316 | 784.52312 | 785.20819 | **784.29926** | 784.65833 | 8000 |
+
+The final training scores and predicted hold counts use every teacher decision at update 10,000, before restoring the selected checkpoint. Other holds include off-grid reference and feeder commands.
+
+| Student | Final CE | Train accuracy | 0 s | 15 s | 30 s | 45 s | 60 s | Other |
+|---|---|---|---|---|---|---|---|---|
+| BC_MPC_student_L1 | 0.068503 | 97.256% | 18586 | 829 | 434 | 319 | 705 | 631 |
+| BC_MPC_student_L0 | 0.056541 | 97.698% | 18456 | 745 | 553 | 277 | 613 | 860 |
+
+For paired-branch simulator RL the three validation columns show core Y at each candidate update. The SD uses all feasible stationary differences in the cumulative buffer. The reference check covers all four physical cost components.
+
+| Arm (ArchB = paired-branch simulator RL) | Iteration | Days | New states | Buffer | Suffixes | Stationary SD | Max abs ΔF(r) | 1,000 | 2,000 | 3,000 | Best step | Kept | Rollout s | Fit s | Val s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB_L0 | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 789.83236 | 791.63612 | 791.84460 | 1000 | — | 194.18 | 20.39 | 15.77 |
+| ArchB_L0 | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2784 | 1.2302626 | 0.0 | 786.51311 | 786.64579 | 787.33990 | 1000 | yes | 246.82 | 19.19 | 14.13 |
+| ArchB_L0 | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2758 | 1.2039109 | 0.0 | 786.59461 | 787.60295 | 789.65803 | 1000 | — | 248.09 | 19.48 | 14.81 |
+| ArchB_L1 | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 792.89520 | 792.97645 | 796.39341 | 1000 | — | 196.43 | 21.21 | 14.61 |
+| ArchB_L1 | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2793 | 1.2281510 | 0.0 | 786.43444 | 787.48693 | 787.34740 | 1000 | — | 254.45 | 17.73 | 15.41 |
+| ArchB_L1 | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2734 | 1.2086886 | 0.0 | 786.27005 | 787.73836 | 787.53479 | 1000 | yes | 247.95 | 19.59 | 14.86 |
+| ArchB_plain | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 792.86993 | 792.53487 | 795.63160 | 2000 | — | 199.15 | 21.46 | 13.62 |
+| ArchB_plain | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2786 | 1.2435368 | 0.0 | 785.36307 | 788.89532 | 789.36298 | 1000 | — | 255.85 | 18.58 | 14.82 |
+| ArchB_plain | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2745 | 1.2078955 | 0.0 | 782.95521 | 784.55667 | 786.45690 | 1000 | yes | 247.78 | 19.56 | 13.70 |
+| ArchB_drop | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 788.74129 | 792.77597 | 794.71888 | 1000 | — | 196.05 | 20.76 | 28.35 |
+| ArchB_drop | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2786 | 1.2690845 | 0.0 | 786.57035 | 788.82321 | 788.97253 | 1000 | yes | 253.66 | 20.23 | 28.02 |
+| ArchB_drop | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2761 | 1.2404115 | 0.0 | 788.16059 | 789.08110 | 789.31773 | 1000 | — | 242.97 | 15.06 | 21.62 |
+
+Vehicle-seconds and decisions cover the base episodes and all fork suffixes. Each base day counts once, plus that day's suffix vehicle-seconds divided by its base vehicle-seconds. Validation rollouts are counted separately. Wall times include all three iterations and validation.
+
+| Arm (ArchB = paired-branch simulator RL) | Base episodes | States | Suffixes | Vehicle s | Decisions | Equivalent episodes | Val episodes | Val vehicle s | Val decisions | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB_L0 | 24 | 1,536 | 8,346 | 232,149,687 | 2,617,668 | 2,564.99 | 72 | 6,524,058 | 72,576 | 9,000 | 792.92 |
+| ArchB_L1 | 24 | 1,536 | 8,331 | 233,179,949 | 2,611,085 | 2,565.45 | 72 | 6,552,934 | 72,576 | 9,000 | 802.28 |
+| ArchB_plain | 24 | 1,536 | 8,335 | 231,546,971 | 2,613,870 | 2,555.02 | 72 | 6,549,593 | 72,576 | 9,000 | 804.57 |
+| ArchB_drop | 24 | 1,536 | 8,351 | 231,766,033 | 2,616,940 | 2,572.92 | 144 | 13,008,061 | 145,152 | 9,000 | 826.76 |
+
+The ArchB_L1 paired-branch simulator RL training audit compares the two objectives on identical feasible holds. Affected means at least one action changes background cost. The last columns give mean minimizing holds in seconds, taking the shorter hold for ties within 1e−9 s/pax. These are realized branch optima under the frozen continuations.
+
+| Core slot | States | Affected | Changed optimum | Core hold | Stationary hold |
 |---|---|---|---|---|---|
-| RL0_hybrid | 0.01 | 862.60127 | 27.9326 | 10000 | 140.91 |
-| RL0_hybrid | 0.05 | 827.28395 | 29.0929 | 10000 | 141.16 |
-| RL1_hybrid | 0.01 | 820.92351 | 28.9971 | 10000 | 140.75 |
-| RL1_hybrid | 0.05 | 826.13749 | 29.9306 | 10000 | 139.84 |
-| RL1_hybrid_plain | 0.01 | 820.94528 | 35.7897 | 10000 | 138.16 |
-| RL1_hybrid_plain | 0.05 | 820.98713 | 42.5778 | 10000 | 136.50 |
-| RL_drop | 0.01 | 856.97427 | 29.9255 | 10000 | 148.70 |
-| RL_drop | 0.05 | 838.72026 | 28.1137 | 10000 | 151.51 |
-| BC_MPC_student | BC | 783.11939 | — | 10000 | 99.99 |
-| BC_MPC_student_L0 | BC | 790.29969 | — | 10000 | 102.62 |
+| 0 | 192 | 190 | 44 | 16.802 | 9.292 |
+| 1 | 192 | 0 | 0 | 14.214 | 14.214 |
+| 2 | 192 | 0 | 0 | 13.688 | 13.688 |
+| 3 | 192 | 0 | 0 | 9.016 | 9.016 |
+| 4 | 192 | 1 | 0 | 12.740 | 12.740 |
+| 5 | 192 | 12 | 1 | 12.526 | 12.370 |
+| 6 | 192 | 51 | 2 | 13.375 | 13.453 |
+| 7 | 192 | 113 | 15 | 12.339 | 13.156 |
 
 
-| Online arm | Offline α | Initial Y | Best batch | Validation Y | Days | Decisions | Unique holds | Updates | Wall s |
-|---|---|---|---|---|---|---|---|---|---|
-| RL0_hybrid | 0.05 | 827.28395 | 2 | 820.82828 | 24 | 10752 | 43 | 900 | 95.53 |
-| RL1_hybrid | 0.01 | 820.92351 | 2 | 820.64392 | 24 | 10752 | 50 | 900 | 84.74 |
-| RL1_hybrid_plain | 0.01 | 820.94528 | 2 | 820.64309 | 24 | 10752 | 59 | 900 | 82.67 |
-| RL_drop | 0.05 | 838.72026 | 1 | 797.16979 | 24 | 10752 | 53 | 900 | 103.03 |
-| RL1_scratch72 | none | 800.87422 | 3 | 800.54723 | 72 | 32256 | 61 | 2700 | 290.13 |
-| RL1_online24 | none | 800.87422 | 6 | 799.26821 | 24 | 10752 | 61 | 900 | 91.71 |
-
-
-| Frozen checkpoint | SHA-256 |
+| Frozen checkpoint (ArchB = paired-branch simulator RL) | SHA-256 |
 |---|---|
-| RL0_hybrid | aca92f0bd418b63d9c26f49448e6b502a3207405ee927eb971fb315b34b7b4fb |
-| RL1_hybrid | d6f119a0eb51654e470649801a9f3e71ee77c5adf3439026388a3cfe6aa28267 |
-| RL1_hybrid_plain | be39e555c948328a11a06f6f6b5f5a14cb154b71a394c1d6bb3cbb71a45d4044 |
-| RL_drop | a011ec7a0201942104caf8c043df7e55675a76a2cd4bb307899f9ab47c80cc06 |
-| RL1_scratch72 | 5c956ad9f2ffab223267b238a5f346983077d56289fcf55ea38c7d9394ffa516 |
-| RL1_online24 | 48637ab905afa14912661a2805dd1a508f60e891472cd03373359bb1b34d7700 |
-| RL1_offline_only | f97c97429e7aef2f76efd7797c566d6de98228f1f36ff7fdcd13e904c0d49cbc |
-| BC_MPC_student | f6648f365db238b20de1d71a63a0eae27b4ee97ba58f4f7af5868bd06dd9dba8 |
-| BC_MPC_student_L0 | f5a9f1f2fb795c880985b6e0eff4088b9589ebf47d3819ce7ff7f9dc26a16d11 |
+| RL0_hybrid | c114251434de09a3131055d447cfb4862dc90b6a8ca404bf445bf986c5d15492 |
+| RL1_hybrid | dcefbfa6186c3219a019245a09465c77be22ce86948b052c7e24463775ee69dd |
+| RL1_hybrid_plain | 54b2a8345f8d080845a690aa2ca3c87871490b179746a1eb17836ac3c1ea8a27 |
+| RL_drop | 4e63994b6eaa187fe136167b516e1e659730c9831a75b5d66adf05a39d567985 |
+| RL1_scratch72 | 13e7240af54798d496bdab28c33c332e024d9997ff0f852091526103a7ef13ee |
+| RL1_online24 | 9c957fe7de346a7be60a01aca4b7c4527ab585b1cb3f3928a128a4736dfce0b4 |
+| RL1_offline_only | c0806f5994999624ec3b50ace681a31874f9c5ff9cae41e9777675d579feafb1 |
+| BC_MPC_student_L1 | 86153538493c5d8562530bb7190c5c1984304f88187bb7efe050ba66209d8738 |
+| BC_MPC_student_L0 | 2c226db9db7b4926debf3d37e3c2aefdd3b8ac0a5d7d009b6ebe0d84102261a9 |
+| ArchB_L0 | dc26ca742c80320d7873dfbdd55641d46e9cebe34122a963782df44f8ac726c5 |
+| ArchB_L1 | 701a14b287bc62ecbd51d4d4c9570a7f56230379e5f4b2e884b8de3f6c96f153 |
+| ArchB_plain | ed11295d3d69465650e28be77dc48d45a0ecbdbfb5db1f029b978e178527a557 |
+| ArchB_drop | e87ee18e143f400c5ad51e2d1f3708986e9805845495b0171cbc8b51a70af718 |
 
 ### Paired differences in seconds per passenger
 
+G_learn subtracts each live learner's Y from the comparator's Y. A live gain subtracts the live twin's Y from its restricted twin's Y. Intervals are paired by day.
 
-| Contrast | Broad | Panel A | Panel B | Stressed | H360 | H600 |
+| Contrast (ArchB = paired-branch simulator RL) | Broad | Panel A | Panel B | Stressed | H360 | H600 |
 |---|---|---|---|---|---|---|
 | MPC live | +2.1184 [+1.5563, +2.6805] | +1.9726 [+1.2002, +2.7451] | +2.2641 [+0.8746, +3.6536] | +5.7385 [+3.8392, +7.6377] | +7.6818 [+4.0534, +11.3102] | +3.7952 [+1.2155, +6.3749] |
-| RL live | +0.2227 [-0.3245, +0.7698] | +0.1911 [-1.1459, +1.5281] | +0.2542 [-0.6037, +1.1122] | +4.8456 [+3.8656, +5.8256] | +9.3437 [+7.3055, +11.3819] | +0.3475 [-0.4046, +1.0997] |
-| BC live | +6.3792 [+4.3695, +8.3889] | +6.3671 [+3.0091, +9.7251] | +6.3913 [+1.6098, +11.1729] | +16.1107 [+11.7386, +20.4828] | +18.5779 [+14.3399, +22.8158] | +13.6436 [+8.6338, +18.6533] |
+| RL live | -9.7437 [-12.8082, -6.6791] | -11.1256 [-18.2565, -3.9947] | -8.3618 [-12.3167, -4.4069] | -9.8596 [-13.5300, -6.1891] | -12.5986 [-18.3719, -6.8252] | -7.1206 [-12.5019, -1.7392] |
+| BC live | +2.1581 [+1.6935, +2.6226] | +2.2524 [+1.1420, +3.3628] | +2.0637 [+1.3348, +2.7926] | +5.9399 [+4.1816, +7.6982] | +8.0082 [+5.2790, +10.7374] | +3.8717 [+1.9058, +5.8376] |
+| ArchB live | -0.0269 [-1.2543, +1.2004] | -0.0496 [-2.4790, +2.3798] | -0.0042 [-2.6173, +2.6088] | +1.3319 [-1.5041, +4.1679] | +0.5910 [-2.8479, +4.0299] | +2.0728 [-1.0381, +5.1837] |
 | Tuned MPC live | +2.1184 [+1.5563, +2.6805] | +1.9726 [+1.2002, +2.7451] | +2.2641 [+0.8746, +3.6536] | +5.7385 [+3.8392, +7.6377] | +7.6818 [+4.0534, +11.3102] | +3.7952 [+1.2155, +6.3749] |
-| Dropout live | +0.0848 [-0.3560, +0.5256] | +0.1630 [-0.6340, +0.9601] | +0.0067 [-0.9761, +0.9894] | +2.7936 [+1.3847, +4.2026] | +4.9504 [+2.5812, +7.3195] | +0.6369 [-1.2338, +2.5076] |
-| Prior gain | -3.3758 [-4.4513, -2.3002] | -3.7132 [-6.3904, -1.0359] | -3.0384 [-4.3958, -1.6809] | -4.4176 [-6.1667, -2.6686] | -6.0343 [-8.5736, -3.4949] | -2.8010 [-5.6572, +0.0551] |
-| Online gain | -0.1718 [-0.4357, +0.0921] | -0.0121 [-0.5660, +0.5418] | -0.3315 [-0.6626, -0.0005] | +0.5326 [-0.1909, +1.2560] | +0.8239 [-0.5184, +2.1663] | +0.2412 [-0.5695, +1.0519] |
-| Warm vs 24 | -22.6676 [-26.5055, -18.8296] | -22.0698 [-27.7935, -16.3462] | -23.2653 [-32.7172, -13.8134] | -34.7382 [-40.0438, -29.4327] | -37.9618 [-43.4268, -32.4968] | -31.5147 [-40.7379, -22.2916] |
-| Warm vs 72 | -21.7034 [-25.5348, -17.8719] | -20.9975 [-26.7954, -15.1996] | -22.4092 [-31.7425, -13.0759] | -33.0756 [-38.8517, -27.2994] | -36.4039 [-42.4316, -30.3762] | -29.7473 [-39.0681, -20.4264] |
-| L0_MPC_matched minus RL1 | -37.1054 [-39.2523, -34.9584] | -36.9561 [-40.0517, -33.8605] | -37.2547 [-42.6612, -31.8483] | -42.3533 [-48.1280, -36.5787] | -44.3614 [-48.4593, -40.2635] | -40.3452 [-49.9335, -30.7570] |
-| L_MPC_matched minus RL1 | -39.2238 [-41.5955, -36.8521] | -38.9287 [-42.2449, -35.6125] | -39.5188 [-45.5156, -33.5220] | -48.0918 [-54.4382, -41.7454] | -52.0432 [-57.2943, -46.7922] | -44.1404 [-54.7501, -33.5308] |
-| one_move_MPC minus RL1 | -37.8357 [-40.1736, -35.4977] | -37.7137 [-41.3920, -34.0355] | -37.9576 [-43.6648, -32.2503] | -47.4788 [-54.2678, -40.6899] | -52.0650 [-57.8762, -46.2539] | -42.8926 [-53.0731, -32.7122] |
-| BC_MPC_student minus RL1 | -38.3963 [-40.4029, -36.3898] | -38.4177 [-41.2331, -35.6024] | -38.3750 [-43.4842, -33.2657] | -46.9459 [-53.2855, -40.6063] | -50.9107 [-55.5380, -46.2834] | -42.9811 [-52.8450, -33.1173] |
-| own_skip6 minus RL1 | -22.3947 [-26.5549, -18.2346] | -21.3984 [-27.0324, -15.7643] | -23.3911 [-33.7760, -13.0061] | -35.9916 [-41.6050, -30.3781] | -39.4841 [-45.5986, -33.3697] | -32.4990 [-41.2301, -23.7680] |
-| L0_MPC_matched minus BC1 | +1.2910 [+0.7331, +1.8488] | +1.4617 [+0.9681, +1.9553] | +1.1202 [-0.3598, +2.6003] | +4.5926 [+3.0559, +6.1293] | +6.5493 [+3.3329, +9.7657] | +2.6359 [-1.6858, +6.9575] |
-| L_MPC_matched minus BC1 | -0.8274 [-1.4194, -0.2354] | -0.5110 [-1.0919, +0.0699] | -1.1439 [-2.5399, +0.2521] | -1.1459 [-3.3387, +1.0469] | -1.1325 [-3.3509, +1.0859] | -1.1593 [-6.3117, +3.9931] |
-| one_move_MPC minus BC1 | +0.5607 [+0.0843, +1.0371] | +0.7040 [-0.2469, +1.6549] | +0.4174 [-0.5184, +1.3531] | -0.5329 [-2.5072, +1.4413] | -1.1543 [-3.0928, +0.7841] | +0.0885 [-4.3371, +4.5140] |
-| own_skip6 minus BC1 | +16.0016 [+12.3665, +19.6368] | +17.0194 [+8.8754, +25.1634] | +14.9839 [+8.7887, +21.1791] | +10.9543 [+5.7186, +16.1901] | +11.4266 [+7.8219, +15.0312] | +10.4821 [+2.8803, +18.0839] |
-| Restricted MPC minus RL0 | -37.3281 [-39.4716, -35.1846] | -37.1472 [-39.8027, -34.4917] | -37.5090 [-43.1273, -31.8907] | -47.1989 [-52.8179, -41.5800] | -53.7051 [-58.6003, -48.8099] | -40.6928 [-50.2597, -31.1258] |
-| Restricted MPC minus BC0 | -5.0883 [-7.2358, -2.9407] | -4.9054 [-8.6795, -1.1313] | -5.2711 [-10.2224, -0.3198] | -11.5181 [-15.3272, -7.7090] | -12.0286 [-15.6929, -8.3642] | -11.0077 [-16.7761, -5.2393] |
+| Dropout live | -0.3723 [-0.8689, +0.1242] | -0.3056 [-1.3451, +0.7339] | -0.4390 [-1.4256, +0.5477] | +2.8373 [+0.2626, +5.4121] | +2.9577 [-1.2918, +7.2073] | +2.7169 [-0.3423, +5.7762] |
+| ArchB dropout live | +0.0840 [-0.4289, +0.5969] | -0.3214 [-1.2911, +0.6482] | +0.4894 [+0.0726, +0.9061] | -1.2566 [-3.9894, +1.4762] | -1.7658 [-3.8968, +0.3652] | -0.7475 [-4.7804, +3.2854] |
+| ArchB prior gain | -1.2825 [-2.6686, +0.1035] | -1.3962 [-5.2146, +2.4222] | -1.1688 [-2.4225, +0.0848] | -0.8472 [-2.3920, +0.6977] | -1.6711 [-3.0250, -0.3173] | -0.0232 [-3.2853, +3.2390] |
+| Prior gain | -3.8606 [-5.8690, -1.8522] | -3.7705 [-5.8388, -1.7023] | -3.9506 [-9.4062, +1.5051] | +9.1327 [+1.6981, +16.5672] | +2.7759 [-2.5326, +8.0844] | +15.4894 [+3.4532, +27.5256] |
+| Online gain | +15.6501 [+10.4649, +20.8353] | +13.8620 [+5.7679, +21.9561] | +17.4381 [+5.5989, +29.2773] | -8.7505 [-13.5572, -3.9439] | -11.2400 [-16.2818, -6.1981] | -6.2611 [-15.8094, +3.2871] |
+| Warm vs 24 | -13.5000 [-16.0534, -10.9466] | -14.4811 [-21.2701, -7.6920] | -12.5189 [-14.1066, -10.9313] | -20.8335 [-24.0425, -17.6244] | -27.5032 [-29.9654, -25.0410] | -14.1637 [-19.1092, -9.2183] |
+| Warm vs 72 | -13.3447 [-16.2252, -10.4642] | -14.5918 [-21.6152, -7.5685] | -12.0977 [-15.3082, -8.8871] | -18.1476 [-20.5627, -15.7325] | -24.1950 [-26.2387, -22.1514] | -12.1001 [-16.0282, -8.1720] |
+| L0_MPC_matched minus RL1 | -24.7428 [-27.8063, -21.6793] | -25.4261 [-32.1343, -18.7180] | -24.0595 [-29.6432, -18.4758] | -30.5792 [-36.1018, -25.0565] | -34.3428 [-39.3212, -29.3643] | -26.8156 [-35.9363, -17.6948] |
+| L_MPC_matched minus RL1 | -26.8612 [-30.2476, -23.4748] | -27.3988 [-34.3597, -20.4379] | -26.3236 [-33.1448, -19.5025] | -36.3177 [-42.4279, -30.2074] | -42.0246 [-46.2196, -37.8295] | -30.6107 [-40.5829, -20.6386] |
+| one_move_MPC minus RL1 | -25.4731 [-28.7928, -22.1534] | -26.1838 [-33.5036, -18.8639] | -24.7624 [-30.7759, -18.7489] | -35.7047 [-42.2103, -29.1990] | -42.0464 [-46.4654, -37.6274] | -29.3630 [-39.1160, -19.6100] |
+| BC_MPC_student_L1 minus RL1 | -26.8627 [-30.2204, -23.5050] | -27.6653 [-35.1720, -20.1586] | -26.0601 [-31.9422, -20.1781] | -36.8075 [-42.6925, -30.9226] | -42.5452 [-46.6491, -38.4412] | -31.0699 [-40.4818, -21.6581] |
+| own_skip6 minus RL1 | -10.0321 [-12.4482, -7.6161] | -9.8684 [-12.5427, -7.1941] | -10.1959 [-16.6772, -3.7146] | -24.2174 [-28.7740, -19.6608] | -29.4655 [-32.1062, -26.8248] | -18.9693 [-26.0700, -11.8687] |
+| L0_MPC_matched minus BC1 | +2.1199 [+1.6685, +2.5712] | +2.2392 [+1.0909, +3.3874] | +2.0006 [+1.4462, +2.5550] | +6.2284 [+4.6199, +7.8368] | +8.2024 [+4.7472, +11.6576] | +4.2544 [+1.7258, +6.7829] |
+| L_MPC_matched minus BC1 | +0.0015 [-0.4843, +0.4873] | +0.2665 [-0.3750, +0.9081] | -0.2635 [-1.3167, +0.7897] | +0.4899 [-0.3087, +1.2884] | +0.5206 [-0.2703, +1.3115] | +0.4592 [-1.0506, +1.9690] |
+| one_move_MPC minus BC1 | +1.3896 [+1.1131, +1.6662] | +1.4815 [+0.9925, +1.9706] | +1.2977 [+0.7059, +1.8896] | +1.1029 [+0.1965, +2.0092] | +0.4988 [-0.5071, +1.5046] | +1.7070 [+0.3881, +3.0258] |
+| own_skip6 minus BC1 | +16.8306 [+12.9256, +20.7356] | +17.7969 [+8.7977, +26.7961] | +15.8642 [+9.4139, +22.3146] | +12.5901 [+7.4406, +17.7396] | +13.0796 [+9.1479, +17.0114] | +12.1006 [+3.5360, +20.6652] |
+| L0_MPC_matched minus ArchB1 | -1.2102 [-2.4275, +0.0071] | -1.3222 [-3.7174, +1.0731] | -1.0982 [-3.6872, +1.4908] | +5.9422 [+3.0261, +8.8582] | +7.7973 [+2.9997, +12.5950] | +4.0870 [+0.1847, +7.9893] |
+| L_MPC_matched minus ArchB1 | -3.3286 [-4.8193, -1.8378] | -3.2948 [-6.1278, -0.4618] | -3.3623 [-6.6413, -0.0833] | +0.2037 [-2.5160, +2.9234] | +0.1155 [-4.0802, +4.3113] | +0.2919 [-3.0133, +3.5971] |
+| one_move_MPC minus ArchB1 | -1.9405 [-3.3690, -0.5119] | -2.0798 [-4.9356, +0.7760] | -1.8011 [-4.7951, +1.1929] | +0.8167 [-1.3599, +2.9933] | +0.0937 [-3.1498, +3.3372] | +1.5396 [-1.3628, +4.4421] |
+| BC_MPC_student_L1 minus ArchB1 | -3.3301 [-4.8424, -1.8178] | -3.5614 [-6.6449, -0.4778] | -3.0988 [-6.1750, -0.0226] | -0.2862 [-2.3772, +1.8048] | -0.4050 [-4.2137, +3.4036] | -0.1673 [-2.2323, +1.8976] |
+| own_skip6 minus ArchB1 | +13.5005 [+9.5211, +17.4799] | +14.2355 [+4.3505, +24.1206] | +12.7654 [+7.0650, +18.4658] | +12.3039 [+6.3567, +18.2512] | +12.6746 [+7.1390, +18.2102] | +11.9333 [+3.6984, +20.1682] |
+| Restricted MPC minus RL0 | -14.9991 [-17.2465, -12.7518] | -14.3005 [-18.1940, -10.4070] | -15.6978 [-20.6209, -10.7746] | -20.7196 [-25.2823, -16.1569] | -21.7442 [-28.5545, -14.9338] | -19.6950 [-28.5273, -10.8627] |
+| Restricted MPC minus BC0 | -0.0382 [-0.1570, +0.0806] | -0.0133 [-0.1905, +0.1640] | -0.0631 [-0.3523, +0.2262] | +0.2885 [-0.6156, +1.1925] | +0.1942 [-0.8036, +1.1921] | +0.3827 [-1.7240, +2.4893] |
+| Restricted MPC minus ArchB0 | -1.1833 [-1.6738, -0.6927] | -1.2725 [-1.5376, -1.0075] | -1.0940 [-2.4761, +0.2882] | +4.6103 [+0.6453, +8.5753] | +7.2063 [+1.1732, +13.2395] | +2.0143 [-0.8315, +4.8601] |
 | MPC live W + V | +1.4953 [+1.2331, +1.7575] | +1.4402 [+1.1184, +1.7619] | +1.5504 [+0.8742, +2.2265] | +3.2669 [+1.7998, +4.7340] | +4.9992 [+2.4363, +7.5622] | +1.5346 [+0.3349, +2.7342] |
-| RL live W + V | -1.3779 [-1.7553, -1.0004] | -1.3326 [-2.2157, -0.4495] | -1.4232 [-2.0638, -0.7825] | +1.7003 [+0.9272, +2.4733] | +3.0434 [+1.5353, +4.5514] | +0.3572 [-0.0959, +0.8102] |
-| Retention margin | -1.4720 [-2.1541, -0.7900] | -1.3870 [-2.7328, -0.0412] | -1.5570 [-2.9966, -0.1175] | +0.2548 [-2.1869, +2.6965] | +3.1983 [-1.1439, +7.5405] | -2.6886 [-4.8312, -0.5461] |
-| BC live W + V | +1.0134 [+0.2290, +1.7978] | +1.0375 [-0.0804, +2.1554] | +0.9893 [-0.9974, +2.9760] | +5.9478 [+3.8868, +8.0089] | +8.2462 [+6.3181, +10.1743] | +3.6494 [+1.1914, +6.1075] |
-| BC retention margin | +4.6845 [+2.8464, +6.5227] | +4.7890 [+1.1913, +8.3866] | +4.5801 [+0.6375, +8.5227] | +11.5199 [+7.5486, +15.4912] | +12.4324 [+8.1339, +16.7309] | +10.6074 [+6.4322, +14.7826] |
+| RL live W + V | -13.9910 [-16.5861, -11.3958] | -14.7917 [-21.2683, -8.3150] | -13.1903 [-16.4540, -9.9265] | -10.6084 [-12.4319, -8.7848] | -15.3729 [-19.0532, -11.6926] | -5.8438 [-8.8292, -2.8584] |
+| Retention margin | -11.4384 [-14.6203, -8.2565] | -12.7037 [-20.1166, -5.2908] | -10.1730 [-14.6249, -5.7212] | -14.4504 [-17.9099, -10.9909] | -18.7440 [-23.7720, -13.7160] | -10.1567 [-15.7644, -4.5490] |
+| BC live W + V | +1.5796 [+1.1059, +2.0533] | +1.6019 [+0.9666, +2.2371] | +1.5573 [+0.3367, +2.7779] | +3.1378 [+2.0693, +4.2064] | +4.9124 [+3.0837, +6.7411] | +1.3632 [+0.4018, +2.3247] |
+| BC retention margin | +0.4634 [+0.1051, +0.8216] | +0.6743 [-0.0424, +1.3910] | +0.2524 [-0.2681, +0.7729] | +1.3491 [+0.4541, +2.2442] | +1.8627 [+0.9383, +2.7871] | +0.8355 [-0.9762, +2.6473] |
+| ArchB live W + V | -4.5398 [-5.4347, -3.6449] | -4.5230 [-6.5246, -2.5213] | -4.5566 [-6.2183, -2.8949] | -2.2411 [-3.3068, -1.1754] | -0.1869 [-1.5581, +1.1843] | -4.2953 [-5.6640, -2.9266] |
+| ArchB retention margin | -1.7216 [-3.0321, -0.4112] | -1.6278 [-4.3541, +1.0986] | -1.8155 [-4.4657, +0.8347] | -3.2589 [-6.3794, -0.1384] | -5.5544 [-9.4919, -1.6170] | -0.9634 [-4.4717, +2.5450] |
 
 H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. Stressed is the equal-weight mean of those two cells. Each panel covers all 16 cells.
 
-| Arm | A mean Y | B mean Y | Stressed Y |
+| Arm (ArchB = paired-branch simulator RL) | A mean Y | B mean Y | Stressed Y |
 |---|---|---|---|
 | zero | 786.53185 | 791.21787 | 745.82954 |
 | own_line_h_H | 794.05881 | 795.35186 | 722.78710 |
@@ -169,20 +300,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 773.99250 | 776.93620 | 713.73409 |
 | L_MPC_tuned | 772.01986 | 774.67209 | 707.99560 |
 | one_move_MPC | 773.23484 | 776.23334 | 708.60857 |
-| RL0_hybrid | 811.13969 | 814.44516 | 760.93303 |
-| RL1_hybrid | 810.94858 | 814.19092 | 756.08742 |
-| RL1_hybrid_plain | 807.23542 | 811.15257 | 751.66977 |
-| RL_drop_L0 | 787.58353 | 792.42128 | 745.64275 |
-| RL_drop_L1 | 787.42049 | 792.41462 | 742.84911 |
-| RL1_scratch72 | 789.95107 | 791.78172 | 723.01183 |
-| RL1_online24 | 788.87875 | 790.92560 | 721.34918 |
-| RL1_offline_only | 810.93647 | 813.85941 | 756.61999 |
-| BC_MPC_student | 772.53084 | 775.81596 | 709.14150 |
-| BC_MPC_student_L0 | 778.89792 | 782.20731 | 725.25221 |
+| RL0_hybrid | 788.29300 | 792.63398 | 734.45367 |
+| RL1_hybrid | 799.41862 | 800.99573 | 744.31326 |
+| RL1_hybrid_plain | 795.64809 | 797.04514 | 753.44592 |
+| RL_drop_L0 | 799.16340 | 802.32936 | 734.12862 |
+| RL_drop_L1 | 799.46900 | 802.76835 | 731.29129 |
+| RL1_scratch72 | 784.82680 | 788.89807 | 726.16567 |
+| RL1_online24 | 784.93756 | 788.47679 | 723.47980 |
+| RL1_offline_only | 813.28064 | 818.43384 | 735.56271 |
+| BC_MPC_student_L1 | 771.75332 | 774.93560 | 707.50572 |
+| BC_MPC_student_L0 | 774.00575 | 776.99929 | 713.44564 |
+| ArchB_L0 | 775.26503 | 778.03017 | 709.12380 |
+| ArchB_L1 | 775.31468 | 778.03440 | 707.79189 |
+| ArchB_plain | 773.91849 | 776.86556 | 706.94474 |
+| ArchB_drop_L0 | 774.86209 | 778.30542 | 710.96896 |
+| ArchB_drop_L1 | 775.18352 | 777.81606 | 712.22558 |
 
 #### Broad
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 788.8749 [784.9909, 792.7588] | 200.5937 | 387.6874 | 588.2811 | 817.0314 | 22.3281 | 21.8750 | 100.0000% | 98.7412% | 24.1578 |
 | own_line_h_H | 794.7053 [790.1379, 799.2728] | 188.6198 | 417.4658 | 606.0856 | 830.7754 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.6288 |
@@ -194,20 +330,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 775.4643 [772.2443, 778.6844] | 189.6338 | 396.1967 | 585.8305 | 814.3759 | 9.4531 | 22.4766 | 100.0000% | 98.7419% | 24.6698 |
 | L_MPC_tuned | 773.3460 [770.1948, 776.4972] | 189.0107 | 395.3245 | 584.3353 | 814.5317 | 7.2500 | 22.2500 | 100.0000% | 98.7410% | 24.6562 |
 | one_move_MPC | 774.7341 [771.5724, 777.8958] | 190.2897 | 394.1546 | 584.4443 | 816.5399 | 6.4375 | 22.6406 | 100.0000% | 98.7419% | 24.7036 |
-| RL0_hybrid | 812.7924 [808.5989, 816.9859] | 195.5081 | 421.7762 | 617.2843 | 846.1723 | 26.9531 | 31.0312 | 100.0000% | 98.7441% | 25.6265 |
-| RL1_hybrid | 812.5697 [808.2801, 816.8593] | 193.9076 | 424.7546 | 618.6622 | 855.3658 | 21.1953 | 28.7891 | 100.0000% | 98.7549% | 25.8765 |
-| RL1_hybrid_plain | 809.1940 [804.4779, 813.9101] | 191.1984 | 426.7972 | 617.9956 | 841.9099 | 21.5938 | 27.0156 | 100.0000% | 98.7459% | 25.8420 |
-| RL_drop_L0 | 790.0024 [785.7497, 794.2551] | 199.3467 | 391.3089 | 590.6557 | 825.2297 | 20.3984 | 23.5078 | 100.0000% | 98.7448% | 24.4749 |
-| RL_drop_L1 | 789.9176 [785.8754, 793.9597] | 198.4504 | 393.0167 | 591.4671 | 833.8132 | 18.4062 | 23.2578 | 100.0000% | 98.7527% | 24.6668 |
-| RL1_scratch72 | 790.8664 [786.2811, 795.4517] | 189.1914 | 412.4836 | 601.6750 | 853.3805 | 6.2578 | 24.9141 | 100.0000% | 98.7549% | 25.7412 |
-| RL1_online24 | 789.9022 [785.4511, 794.3533] | 189.5201 | 410.8619 | 600.3820 | 826.1764 | 6.5000 | 22.5234 | 100.0000% | 98.7448% | 25.2354 |
-| RL1_offline_only | 812.3979 [808.1365, 816.6594] | 193.6640 | 425.0699 | 618.7339 | 847.2732 | 21.3750 | 25.3281 | 100.0000% | 98.7527% | 25.7795 |
-| BC_MPC_student | 774.1734 [770.7880, 777.5588] | 189.2611 | 395.6511 | 584.9123 | 815.4389 | 7.7969 | 21.6719 | 100.0000% | 98.7394% | 24.6384 |
-| BC_MPC_student_L0 | 780.5526 [777.0133, 784.0919] | 194.6269 | 391.2987 | 585.9257 | 814.3760 | 14.6250 | 21.9609 | 100.0000% | 98.7394% | 24.3909 |
+| RL0_hybrid | 790.4635 [786.7914, 794.1356] | 194.5584 | 401.3467 | 595.9051 | 832.1096 | 15.4219 | 28.0703 | 100.0000% | 98.7452% | 24.9674 |
+| RL1_hybrid | 800.2072 [795.5333, 804.8810] | 190.3111 | 419.5849 | 609.8960 | 835.6555 | 14.6875 | 25.1406 | 100.0000% | 98.7405% | 25.4762 |
+| RL1_hybrid_plain | 796.3466 [791.9142, 800.7790] | 194.8488 | 406.6490 | 601.4978 | 833.3968 | 20.3672 | 31.3203 | 100.0000% | 98.7448% | 25.1088 |
+| RL_drop_L0 | 800.7464 [797.0888, 804.4040] | 191.2482 | 418.2500 | 609.4982 | 854.5671 | 10.1953 | 25.8750 | 100.0000% | 98.7462% | 25.8687 |
+| RL_drop_L1 | 801.1187 [797.7824, 804.4550] | 190.3642 | 420.3902 | 610.7544 | 839.7049 | 8.1875 | 25.6797 | 100.0000% | 98.7448% | 25.6560 |
+| RL1_scratch72 | 786.8624 [782.7244, 791.0004] | 194.5717 | 397.7189 | 592.2907 | 824.2283 | 9.0156 | 21.8594 | 100.0000% | 98.7433% | 24.7536 |
+| RL1_online24 | 786.7072 [783.0440, 790.3704] | 192.8222 | 401.0628 | 593.8850 | 842.3947 | 8.1875 | 39.9922 | 100.0000% | 98.7401% | 25.0413 |
+| RL1_offline_only | 815.8572 [811.2548, 820.4597] | 194.6234 | 426.6103 | 621.2338 | 835.7903 | 11.1875 | 25.8047 | 100.0000% | 98.7430% | 25.5395 |
+| BC_MPC_student_L1 | 773.3445 [770.2310, 776.4579] | 188.8949 | 395.5548 | 584.4496 | 813.8914 | 7.0625 | 21.8516 | 100.0000% | 98.7437% | 24.6621 |
+| BC_MPC_student_L0 | 775.5025 [772.2944, 778.7106] | 189.4733 | 396.5559 | 586.0292 | 813.6221 | 9.5000 | 22.4453 | 100.0000% | 98.7437% | 24.6668 |
+| ArchB_L0 | 776.6476 [773.4266, 779.8686] | 190.1646 | 396.3183 | 586.4830 | 824.7979 | 5.4375 | 24.5781 | 100.0000% | 98.7509% | 24.8990 |
+| ArchB_L1 | 776.6745 [773.1159, 780.2332] | 185.6518 | 405.3709 | 591.0227 | 832.2098 | 3.6094 | 27.4609 | 100.0000% | 98.7459% | 25.2335 |
+| ArchB_plain | 775.3920 [772.6001, 778.1839] | 187.1383 | 401.1154 | 588.2537 | 840.5853 | 3.2266 | 43.9375 | 100.0000% | 98.7412% | 25.0897 |
+| ArchB_drop_L0 | 776.5838 [773.0133, 780.1542] | 190.1936 | 396.1965 | 586.3901 | 818.3735 | 6.4766 | 23.0859 | 100.0000% | 98.7491% | 24.7478 |
+| ArchB_drop_L1 | 776.4998 [772.7648, 780.2348] | 189.6847 | 397.1304 | 586.8151 | 817.9499 | 4.1875 | 23.0938 | 100.0000% | 98.7430% | 24.7687 |
 
 #### H360
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 653.4192 [645.6281, 661.2102] | 150.9892 | 351.4407 | 502.4300 | 666.4298 | 159.0000 | 150.0000 | 100.0000% | 99.4167% | 31.9849 |
 | own_line_h_H | 629.4330 [625.1078, 633.7582] | 131.9753 | 365.4825 | 497.4578 | 669.9606 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 33.3619 |
@@ -219,20 +360,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 621.0124 [615.4399, 626.5849] | 131.7834 | 357.4456 | 489.2290 | 661.6292 | 64.8750 | 152.1250 | 100.0000% | 99.4167% | 32.6168 |
 | L_MPC_tuned | 613.3306 [609.7253, 616.9358] | 129.1008 | 355.1289 | 484.2298 | 662.7327 | 41.5000 | 151.8750 | 100.0000% | 99.4167% | 32.6168 |
 | one_move_MPC | 613.3088 [610.1627, 616.4548] | 129.7091 | 353.8905 | 483.5996 | 665.3224 | 31.8750 | 153.3750 | 100.0000% | 99.4167% | 32.7814 |
-| RL0_hybrid | 674.7175 [668.0666, 681.3684] | 149.3553 | 376.0069 | 525.3622 | 707.8922 | 191.3750 | 215.1250 | 100.0000% | 99.4167% | 33.8299 |
-| RL1_hybrid | 665.3738 [658.0562, 672.6914] | 143.0550 | 379.2639 | 522.3188 | 699.3239 | 150.6250 | 190.8750 | 100.0000% | 99.4167% | 33.8980 |
-| RL1_hybrid_plain | 659.3395 [650.7246, 667.9545] | 139.1654 | 381.0088 | 520.1742 | 684.0612 | 151.3750 | 180.1250 | 100.0000% | 99.4167% | 33.8280 |
-| RL_drop_L0 | 653.6095 [643.7921, 663.4268] | 148.0855 | 357.4384 | 505.5239 | 669.7627 | 144.6250 | 160.1250 | 100.0000% | 99.4167% | 32.3978 |
-| RL_drop_L1 | 648.6591 [640.3336, 656.9846] | 144.6710 | 359.3171 | 503.9881 | 669.1627 | 130.3750 | 157.0000 | 100.0000% | 99.4167% | 32.5701 |
-| RL1_scratch72 | 628.9699 [624.9607, 632.9790] | 133.6387 | 361.6925 | 495.3312 | 688.0598 | 46.8750 | 164.8750 | 100.0000% | 99.4167% | 33.3888 |
-| RL1_online24 | 627.4120 [624.0524, 630.7717] | 134.0459 | 359.3202 | 493.3661 | 667.8442 | 49.0000 | 151.6250 | 100.0000% | 99.4167% | 32.8487 |
-| RL1_offline_only | 666.1977 [658.7099, 673.6856] | 143.2271 | 379.7434 | 522.9706 | 688.2145 | 153.8750 | 173.2500 | 100.0000% | 99.4167% | 33.7771 |
-| BC_MPC_student | 614.4631 [610.5155, 618.4107] | 129.6530 | 355.1571 | 484.8101 | 660.9278 | 45.2500 | 148.1250 | 100.0000% | 99.4167% | 32.5796 |
-| BC_MPC_student_L0 | 633.0409 [627.6359, 638.4460] | 139.9846 | 353.0716 | 493.0563 | 661.2848 | 105.0000 | 149.8750 | 100.0000% | 99.4167% | 32.3048 |
+| RL0_hybrid | 642.7566 [634.6108, 650.9024] | 140.5210 | 361.7146 | 502.2356 | 682.4072 | 106.3750 | 184.7500 | 100.0000% | 99.4167% | 33.0362 |
+| RL1_hybrid | 655.3552 [651.4413, 659.2690] | 137.7467 | 379.8618 | 517.6085 | 681.1771 | 106.1250 | 168.7500 | 100.0000% | 99.4167% | 33.4744 |
+| RL1_hybrid_plain | 658.1311 [649.7523, 666.5099] | 139.1270 | 379.8770 | 519.0041 | 683.7213 | 118.1250 | 200.0000 | 100.0000% | 99.4167% | 33.6617 |
+| RL_drop_L0 | 636.3473 [630.2424, 642.4523] | 132.5328 | 371.2818 | 503.8146 | 689.1534 | 57.3750 | 171.2500 | 100.0000% | 99.4167% | 33.7112 |
+| RL_drop_L1 | 633.3896 [627.1023, 639.6769] | 129.5508 | 374.2880 | 503.8388 | 682.5729 | 35.3750 | 168.7500 | 100.0000% | 99.4167% | 33.6030 |
+| RL1_scratch72 | 631.1601 [627.0117, 635.3086] | 139.1164 | 352.9274 | 492.0437 | 668.1805 | 62.3750 | 145.8750 | 100.0000% | 99.4167% | 32.4544 |
+| RL1_online24 | 627.8520 [623.3310, 632.3730] | 135.5617 | 356.7286 | 492.2903 | 697.1708 | 53.2500 | 234.6250 | 100.0000% | 99.4167% | 32.9223 |
+| RL1_offline_only | 644.1152 [636.6338, 651.5966] | 136.2720 | 371.5713 | 507.8432 | 680.4392 | 80.1250 | 169.5000 | 100.0000% | 99.4167% | 33.2817 |
+| BC_MPC_student_L1 | 612.8100 [609.5776, 616.0424] | 128.5404 | 355.7291 | 484.2696 | 661.5930 | 37.6250 | 149.2500 | 100.0000% | 99.4167% | 32.6474 |
+| BC_MPC_student_L0 | 620.8182 [615.7713, 625.8651] | 131.6362 | 357.5458 | 489.1820 | 660.7962 | 66.0000 | 151.5000 | 100.0000% | 99.4167% | 32.6181 |
+| ArchB_L0 | 613.8061 [607.2034, 620.4088] | 126.1377 | 361.5306 | 487.6683 | 675.6309 | 31.6250 | 162.8750 | 100.0000% | 99.4167% | 33.5736 |
+| ArchB_L1 | 613.2150 [608.6307, 617.7994] | 125.3598 | 362.4954 | 487.8552 | 668.2105 | 18.5000 | 170.6250 | 100.0000% | 99.4167% | 33.1623 |
+| ArchB_plain | 611.5439 [607.1373, 615.9505] | 124.6899 | 362.1641 | 486.8540 | 691.2878 | 14.8750 | 246.5000 | 100.0000% | 99.4167% | 33.3111 |
+| ArchB_drop_L0 | 615.9066 [609.8736, 621.9396] | 127.5179 | 360.8708 | 488.3887 | 665.5634 | 39.8750 | 155.7500 | 100.0000% | 99.4167% | 33.1372 |
+| ArchB_drop_L1 | 617.6724 [611.3076, 624.0372] | 125.9250 | 365.8224 | 491.7474 | 665.0600 | 16.0000 | 155.6250 | 100.0000% | 99.4167% | 33.3053 |
 
 #### H600
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 838.2399 [831.7448, 844.7350] | 245.4482 | 347.3436 | 592.7917 | 839.0503 | 54.8750 | 16.7500 | 100.0000% | 98.8542% | 19.2112 |
 | own_line_h_H | 816.1411 [805.5181, 826.7642] | 223.3560 | 369.4292 | 592.7852 | 840.3896 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.2271 |
@@ -244,246 +390,387 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 806.4558 [793.6004, 819.3112] | 224.5627 | 357.3304 | 581.8931 | 828.0163 | 27.5000 | 15.5000 | 100.0000% | 98.8455% | 19.6592 |
 | L_MPC_tuned | 802.6606 [789.2458, 816.0754] | 222.3021 | 358.0564 | 580.3585 | 829.1879 | 22.6250 | 15.0000 | 100.0000% | 98.8455% | 19.7772 |
 | one_move_MPC | 803.9084 [790.9097, 816.9071] | 223.1068 | 357.6949 | 580.8016 | 834.0562 | 20.6250 | 15.5000 | 100.0000% | 98.8455% | 19.9116 |
-| RL0_hybrid | 847.1486 [837.9147, 856.3824] | 234.7145 | 377.7197 | 612.4341 | 860.3864 | 51.0000 | 19.6250 | 100.0000% | 98.8628% | 20.3244 |
-| RL1_hybrid | 846.8010 [837.9282, 855.6739] | 234.7241 | 377.3529 | 612.0770 | 872.8805 | 50.8750 | 21.8750 | 100.0000% | 98.8889% | 20.4484 |
-| RL1_hybrid_plain | 844.0000 [836.0911, 851.9089] | 232.6529 | 378.6941 | 611.3471 | 853.5342 | 53.3750 | 20.3750 | 100.0000% | 98.8628% | 20.3511 |
-| RL_drop_L0 | 837.6760 [828.9777, 846.3744] | 244.2579 | 349.1603 | 593.4182 | 844.3954 | 54.0000 | 18.5000 | 100.0000% | 98.8542% | 19.3493 |
-| RL_drop_L1 | 837.0391 [828.6041, 845.4742] | 243.3759 | 350.2873 | 593.6632 | 856.8120 | 54.7500 | 18.0000 | 100.0000% | 98.8715% | 19.5346 |
-| RL1_scratch72 | 817.0538 [805.4845, 828.6231] | 224.8586 | 367.3366 | 592.1952 | 870.5535 | 19.3750 | 20.2500 | 100.0000% | 98.8889% | 20.5342 |
-| RL1_online24 | 815.2863 [804.3817, 826.1909] | 225.3494 | 364.5875 | 589.9369 | 837.8852 | 18.7500 | 15.2500 | 100.0000% | 98.8542% | 20.0016 |
-| RL1_offline_only | 847.0423 [837.8684, 856.2161] | 234.5986 | 377.8450 | 612.4436 | 858.4575 | 50.8750 | 17.5000 | 100.0000% | 98.8715% | 20.2625 |
-| BC_MPC_student | 803.8199 [791.2522, 816.3877] | 222.6826 | 358.4548 | 581.1374 | 829.8510 | 21.6250 | 14.0000 | 100.0000% | 98.8542% | 19.8054 |
-| BC_MPC_student_L0 | 817.4635 [807.8630, 827.0640] | 232.6767 | 352.1101 | 584.7868 | 830.6246 | 34.8750 | 15.2500 | 100.0000% | 98.8542% | 19.4837 |
+| RL0_hybrid | 826.1508 [816.4755, 835.8261] | 232.1078 | 361.9352 | 594.0430 | 853.9620 | 37.3750 | 22.7500 | 100.0000% | 98.8281% | 19.8797 |
+| RL1_hybrid | 833.2714 [823.9944, 842.5483] | 233.3846 | 366.5022 | 599.8868 | 844.4070 | 38.8750 | 18.2500 | 100.0000% | 98.8628% | 19.8362 |
+| RL1_hybrid_plain | 848.7607 [829.3570, 868.1645] | 238.8120 | 371.1368 | 609.9488 | 854.2091 | 65.2500 | 29.8750 | 100.0000% | 98.8542% | 20.0334 |
+| RL_drop_L0 | 831.9099 [822.8710, 840.9488] | 238.1062 | 355.6975 | 593.8037 | 857.0530 | 42.5000 | 20.1250 | 100.0000% | 98.8368% | 19.7587 |
+| RL_drop_L1 | 829.1930 [820.0854, 838.3005] | 236.4751 | 356.2427 | 592.7178 | 843.9151 | 40.3750 | 20.1250 | 100.0000% | 98.8542% | 19.6098 |
+| RL1_scratch72 | 821.1712 [812.7180, 829.6245] | 234.2783 | 352.6146 | 586.8929 | 842.2790 | 30.5000 | 15.7500 | 100.0000% | 98.8628% | 19.6327 |
+| RL1_online24 | 819.1076 [810.3145, 827.9008] | 232.4582 | 354.1912 | 586.6494 | 858.8996 | 28.5000 | 33.6250 | 100.0000% | 98.8455% | 19.7578 |
+| RL1_offline_only | 827.0102 [812.7932, 841.2272] | 227.1166 | 372.7770 | 599.8936 | 845.7799 | 28.1250 | 18.3750 | 100.0000% | 98.8542% | 20.2172 |
+| BC_MPC_student_L1 | 802.2014 [789.5453, 814.8575] | 222.0050 | 358.1914 | 580.1964 | 828.3313 | 21.7500 | 14.5000 | 100.0000% | 98.8455% | 19.7806 |
+| BC_MPC_student_L0 | 806.0731 [792.4811, 819.6652] | 224.5135 | 357.0462 | 581.5596 | 827.5516 | 27.6250 | 16.2500 | 100.0000% | 98.8455% | 19.6542 |
+| ArchB_L0 | 804.4415 [790.4967, 818.3864] | 221.4517 | 361.5382 | 582.9898 | 846.3840 | 19.0000 | 19.6250 | 100.0000% | 98.8889% | 20.1698 |
+| ArchB_L1 | 802.3687 [790.9452, 813.7923] | 215.0836 | 372.2016 | 587.2852 | 856.1477 | 13.3750 | 27.7500 | 100.0000% | 98.8628% | 20.5873 |
+| ArchB_plain | 802.3456 [793.0738, 811.6174] | 216.2251 | 369.8954 | 586.1205 | 871.9833 | 13.2500 | 48.3750 | 100.0000% | 98.8542% | 20.5619 |
+| ArchB_drop_L0 | 806.0313 [793.5807, 818.4819] | 222.5533 | 360.9247 | 583.4780 | 834.8081 | 20.8750 | 15.8750 | 100.0000% | 98.8889% | 19.9742 |
+| ArchB_drop_L1 | 806.7788 [790.8858, 822.6718] | 221.4256 | 363.9276 | 585.3532 | 833.3368 | 17.8750 | 15.8750 | 100.0000% | 98.8542% | 20.0369 |
 
 ### Forecast companions and empirical negative controls
 
 The fixed and split layouts have zero flexible share and four berths. Both pass rival tokens to the live neural controllers. The table reports actual restricted minus live costs. Signals retain link_one. Launch exposes the speed cap at launch. These rows use the same eight days per stratum. Nonzero paired differences in the captive layouts can reflect differences between fitted policies. These two controls have no prespecified pass threshold.
 
-| Condition | MPC live | RL live | BC live | Dropout live | BC1 Y | RL1 Y |
-|---|---|---|---|---|---|---|
-| signals | +5.2291 [+3.5239, +6.9343] | +5.4461 [+4.4372, +6.4550] | +17.4066 [+11.8781, +22.9351] | +1.9223 [+0.5147, +3.3299] | 716.93941 | 764.48962 |
-| signals H360 | +7.4387 [+3.8607, +11.0166] | +10.5258 [+8.5801, +12.4715] | +19.9238 [+14.2833, +25.5642] | +4.2884 [+2.5001, +6.0768] | 622.24203 | 673.47273 |
-| signals H600 | +3.0195 [+1.1946, +4.8445] | +0.3664 [-0.2936, +1.0264] | +14.8893 [+8.5649, +21.2137] | -0.4439 [-2.2939, +1.4062] | 811.63678 | 855.50651 |
-| launch | +8.4014 [+5.8533, +10.9494] | +4.7575 [+3.6393, +5.8757] | +18.9127 [+14.8222, +23.0032] | +1.0452 [-1.1799, +3.2704] | 706.30059 | 756.16018 |
-| launch H360 | +10.1202 [+5.8125, +14.4278] | +9.1985 [+7.1299, +11.2671] | +21.6479 [+17.4874, +25.8083] | +2.1113 [-1.2291, +5.4518] | 611.31523 | 665.48820 |
-| launch H600 | +6.6826 [+2.9256, +10.4395] | +0.3164 [-0.4385, +1.0713] | +16.1775 [+11.2860, +21.0691] | -0.0208 [-2.6992, +2.6575] | 801.28594 | 846.83216 |
-| fixed | +0.0000 [+0.0000, +0.0000] | -6.1360 [-10.2086, -2.0635] | +3.4556 [+1.6536, +5.2576] | +0.5618 [+0.1794, +0.9443] | 811.63439 | 848.60021 |
-| fixed H360 | +0.0000 [+0.0000, +0.0000] | -7.7376 [-10.4453, -5.0299] | +3.1172 [+1.7675, +4.4668] | +1.1603 [+0.4036, +1.9170] | 690.49078 | 729.94301 |
-| fixed H600 | +0.0000 [+0.0000, +0.0000] | -4.5345 [-10.4325, +1.3635] | +3.7940 [+0.3670, +7.2210] | -0.0367 [-0.2939, +0.2206] | 932.77799 | 967.25742 |
-| split | +0.0000 [+0.0000, +0.0000] | -6.1208 [-10.1787, -2.0628] | +3.4556 [+1.6536, +5.2576] | +0.5655 [+0.1802, +0.9509] | 811.63439 | 848.64158 |
-| split H360 | +0.0000 [+0.0000, +0.0000] | -7.7070 [-10.3844, -5.0297] | +3.1172 [+1.7675, +4.4668] | +1.1677 [+0.4072, +1.9282] | 690.49078 | 730.02574 |
-| split H600 | +0.0000 [+0.0000, +0.0000] | -4.5345 [-10.4325, +1.3635] | +3.7940 [+0.3670, +7.2210] | -0.0367 [-0.2939, +0.2206] | 932.77799 | 967.25742 |
+| Condition (ArchB = paired-branch simulator RL) | MPC live | RL live | BC live | ArchB live | Dropout live | ArchB dropout live | RL1 Y | BC1 Y | ArchB1 Y |
+|---|---|---|---|---|---|---|---|---|---|
+| signals | +5.2291 [+3.5239, +6.9343] | -9.1754 [-13.9681, -4.3827] | +5.8073 [+4.0797, +7.5349] | +1.6376 [-2.2306, +5.5057] | +3.9964 [+0.1457, +7.8471] | -1.5857 [-3.7707, +0.5993] | 752.69195 | 715.82731 | 715.68001 |
+| signals H360 | +7.4387 [+3.8607, +11.0166] | -12.4820 [-19.6074, -5.3566] | +8.3186 [+5.5235, +11.1136] | +1.0049 [-2.5706, +4.5805] | +3.5103 [-2.7128, +9.7334] | -2.3650 [-4.8864, +0.1564] | 664.21887 | 620.39766 | 621.73176 |
+| signals H600 | +3.0195 [+1.1946, +4.8445] | -5.8688 [-9.8296, -1.9080] | +3.2961 [+1.1263, +5.4659] | +2.2702 [-2.7938, +7.3341] | +4.4825 [+0.4733, +8.4917] | -0.8064 [-3.6011, +1.9882] | 841.16504 | 811.25697 | 809.62826 |
+| launch | +8.4014 [+5.8533, +10.9494] | -7.6234 [-12.4274, -2.8194] | +8.4889 [+5.6813, +11.2965] | +1.4581 [-1.3248, +4.2410] | +2.7612 [-1.4339, +6.9563] | +0.9508 [-1.4780, +3.3796] | 742.48404 | 705.17148 | 707.81331 |
+| launch H360 | +10.1202 [+5.8125, +14.4278] | -9.0013 [-14.9818, -3.0209] | +10.9389 [+7.2537, +14.6240] | +0.9399 [-1.4422, +3.3219] | +2.7270 [-3.2425, +8.6966] | +0.0095 [-1.6982, +1.7173] | 651.84289 | 610.36816 | 613.15879 |
+| launch H600 | +6.6826 [+2.9256, +10.4395] | -6.2455 [-11.9670, -0.5240] | +6.0389 [+1.8920, +10.1859] | +1.9763 [-1.8350, +5.7876] | +2.7954 [-1.1993, +6.7901] | +1.8921 [-1.5262, +5.3103] | 833.12520 | 799.97480 | 802.46784 |
+| fixed | +0.0000 [+0.0000, +0.0000] | +5.8983 [+1.3910, +10.4055] | +0.3843 [-1.4886, +2.2573] | -0.7327 [-4.3050, +2.8396] | +9.0597 [+5.2674, +12.8520] | -0.2979 [-2.0250, +1.4291] | 825.00785 | 811.16447 | 816.45378 |
+| fixed H360 | +0.0000 [+0.0000, +0.0000] | +2.3187 [-2.3802, +7.0175] | -1.8327 [-2.9548, -0.7106] | -1.5683 [-3.2916, +0.1551] | +8.1417 [+3.2350, +13.0483] | -0.0878 [-0.8849, +0.7093] | 702.36328 | 691.29008 | 690.84578 |
+| fixed H600 | +0.0000 [+0.0000, +0.0000] | +9.4779 [+3.5242, +15.4315] | +2.6014 [-1.4226, +6.6253] | +0.1029 [-5.9863, +6.1920] | +9.9777 [+6.3521, +13.6034] | -0.5081 [-3.9377, +2.9215] | 947.65241 | 931.03887 | 942.06178 |
+| split | +0.0000 [+0.0000, +0.0000] | +5.8983 [+1.3910, +10.4055] | +0.3843 [-1.4886, +2.2573] | -0.7327 [-4.3050, +2.8396] | +8.9640 [+4.9428, +12.9852] | -0.2979 [-2.0250, +1.4291] | 825.00785 | 811.16447 | 816.45378 |
+| split H360 | +0.0000 [+0.0000, +0.0000] | +2.3187 [-2.3802, +7.0175] | -1.8327 [-2.9548, -0.7106] | -1.5683 [-3.2916, +0.1551] | +7.9480 [+2.5441, +13.3519] | -0.0878 [-0.8849, +0.7093] | 702.36328 | 691.29008 | 690.84578 |
+| split H600 | +0.0000 [+0.0000, +0.0000] | +9.4779 [+3.5242, +15.4315] | +2.6014 [-1.4226, +6.6253] | +0.1029 [-5.9863, +6.1920] | +9.9800 [+6.2929, +13.6672] | -0.5081 [-3.9377, +2.9215] | 947.65241 | 931.03887 | 942.06178 |
 
 The placebo uses an independent own_skip6 donor for each day and stratum, aligned by the scheduled origin. Only rival event channels change. Positive shuffled minus live cost indicates a benefit from correct alignment. The residual is the restricted twin’s cost minus shuffled cost.
 
-| Arm | Live Y | Shuffled Y | Shuffled minus live | Residual gain |
+| Arm (ArchB = paired-branch simulator RL) | Live Y | Shuffled Y | Shuffled minus live | Residual gain |
 |---|---|---|---|---|
 | L_MPC_matched | 707.99560 | 715.47784 | +7.4822 [+5.1400, +9.8245] | -1.7438 [-4.0777, +0.5902] |
-| RL1_hybrid | 756.08742 | 756.93449 | +0.8471 [+0.0664, +1.6277] | +3.9985 [+3.1550, +4.8421] |
-| BC_MPC_student | 709.14150 | 715.16789 | +6.0264 [+3.1709, +8.8818] | +10.0843 [+4.8671, +15.3015] |
+| RL1_hybrid | 744.31326 | 742.62013 | -1.6931 [-3.7872, +0.4010] | -8.1665 [-10.8880, -5.4450] |
+| BC_MPC_student_L1 | 707.50572 | 714.63742 | +7.1317 [+4.4582, +9.8052] | -1.1918 [-3.7576, +1.3740] |
+| ArchB_L1 | 707.79189 | 712.16572 | +4.3738 [+2.6909, +6.0567] | -3.0419 [-6.4128, +0.3289] |
 
 L_MPC_matched lost its positive gain after shuffling (+5.73849 to -1.74375 s/pax).
 
-RL1_hybrid retained a positive gain after shuffling (+4.84562 to +3.99854 s/pax).
+RL1_hybrid had no positive gain to remove (-9.85958 to -8.16646 s/pax).
 
-BC_MPC_student retained a positive gain after shuffling (+16.11070 to +10.08432 s/pax).
+BC_MPC_student_L1 lost its positive gain after shuffling (+5.93992 to -1.19178 s/pax).
+
+ArchB_L1 lost its positive gain after shuffling (+1.33190 to -3.04193 s/pax).
 
 ### Safeguards by operating cell
 
 Each entry is the worst mean loss across the matched planners and applicable low-compute rivals over eight days. Completion losses are percentage points. The JSON lists all comparator-level losses.
 
-| Pair | Cell | Core harm | Background harm | Core loss pp | Background loss pp |
+| Pair (ArchB = paired-branch simulator RL) | Cell | Core harm | Background harm | Core loss pp | Background loss pp |
 |---|---|---|---|---|---|
-| RL | (360, 'sigma_45', 0.5, 0.6) | 33.96042 | 28.93082 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 0.5, 1.0) | 40.01242 | 37.19651 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 2.0, 0.6) | 37.57415 | 43.34358 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 2.0, 1.0) | 35.80008 | 39.70057 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 0.5, 0.6) | 42.12344 | 29.74358 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 0.5, 1.0) | 52.06504 | 38.39609 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 2.0, 0.6) | 37.67884 | 43.95252 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 2.0, 1.0) | 36.13230 | 40.00755 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 0.5, 0.6) | 37.59776 | 40.49566 | 0.00000 | -0.01447 |
-| RL | (600, 'sigma_75', 0.5, 1.0) | 36.55007 | 44.45069 | 0.00000 | -0.03472 |
-| RL | (600, 'sigma_75', 2.0, 0.6) | 39.14952 | 46.12297 | 0.00000 | -0.01447 |
-| RL | (600, 'sigma_75', 2.0, 1.0) | 38.32591 | 50.21285 | 0.00000 | -0.01736 |
-| RL | (600, 'sigma_120', 0.5, 0.6) | 42.74056 | 41.54225 | 0.00000 | -0.01447 |
-| RL | (600, 'sigma_120', 0.5, 1.0) | 44.14043 | 44.86415 | 0.00000 | -0.03472 |
-| RL | (600, 'sigma_120', 2.0, 0.6) | 36.51183 | 46.63932 | 0.00000 | -0.01447 |
-| RL | (600, 'sigma_120', 2.0, 1.0) | 40.21966 | 50.59644 | 0.00000 | -0.01736 |
-| BC | (360, 'sigma_45', 0.5, 0.6) | -0.29323 | 0.84887 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 0.5, 1.0) | 1.49441 | -1.23646 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 2.0, 0.6) | 1.30807 | 1.93681 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 2.0, 1.0) | -0.50441 | 0.56240 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 0.5, 0.6) | 1.50254 | 0.37899 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 0.5, 1.0) | 1.15434 | -0.70135 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 2.0, 0.6) | 1.58548 | 2.16536 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 2.0, 1.0) | 0.02762 | 0.63906 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 0.5, 0.6) | -0.61675 | 5.37471 | 0.00000 | 0.04340 |
-| BC | (600, 'sigma_75', 0.5, 1.0) | 1.81569 | 2.21372 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 2.0, 0.6) | 1.17676 | 1.57451 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 2.0, 1.0) | 1.57142 | 2.00842 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 0.5, 0.6) | -0.69390 | 4.51939 | 0.00000 | 0.04340 |
-| BC | (600, 'sigma_120', 0.5, 1.0) | 1.15931 | 1.83464 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 2.0, 0.6) | 1.18500 | 1.37399 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 2.0, 1.0) | 2.26022 | 1.93394 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 0.5, 0.6) | 29.86120 | 25.27214 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 0.5, 1.0) | 31.76555 | 19.73391 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 2.0, 0.6) | 30.52650 | 27.10017 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 2.0, 1.0) | 16.17113 | 12.24005 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 0.5, 0.6) | 31.75625 | 25.44549 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 0.5, 1.0) | 42.54516 | 19.58417 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 2.0, 0.6) | 36.42441 | 27.54158 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 2.0, 1.0) | 21.18156 | 12.26172 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 0.5, 0.6) | 19.21582 | 27.42708 | 0.00000 | 0.04340 |
+| RL | (600, 'sigma_75', 0.5, 1.0) | 21.12005 | 16.50712 | 0.00000 | -0.00868 |
+| RL | (600, 'sigma_75', 2.0, 0.6) | 33.04796 | 35.60590 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 2.0, 1.0) | 15.11992 | 11.70807 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_120', 0.5, 0.6) | 23.19727 | 28.83738 | 0.00000 | 0.04340 |
+| RL | (600, 'sigma_120', 0.5, 1.0) | 31.06992 | 16.39071 | 0.00000 | -0.00868 |
+| RL | (600, 'sigma_120', 2.0, 0.6) | 33.85384 | 35.70862 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_120', 2.0, 1.0) | 18.03294 | 12.11354 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 0.5, 0.6) | -0.10482 | -0.78611 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 0.5, 1.0) | 0.20625 | -0.64307 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 2.0, 0.6) | -0.25124 | -0.50252 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 2.0, 1.0) | -0.49328 | 0.44406 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 0.5, 0.6) | 0.28314 | -1.31823 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 0.5, 1.0) | -0.49875 | -0.03620 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 2.0, 0.6) | 0.02845 | -0.58793 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 2.0, 1.0) | -0.15238 | 0.53516 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 0.5, 0.6) | -0.46300 | 0.11806 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 0.5, 1.0) | -0.01035 | 1.08299 | 0.00000 | 0.00868 |
+| BC | (600, 'sigma_75', 2.0, 0.6) | 0.66656 | 0.36675 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 2.0, 1.0) | 1.52852 | 0.94670 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 0.5, 0.6) | -1.78353 | -0.71137 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 0.5, 1.0) | -0.45918 | 0.31502 | 0.00000 | 0.00868 |
+| BC | (600, 'sigma_120', 2.0, 0.6) | 0.58062 | 0.31887 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 2.0, 1.0) | 1.79251 | 1.12465 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 0.5, 0.6) | 3.51159 | 12.31441 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 0.5, 1.0) | 1.06488 | 7.51677 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 2.0, 0.6) | 1.73320 | 16.56302 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 2.0, 1.0) | 1.27273 | 7.79323 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 0.5, 0.6) | 1.88138 | 12.60955 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 0.5, 1.0) | 0.40504 | 6.61755 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 2.0, 0.6) | 5.62676 | 16.73620 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 2.0, 1.0) | 3.10883 | 7.43396 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 0.5, 0.6) | 4.19477 | 35.35865 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 0.5, 1.0) | 3.55391 | 29.12726 | 0.00000 | -0.00868 |
+| ArchB | (600, 'sigma_75', 2.0, 0.6) | 6.43631 | 25.10807 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 2.0, 1.0) | 7.30215 | 16.70078 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 0.5, 0.6) | 3.05849 | 35.46571 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 0.5, 1.0) | 0.16732 | 28.13142 | 0.00000 | -0.00868 |
+| ArchB | (600, 'sigma_120', 2.0, 0.6) | 7.70258 | 24.37688 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 2.0, 1.0) | 7.34740 | 16.49314 | 0.00000 | 0.00000 |
 
 ### Independent action and value diagnostics
 
-As a post-fit diagnostic, we recomputed the core residual at the selected final RL1 offline weights on the behavior archive. The residual averaged -24.60339 s/pax with SD 24.15637. It was negative on 83.705% of decisions. The 12,634 reference actions had a mean target of -25.80029 and the remaining actions -22.89858 s/pax. The reference prediction is always zero.
+At the selected RL1 offline weights we recomputed the core target on the behavior archive. It averaged -1.59688 s/pax with SD 11.11245. It was negative on 50.595% of decisions. The 12,634 reference actions had a mean residual of **-1.4994458791587815 s/pax** and the remaining actions -1.73567 s/pax. The reference prediction is identically zero. Holding these weights, rows and traces fixed, subtracting the mean would have given -19.489580 s/pax on reference actions. The measured expectile minus mean was -17.990134 s/pax.
 
-RL1 Panel A stressed starts use first-decision mean values plus measured initial costs. Mean signed error was -24.72183 s/pax. Each day-cell contributes 16 evenly spaced core decisions. A uniform non-reference action and the reference share a restored prefix, traffic tape and greedy continuation. RL1 predicted lower costs for 128 of 128 alternatives. Observed outcomes included 45 beneficial alternatives and 73 harmful outside ±0.05 s/pax. Coverage was 92.188%. Mean two-action regret was 0.851108 s/pax. Audit time was 12.80 s including 8 full episodes, 8 prefix replays and 256 suffixes.
+Both frozen policies use their own Panel A stressed trajectories. Start estimates sum the first-decision mean value and measured initial costs. For each day-cell, 16 evenly spaced core decisions pair a uniform alternative with the reference from the same restored prefix, exogenous tape and policy continuation. MAE compares predicted and realized differences on all pairs. Balanced sign accuracy averages the two class recalls outside the closed ±0.05 s/pax band. Predicted ties select the reference. Core ΔY determines the ROADMAP gate and regret. The companion uses the same predictions and the same 128 pairs, adding background passenger seconds per core passenger. It has its own informative subset under the same tie band.
+
+| Policy (ArchB = paired-branch simulator RL) | Starts | MAPE | Bias | Pairs | Beneficial | Harmful | Predicted cheaper | Coverage | Balanced sign | Paired MAE | Mean regret |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| RL1_hybrid | 16 | 2.523% | -12.03077 | 128 | 44 | 77 | 47 | 94.531% | 54.708% | 2.407683 | 0.457722 |
+| ArchB_L1 | 16 | 1.752% | -10.30959 | 128 | 40 | 82 | 28 | 95.312% | 62.683% | 0.701408 | 0.162334 |
+
+
+| Policy (ArchB = paired-branch simulator RL) | Stationary pairs | Outside band | Stationary balanced sign | Stationary paired MAE |
+|---|---|---|---|---|
+| RL1_hybrid | 128 | 120 | 54.863% | 2.455869 |
+| ArchB_L1 | 128 | 119 | 64.881% | 0.695141 |
+
+
+| Held-out audit (ArchB = paired-branch simulator RL) | Full episodes | Prefix replays | Suffixes | Wall s |
+|---|---|---|---|---|
+| RL1_hybrid | 8 | 8 | 256 | 10.93 |
+| ArchB_L1 | 8 | 8 | 256 | 11.38 |
 
 ### CPU batch-one latency in milliseconds
 
-AMD Ryzen 9 7945HX with Radeon Graphics. One thread. Cold is the first controller request with weights resident. Each subsequent request includes queue and load extraction, ETA lookup, feasible menu, decision and masking on a shared own_skip6 trace. The deadline column counts requests exceeding one simulation second.
+AMD Ryzen 9 7945HX with Radeon Graphics. One thread. Cold is the first controller request with weights resident. Each subsequent request includes queue and load extraction, ETA lookup, feasible menu, decision and masking on a shared own_skip6 trace. The missed column counts requests exceeding one simulation second.
 
-| Controller | Cold | p50 | p95 | p99 | Max | Missed |
+| Controller (ArchB = paired-branch simulator RL) | Cold | p50 | p95 | p99 | Max | Missed |
 |---|---|---|---|---|---|---|
-| L_MPC_matched | 1.723639 | 0.404410 | 1.024757 | 1.217512 | 1.363997 | 0 |
-| one_move_MPC | 0.560269 | 0.262121 | 0.359894 | 0.449075 | 0.693813 | 0 |
-| BC_MPC_student_L0 | 2.116101 | 0.406205 | 0.521930 | 0.685284 | 0.990522 | 0 |
-| BC_MPC_student | 0.567221 | 0.381404 | 0.476075 | 0.607442 | 0.816360 | 0 |
-| RL1_hybrid | 0.519110 | 0.370542 | 0.473843 | 0.573177 | 0.894544 | 0 |
+| L_MPC_matched | 1.659108 | 0.379350 | 0.989074 | 1.197510 | 1.325484 | 0 |
+| one_move_MPC | 0.466288 | 0.264473 | 0.353659 | 0.398528 | 0.436057 | 0 |
+| BC_MPC_student_L0 | 2.265399 | 0.452889 | 0.523348 | 0.580288 | 1.052939 | 0 |
+| BC_MPC_student_L1 | 0.664809 | 0.437177 | 0.517391 | 0.562154 | 0.669973 | 0 |
+| RL1_hybrid | 0.611342 | 0.428667 | 0.521469 | 0.576553 | 1.154797 | 0 |
+| ArchB_L1 | 0.758263 | 0.426445 | 0.518103 | 0.565780 | 0.737142 | 0 |
 
 ### Independent native SUMO 1.25.0 reconciliation
 
-Each engine recomputed its own decisions. The original six-policy check and the additional restricted student check have separate ledgers.
+Each engine recomputed its own decisions on both highlighted cells on each of the four Panel A days under link_one. The checks compare minimum dwell, release times, final exchanges, all visit fields, passenger carriers, boarding and exit clocks, and denials. Native stop and trip outputs are reconciled independently.
 
-| Group | Exact | Visit differences | Passenger differences | Max abs ΔY | Premature | Missed | Teleports | Warnings | Metric differences | Wall s |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Original six arms | 48/48 | 0/53760 | 0/215040 | 0.000000000 | 0 | 0 | 0 | 0 | 0 | 11.79 |
-| BC restricted | 8/8 | 0/8960 | 0/35840 | 0.000000000 | 0 | 0 | 0 | 0 | 0 | 3.48 |
+| Arm (ArchB = paired-branch simulator RL) | Episodes | Visit diffs | Passenger diffs | Premature | Missed | Teleports | Warnings | Metric diffs | Max abs ΔY |
+|---|---|---|---|---|---|---|---|---|---|
+| L0_MPC_matched | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| L_MPC_matched | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| one_move_MPC | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| BC_MPC_student_L0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| BC_MPC_student_L1 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| RL0_hybrid | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| RL1_hybrid | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| ArchB_L0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| ArchB_L1 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
 
-The checks compare minimum dwell, release times, final exchanges, all visit fields, passenger carriers, boarding and exit clocks, and denial counts. Native stop and trip outputs are also reconciled independently.
+Exact parity on 72/72 episodes across 80,640 stop visits and 322,560 passengers. Wall time was 16.98 s.
 
-The 3,888 fast results include per-direction passenger cost and fleet time checks through the full tail. The absolute passenger-cost tolerance was 1e-9 s/pax.
+The 4,864 fast results include per-direction passenger cost and fleet time checks through the full tail. The absolute passenger-cost tolerance was 1e-9 s/pax.
 
 ## Training seed 43
 
 ### Decision scorecard
 
-| Pair | Gate | Status | Evidence |
+| Pair (ArchB = paired-branch simulator RL) | Gate | Status | Evidence |
 |---|---|---|---|
-| RL | Physical integrity | PASS | 48/48 exact, 0 fast violations, 7/7 information and trace checks |
+| RL | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
 | RL | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
-| RL | Learned live gain | PASS | A, B +8.932419, +7.858395 |
-| RL | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -16.067035, -7.957234, -24.176836 |
-| RL | Day-shuffle falsification | FAIL | Restricted minus shuffled RL1 -11.535169 s/pax |
-| RL | Point superiority | FAIL | Full MPC minus RL1 -27.108162 |
-| RL | Best low-compute rival | FAIL | BC_MPC_student minus RL1 -26.240615 |
-| RL | Engineering margin | FAIL | RL1 loss +27.108162, p99 0.688740 vs 1.220489 ms |
-| RL | 1 s/pax vs low-compute rivals | FAIL | Worst RL1 loss +26.240615 vs BC_MPC_student |
-| RL | CPU measurement | PASS | 5 arms, 1,000 warm requests each, one thread |
+| RL | Learned live gain | FAIL | A, B -0.257519, +0.397031 |
+| RL | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -24.462849, -25.325945, -23.599753 |
+| RL | Day-shuffle falsification | FAIL | Restricted minus shuffled RL1 -22.633301 s/pax |
+| RL | Point superiority | FAIL | Full MPC minus RL1 -24.443838 |
+| RL | Best low-compute rival | FAIL | BC_MPC_student_L1 minus RL1 -24.065831 |
+| RL | Engineering margin | FAIL | RL1 loss +24.443838, p99 0.715126 vs 1.096433 ms |
+| RL | 1 s/pax vs low-compute rivals | FAIL | Worst RL1 loss +24.065831 vs BC_MPC_student_L1 |
+| RL | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
 | RL | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
 | RL | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
 | RL | Background completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
-| RL | Core harm | FAIL | 58.440937 s/pax vs one_move_MPC at (360, 'sigma_75', 0.5, 1.0), limit 5 |
-| RL | Background harm | FAIL | 23.291840 s/pax vs L0_MPC_matched at (600, 'sigma_120', 0.5, 1.0), limit 5 |
-| RL | Start value | PASS | MAPE 3.5126% over 16 starts |
-| RL | Action sign | FAIL | Balanced accuracy 53.6720%, 119/128 outside band |
+| RL | Core harm | FAIL | 38.950547 s/pax vs one_move_MPC at (360, 'sigma_75', 0.5, 1.0), limit 5 |
+| RL | Background harm | FAIL | 55.403212 s/pax vs BC_MPC_student_L1 at (600, 'sigma_120', 0.5, 0.6), limit 5 |
+| RL | Start value | PASS | MAPE 2.8937% over 16 starts |
+| RL | Action sign | FAIL | Balanced accuracy 45.1603%, 119/128 outside band |
 | RL | Three training seeds | PASS | 42, 43, 44 |
 | RL | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
-| BC | Physical integrity | PASS | 48/48 + 8/8 exact, 0 fast violations, 7/7 information and trace checks |
+| BC | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
 | BC | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
-| BC | Learned live gain | PASS | A, B +1.297432, +2.018674 |
-| BC | Numerical 80% retention | PASS | Pooled, H360, H600 margins +0.355582, +0.602844, +0.108320 |
-| BC | Day-shuffle falsification | PASS | Restricted minus shuffled BC1 -0.832812 s/pax |
-| BC | Point superiority | FAIL | Full MPC minus BC1 -0.867547 |
-| BC | Best low-compute rival | PASS | one_move_MPC minus BC1 +0.520564 |
-| BC | Engineering margin | PASS | BC1 loss +0.867547, p99 0.696763 vs 1.220489 ms |
-| BC | 1 s/pax vs low-compute rivals | PASS | Worst BC1 loss -0.520564 vs one_move_MPC |
-| BC | CPU measurement | PASS | 5 arms, 1,000 warm requests each, one thread |
+| BC | Learned live gain | PASS | A, B +1.757836, +1.892414 |
+| BC | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -0.707647, -0.857664, -0.557630 |
+| BC | Day-shuffle falsification | PASS | Restricted minus shuffled BC1 -2.969837 s/pax |
+| BC | Point superiority | FAIL | Full MPC minus BC1 -0.378007 |
+| BC | Best low-compute rival | PASS | one_move_MPC minus BC1 +1.010104 |
+| BC | Engineering margin | PASS | BC1 loss +0.378007, p99 0.702225 vs 1.096433 ms |
+| BC | 1 s/pax vs low-compute rivals | PASS | Worst BC1 loss -1.010104 vs one_move_MPC |
+| BC | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
 | BC | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
 | BC | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
-| BC | Background completion | PASS | 0.028935 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
-| BC | Core harm | PASS | 2.813737 s/pax vs L_MPC_matched at (360, 'sigma_75', 0.5, 0.6), limit 5 |
-| BC | Background harm | FAIL | 8.523727 s/pax vs L_MPC_matched at (600, 'sigma_75', 0.5, 0.6), limit 5 |
+| BC | Background completion | PASS | 0.008681 pp vs own_skip6 at (600, 'sigma_75', 0.5, 1.0), limit 0.1 |
+| BC | Core harm | PASS | 1.847461 s/pax vs L_MPC_matched at (600, 'sigma_75', 2.0, 1.0), limit 5 |
+| BC | Background harm | PASS | 0.995660 s/pax vs L0_MPC_matched at (600, 'sigma_75', 0.5, 1.0), limit 5 |
 | BC | Three training seeds | PASS | 42, 43, 44 |
 | BC | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
+| ArchB | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
+| ArchB | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
+| ArchB | Learned live gain | FAIL | A, B -3.724019, -3.011022 |
+| ArchB | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -6.332927, -8.024305, -4.641549 |
+| ArchB | Day-shuffle falsification | FAIL | Restricted minus shuffled ArchB1 -5.775436 s/pax |
+| ArchB | Point superiority | FAIL | Full MPC minus ArchB1 -5.736596 |
+| ArchB | Best low-compute rival | FAIL | BC_MPC_student_L1 minus ArchB1 -5.358589 |
+| ArchB | Engineering margin | FAIL | ArchB1 loss +5.736596, p99 0.736219 vs 1.096433 ms |
+| ArchB | 1 s/pax vs low-compute rivals | FAIL | Worst ArchB1 loss +5.358589 vs BC_MPC_student_L1 |
+| ArchB | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
+| ArchB | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
+| ArchB | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
+| ArchB | Background completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
+| ArchB | Core harm | FAIL | 10.995312 s/pax vs L_MPC_matched at (600, 'sigma_120', 2.0, 1.0), limit 5 |
+| ArchB | Background harm | FAIL | 16.020110 s/pax vs BC_MPC_student_L1 at (600, 'sigma_120', 0.5, 0.6), limit 5 |
+| ArchB | Start value | PASS | MAPE 2.5356% over 16 starts |
+| ArchB | Action sign | FAIL | Balanced accuracy 56.2500%, 120/128 outside band |
+| ArchB | Three training seeds | PASS | 42, 43, 44 |
+| ArchB | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
 
 Retention divides each stressed live gain by the matched MPC live gain. A weak restricted twin can inflate retention. The restricted loss column compares each restricted learner to restricted MPC on the broad panel. Waiting, riding and total changes compare each live learner with full MPC on that same panel in seconds per passenger.
 
-| Pair | Stressed | H360 | H600 | Restricted loss | ΔW | ΔV | ΔY |
+| Pair (ArchB = paired-branch simulator RL) | Stressed | H360 | H600 | Restricted loss | ΔW | ΔV | ΔY |
 |---|---|---|---|---|---|---|---|
-| RL | -199.987% | -23.586% | -557.040% | +33.38520 | +11.67232 | +3.76353 | +27.10816 |
-| BC | 86.196% | 87.848% | 82.854% | +0.40723 | +0.38926 | +0.08902 | +0.86755 |
+| RL | -346.294% | -249.688% | -541.834% | +22.39522 | +0.07462 | +24.29460 | +24.44384 |
+| BC | 67.668% | 68.835% | 65.307% | +0.08476 | +0.25049 | -0.12298 | +0.37801 |
+| ArchB | -30.359% | -24.459% | -42.301% | +0.25070 | -1.29895 | +8.33450 | +5.73660 |
 
 The point and engineering claims are separate. The engineering check allows 1 s/pax loss against full MPC and requires a lower CPU p99. The 0.1 ms p99 aspiration is descriptive. The retention margin subtracts 80% of matched MPC live gain from learned live gain. Both highlighted strata and their average are shown. The low-compute rivals are one_move_MPC, the live student and own_skip6. When assessing the student, we exclude self-comparisons.
 
 ### Validation and interaction budget
 
-The training pool had run for 404.50 s when this seed was recorded. The following times include each candidate’s own validation overhead. The core Monte Carlo return SD is 310.9732 s/pax. Advantage SD uses the final offline target refresh and the same physical units.
+The trajectory and student training pool had run for 413.26 s when this seed was recorded. The following times include each candidate’s own validation overhead. The core Monte Carlo return SD is 310.9732 s/pax. Advantage SD uses the final offline target refresh and the same physical units.
 
-| Offline arm | Alpha | Validation Y | Advantage SD | Updates | Wall s |
+| Offline arm | Alpha | Validation Y | Advantage SD | Reference n | Post-fit mean residual | Mismatched mean | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|
+| RL0_hybrid | 0.01 | 826.36486 | 10.4231 | 12634 | 0.13446514024611547 | -29.673611343568098 | 10000 | 170.89 |
+| RL0_hybrid | 0.05 | 820.64208 | 10.0066 | 12634 | -1.983987131311119 | -9.638376039732375 | 10000 | 171.27 |
+| RL1_hybrid | 0.01 | 853.28860 | 10.4455 | 12634 | -0.7438722101078659 | -24.76056927108103 | 10000 | 151.43 |
+| RL1_hybrid | 0.05 | 822.62680 | 10.1886 | 12634 | -0.8155371437041381 | -21.41819899392369 | 10000 | 156.82 |
+| RL1_hybrid_plain | 0.01 | 827.08085 | 13.3542 | 12634 | -1.2831610122630557 | -31.134132714269885 | 10000 | 147.20 |
+| RL1_hybrid_plain | 0.05 | 814.48738 | 12.2235 | 12634 | 1.1441490651189343 | -43.02132128704184 | 10000 | 148.80 |
+| RL_drop | 0.01 | 834.07876 | 12.7794 | 12634 | -0.2601225569186341 | -37.076596909862886 | 10000 | 151.62 |
+| RL_drop | 0.05 | 834.63451 | 10.6383 | 12634 | -1.0812185340704357 | -21.974557262723494 | 10000 | 149.45 |
+| BC_MPC_student_L1 | BC | 782.83920 | — | — | — | — | 10000 | 138.39 |
+| BC_MPC_student_L0 | BC | 784.36443 | — | — | — | — | 10000 | 138.53 |
+
+The post-fit core target on reference actions equals its residual in s/pax. For online models this uses replay through the selected batch, with the newest batch centered at the mean. Batch zero has no selected replay.
+
+| Online arm | Offline α | Initial Y | Best batch | Validation Y | Days | Decisions | Unique holds | Reference n | Post-fit mean residual | Mismatched mean | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RL0_hybrid | 0.05 | 820.64208 | 1 | 808.96342 | 24 | 10752 | 61 | 851 | -0.16406761492058133 | -0.16406761492058133 | 900 | 68.86 |
+| RL1_hybrid | 0.05 | 822.62680 | 1 | 807.98747 | 24 | 10752 | 61 | 765 | 0.3390072110143336 | 0.3390072110143336 | 900 | 68.41 |
+| RL1_hybrid_plain | 0.05 | 814.48738 | 1 | 806.80461 | 24 | 10752 | 61 | 1092 | -0.12603053453627025 | -0.12603053453627025 | 900 | 69.29 |
+| RL_drop | 0.01 | 834.07876 | 1 | 805.50257 | 24 | 10752 | 61 | 627 | 0.11717088753071157 | 0.11717088753071157 | 900 | 90.39 |
+| RL1_scratch72 | none | 800.87422 | 0 | 800.87422 | 72 | 32256 | 61 | — | — | — | 2700 | 246.25 |
+| RL1_online24 | none | 800.87422 | 4 | 796.15924 | 24 | 10752 | 61 | 5085 | 2.7783225719545577 | -59.83092856928884 | 900 | 93.72 |
+
+### Student checkpoint selection and paired-branch training
+
+Each student completed all five blocks. Bold scores mark the retained checkpoint on the eight validation days.
+
+| Student | 2,000 | 4,000 | 6,000 | 8,000 | 10,000 | Selected update |
+|---|---|---|---|---|---|---|
+| BC_MPC_student_L1 | 783.19270 | 783.00637 | 783.05424 | **782.83920** | 783.09891 | 8000 |
+| BC_MPC_student_L0 | **784.36443** | 784.85731 | 785.24097 | 785.06908 | 784.93911 | 2000 |
+
+The final training scores and predicted hold counts use every teacher decision at update 10,000, before restoring the selected checkpoint. Other holds include off-grid reference and feeder commands.
+
+| Student | Final CE | Train accuracy | 0 s | 15 s | 30 s | 45 s | 60 s | Other |
+|---|---|---|---|---|---|---|---|---|
+| BC_MPC_student_L1 | 0.064690 | 97.405% | 18466 | 841 | 462 | 307 | 732 | 696 |
+| BC_MPC_student_L0 | 0.053050 | 98.065% | 18390 | 776 | 519 | 257 | 605 | 957 |
+
+For paired-branch simulator RL the three validation columns show core Y at each candidate update. The SD uses all feasible stationary differences in the cumulative buffer. The reference check covers all four physical cost components.
+
+| Arm (ArchB = paired-branch simulator RL) | Iteration | Days | New states | Buffer | Suffixes | Stationary SD | Max abs ΔF(r) | 1,000 | 2,000 | 3,000 | Best step | Kept | Rollout s | Fit s | Val s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB_L0 | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 791.12626 | 792.08840 | 791.48794 | 1000 | — | 194.47 | 20.00 | 15.71 |
+| ArchB_L0 | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2805 | 1.2317123 | 0.0 | 788.20747 | 790.36546 | 790.67840 | 1000 | — | 245.40 | 18.47 | 14.52 |
+| ArchB_L0 | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2758 | 1.2486102 | 0.0 | 783.53470 | 783.99380 | 786.31710 | 1000 | yes | 239.71 | 18.56 | 13.40 |
+| ArchB_L1 | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 789.53270 | 791.88418 | 794.41158 | 1000 | — | 199.16 | 21.41 | 14.56 |
+| ArchB_L1 | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2785 | 1.2928569 | 0.0 | 787.55484 | 787.31086 | 789.56909 | 2000 | — | 253.02 | 18.61 | 15.67 |
+| ArchB_L1 | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2730 | 1.2867302 | 0.0 | 786.62022 | 787.37715 | 788.44711 | 1000 | yes | 247.26 | 19.99 | 14.61 |
+| ArchB_plain | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 789.65112 | 791.29851 | 791.62130 | 1000 | — | 194.53 | 21.24 | 15.99 |
+| ArchB_plain | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2783 | 1.2265258 | 0.0 | 786.53964 | 788.58028 | 788.05785 | 1000 | yes | 252.92 | 18.27 | 15.25 |
+| ArchB_plain | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2735 | 1.2201221 | 0.0 | 790.00807 | 788.57932 | 790.51366 | 2000 | — | 243.64 | 19.41 | 14.57 |
+| ArchB_drop | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 792.63655 | 791.64749 | 791.63063 | 3000 | — | 196.99 | 20.49 | 27.61 |
+| ArchB_drop | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2778 | 1.1967722 | 0.0 | 784.75715 | 788.49641 | 788.20345 | 1000 | yes | 253.59 | 20.82 | 27.78 |
+| ArchB_drop | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2747 | 1.1561548 | 0.0 | 785.30867 | 786.69804 | 787.91021 | 1000 | — | 248.91 | 14.57 | 20.54 |
+
+Vehicle-seconds and decisions cover the base episodes and all fork suffixes. Each base day counts once, plus that day's suffix vehicle-seconds divided by its base vehicle-seconds. Validation rollouts are counted separately. Wall times include all three iterations and validation.
+
+| Arm (ArchB = paired-branch simulator RL) | Base episodes | States | Suffixes | Vehicle s | Decisions | Equivalent episodes | Val episodes | Val vehicle s | Val decisions | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB_L0 | 24 | 1,536 | 8,367 | 233,900,998 | 2,623,369 | 2,570.54 | 72 | 6,525,068 | 72,576 | 9,000 | 780.29 |
+| ArchB_L1 | 24 | 1,536 | 8,319 | 232,006,613 | 2,606,737 | 2,557.85 | 72 | 6,533,914 | 72,576 | 9,000 | 804.35 |
+| ArchB_plain | 24 | 1,536 | 8,322 | 230,383,564 | 2,606,058 | 2,552.03 | 72 | 6,515,773 | 72,576 | 9,000 | 795.88 |
+| ArchB_drop | 24 | 1,536 | 8,329 | 233,230,151 | 2,611,727 | 2,561.48 | 144 | 13,144,709 | 145,152 | 9,000 | 831.35 |
+
+The ArchB_L1 paired-branch simulator RL training audit compares the two objectives on identical feasible holds. Affected means at least one action changes background cost. The last columns give mean minimizing holds in seconds, taking the shorter hold for ties within 1e−9 s/pax. These are realized branch optima under the frozen continuations.
+
+| Core slot | States | Affected | Changed optimum | Core hold | Stationary hold |
 |---|---|---|---|---|---|
-| RL0_hybrid | 0.01 | 832.76942 | 26.9618 | 10000 | 135.69 |
-| RL0_hybrid | 0.05 | 827.88226 | 28.3312 | 10000 | 140.50 |
-| RL1_hybrid | 0.01 | 832.32497 | 27.9007 | 10000 | 157.74 |
-| RL1_hybrid | 0.05 | 892.14013 | 28.6562 | 10000 | 162.81 |
-| RL1_hybrid_plain | 0.01 | 821.06934 | 28.6965 | 10000 | 156.43 |
-| RL1_hybrid_plain | 0.05 | 822.20380 | 28.7532 | 10000 | 158.86 |
-| RL_drop | 0.01 | 830.37546 | 28.3233 | 10000 | 159.10 |
-| RL_drop | 0.05 | 833.04913 | 28.1714 | 10000 | 164.57 |
-| BC_MPC_student | BC | 782.54819 | — | 10000 | 115.60 |
-| BC_MPC_student_L0 | BC | 786.23632 | — | 10000 | 114.37 |
+| 0 | 192 | 190 | 53 | 19.172 | 10.979 |
+| 1 | 192 | 0 | 0 | 13.964 | 13.964 |
+| 2 | 192 | 0 | 0 | 13.302 | 13.302 |
+| 3 | 192 | 0 | 0 | 10.198 | 10.198 |
+| 4 | 192 | 3 | 0 | 12.302 | 12.302 |
+| 5 | 192 | 12 | 0 | 15.000 | 15.000 |
+| 6 | 192 | 43 | 1 | 11.792 | 11.714 |
+| 7 | 192 | 114 | 14 | 9.760 | 10.802 |
 
 
-| Online arm | Offline α | Initial Y | Best batch | Validation Y | Days | Decisions | Unique holds | Updates | Wall s |
-|---|---|---|---|---|---|---|---|---|---|
-| RL0_hybrid | 0.05 | 827.88226 | 1 | 817.23792 | 24 | 10752 | 58 | 900 | 78.77 |
-| RL1_hybrid | 0.01 | 832.32497 | 1 | 808.87119 | 24 | 10752 | 49 | 900 | 78.63 |
-| RL1_hybrid_plain | 0.01 | 821.06934 | 1 | 804.55895 | 24 | 10752 | 53 | 900 | 78.52 |
-| RL_drop | 0.01 | 830.37546 | 1 | 814.24862 | 24 | 10752 | 50 | 900 | 98.75 |
-| RL1_scratch72 | none | 800.87422 | 1 | 794.72778 | 72 | 32256 | 61 | 2700 | 293.73 |
-| RL1_online24 | none | 800.87422 | 3 | 795.20595 | 24 | 10752 | 61 | 900 | 93.59 |
-
-
-| Frozen checkpoint | SHA-256 |
+| Frozen checkpoint (ArchB = paired-branch simulator RL) | SHA-256 |
 |---|---|
-| RL0_hybrid | cc981ca1df3b328a7b23776ce5c5399a65c2fba6de15e99905daf8784ec46b46 |
-| RL1_hybrid | a22facc55fac1d1bed203d598fc4feec61bdcaa91ab4570c02877715874e7ff7 |
-| RL1_hybrid_plain | 6d5668c56a33e602bf174005a78f8c8ce9c2f0b23b850282052e3b5b884ff3de |
-| RL_drop | 38d5ac714b937b108d3ad54dc4b9379e7853240c208e6a696c4c49436a5ddf80 |
-| RL1_scratch72 | 22ae0d5becf9f380f513a2a05600b6470e7eece6c2b6e10415b60ce4841f054b |
-| RL1_online24 | 96b16ded1d6ffc9cecb81a2f12d6b245d769b4babc884ae78161a151a1944c10 |
-| RL1_offline_only | 4d42983d3cd014238823c2ca9f2f17c1261a0bc5ee9d1609e8e80728bb57a5c2 |
-| BC_MPC_student | e5a5a0fab33caf74bbf4471cd911680e1ee09b3201a80a01433c827121f1dfac |
-| BC_MPC_student_L0 | a0e1f85a8f1fc6b1cf948cc2195816a861aa679bdf2f7a02c6b8cd0a3c509b22 |
+| RL0_hybrid | 24933135290daf2ea8bd9a02734c0b5eaa9e87559d29cf4305737bd0e48c6846 |
+| RL1_hybrid | 505d7d24be69237d92f8c7d3246a0d45f0fd5c46476bbfdeec03d70069b2f320 |
+| RL1_hybrid_plain | e7418ae661226403d5cd58791cb66f8a65a2361558699adc33d510aa16b186a1 |
+| RL_drop | cdb63dc8f1837813d8bb4e557860db1f057beea42957669fa11a24e75565072e |
+| RL1_scratch72 | e7dc4db3815edde554cc4a75c8d24e0ef0c17e3fa0afa6fd5a80e8e859980e4d |
+| RL1_online24 | 714a1f754c7819b8b06d3ce5ae3291fe371ddb689123d659b1cfa6840fef2d0d |
+| RL1_offline_only | 562efeadd956183be0ae91448945baa1956a7cf9132e67d219f0e42d680ffca1 |
+| BC_MPC_student_L1 | 06eea3e4ccc71a8fbc154d60caef67ebdb91a9698edde060e6d8e421541a8dab |
+| BC_MPC_student_L0 | 1137043e2874180c3165501e6b7687836e00a57a0c07937390ffc8aebb279983 |
+| ArchB_L0 | 9cbc7657fbe89d95f828948e90a7193423832a969398bfc265e0da1090d3c474 |
+| ArchB_L1 | 30c58a98a2c2b2318fab49e62317e59966900fccbae43aa945fc16b26c6c4252 |
+| ArchB_plain | 7546964025c0d74d5fb4b22dce3086462ef15d5e17fe66c49c1527c0b472a01d |
+| ArchB_drop | 01a5e3f1f8d8f98d278979d26cd560b6b7af80296d7b5fa0172764cf68a80600 |
 
 ### Paired differences in seconds per passenger
 
+G_learn subtracts each live learner's Y from the comparator's Y. A live gain subtracts the live twin's Y from its restricted twin's Y. Intervals are paired by day.
 
-| Contrast | Broad | Panel A | Panel B | Stressed | H360 | H600 |
+| Contrast (ArchB = paired-branch simulator RL) | Broad | Panel A | Panel B | Stressed | H360 | H600 |
 |---|---|---|---|---|---|---|
 | MPC live | +2.1184 [+1.5563, +2.6805] | +1.9726 [+1.2002, +2.7451] | +2.2641 [+0.8746, +3.6536] | +5.7385 [+3.8392, +7.6377] | +7.6818 [+4.0534, +11.3102] | +3.7952 [+1.2155, +6.3749] |
-| RL live | +8.3954 [+4.8227, +11.9681] | +8.9324 [+1.3515, +16.5134] | +7.8584 [+0.8960, +14.8207] | -11.4762 [-18.9735, -3.9790] | -1.8118 [-11.0190, +7.3954] | -21.1407 [-28.6095, -13.6719] |
-| BC live | +1.6581 [+1.0754, +2.2407] | +1.2974 [+0.3470, +2.2479] | +2.0187 [+0.9756, +3.0618] | +4.9464 [+2.7540, +7.1388] | +6.7483 [+4.6595, +8.8371] | +3.1445 [-0.1890, +6.4779] |
+| RL live | +0.0698 [-1.7240, +1.8635] | -0.2575 [-3.2393, +2.7243] | +0.3970 [-3.7963, +4.5903] | -19.8721 [-26.6703, -13.0738] | -19.1805 [-27.6066, -10.7545] | -20.5636 [-27.3738, -13.7534] |
+| BC live | +1.8251 [+1.4121, +2.2382] | +1.7578 [+0.8337, +2.6820] | +1.8924 [+1.1459, +2.6390] | +3.8831 [+1.9416, +5.8247] | +5.2878 [+1.2456, +9.3300] | +2.4785 [+1.1688, +3.7883] |
+| ArchB live | -3.3675 [-4.3000, -2.4351] | -3.7240 [-6.0751, -1.3729] | -3.0110 [-3.9927, -2.0293] | -1.7421 [-4.6151, +1.1308] | -1.8789 [-6.2682, +2.5105] | -1.6054 [-5.9446, +2.7338] |
 | Tuned MPC live | +2.1184 [+1.5563, +2.6805] | +1.9726 [+1.2002, +2.7451] | +2.2641 [+0.8746, +3.6536] | +5.7385 [+3.8392, +7.6377] | +7.6818 [+4.0534, +11.3102] | +3.7952 [+1.2155, +6.3749] |
-| Dropout live | +2.2496 [+1.6923, +2.8069] | +2.1695 [+1.3216, +3.0174] | +2.3296 [+0.9646, +3.6947] | +4.8914 [+3.2166, +6.5663] | +0.8186 [-1.0179, +2.6552] | +8.9643 [+4.7955, +13.1330] |
-| Prior gain | -5.4770 [-8.6900, -2.2640] | -4.3401 [-12.2544, +3.5743] | -6.6139 [-10.6010, -2.6268] | -21.1877 [-26.5418, -15.8336] | -14.0308 [-17.2577, -10.8039] | -28.3447 [-37.6024, -19.0869] |
-| Online gain | +21.1788 [+18.4644, +23.8932] | +22.5399 [+17.6309, +27.4488] | +19.8177 [+14.7509, +24.8845] | +32.5055 [+25.2838, +39.7272] | +63.8474 [+54.8085, +72.8864] | +1.1636 [-5.5261, +7.8533] |
-| Warm vs 24 | -11.5793 [-12.7259, -10.4327] | -11.4148 [-12.8077, -10.0219] | -11.7437 [-14.7421, -8.7454] | -16.5412 [-20.0622, -13.0203] | -18.3305 [-21.6586, -15.0024] | -14.7520 [-20.3989, -9.1050] |
-| Warm vs 72 | -13.2524 [-14.9096, -11.5951] | -13.1520 [-16.2104, -10.0935] | -13.3528 [-17.0668, -9.6388] | -26.7384 [-31.2973, -22.1795] | -32.1980 [-37.0402, -27.3559] | -21.2788 [-26.9516, -15.6061] |
-| L0_MPC_matched minus RL1 | -24.9898 [-26.8550, -23.1246] | -23.9542 [-27.3927, -20.5157] | -26.0254 [-29.2414, -22.8094] | -48.6367 [-54.9423, -42.3311] | -50.7373 [-56.9990, -44.4756] | -46.5361 [-57.2668, -35.8054] |
-| L_MPC_matched minus RL1 | -27.1082 [-29.1431, -25.0732] | -25.9268 [-29.3600, -22.4936] | -28.2895 [-32.0035, -24.5755] | -54.3752 [-60.7063, -48.0441] | -58.4191 [-63.8526, -52.9856] | -50.3312 [-61.5647, -39.0978] |
-| one_move_MPC minus RL1 | -25.7201 [-27.6772, -23.7629] | -24.7118 [-28.2301, -21.1936] | -26.7283 [-30.3528, -23.1038] | -53.7622 [-60.3760, -47.1484] | -58.4409 [-64.1421, -52.7397] | -49.0835 [-59.7488, -38.4181] |
-| BC_MPC_student minus RL1 | -26.2406 [-28.0425, -24.4387] | -25.1450 [-28.3570, -21.9330] | -27.3362 [-30.3401, -24.3323] | -53.1937 [-59.7169, -46.6705] | -57.8668 [-62.6266, -53.1069] | -48.5207 [-59.2083, -37.8331] |
-| own_skip6 minus RL1 | -10.2791 [-15.0020, -5.5562] | -8.3964 [-17.3321, +0.5393] | -12.1618 [-21.3687, -2.9549] | -42.2749 [-49.5423, -35.0075] | -45.8600 [-52.6426, -39.0775] | -38.6898 [-49.6210, -27.7587] |
-| L0_MPC_matched minus BC1 | +1.2508 [+0.9315, +1.5702] | +1.1909 [+0.8199, +1.5618] | +1.3108 [+0.4740, +2.1475] | +4.5570 [+3.4764, +5.6377] | +7.1295 [+3.9965, +10.2624] | +1.9846 [-1.0367, +5.0059] |
-| L_MPC_matched minus BC1 | -0.8675 [-1.4207, -0.3143] | -0.7818 [-1.4466, -0.1169] | -0.9533 [-2.4008, +0.4941] | -1.1814 [-2.6403, +0.2774] | -0.5523 [-2.6858, +1.5811] | -1.8105 [-5.5871, +1.9660] |
-| one_move_MPC minus BC1 | +0.5206 [+0.0667, +0.9744] | +0.4332 [-0.5802, +1.4466] | +0.6079 [-0.2061, +1.4220] | -0.5685 [-1.9448, +0.8078] | -0.5742 [-2.4763, +1.3279] | -0.5628 [-3.7657, +2.6402] |
-| own_skip6 minus BC1 | +15.9615 [+12.3329, +19.5901] | +16.7486 [+8.5478, +24.9494] | +15.1744 [+8.8608, +21.4880] | +10.9188 [+5.7690, +16.0686] | +12.0067 [+8.5527, +15.4608] | +9.8309 [+2.3024, +17.3593] |
-| Restricted MPC minus RL0 | -33.3852 [-36.3049, -30.4655] | -32.8866 [-38.9943, -26.7789] | -33.8838 [-39.6348, -28.1328] | -37.1604 [-43.2520, -31.0689] | -48.9255 [-57.1810, -40.6700] | -25.3954 [-34.3726, -16.4182] |
-| Restricted MPC minus BC0 | -0.4072 [-0.9508, +0.1364] | -0.1066 [-1.1726, +0.9595] | -0.7079 [-1.5746, +0.1588] | -0.3893 [-1.9477, +1.1691] | +0.3812 [-1.2330, +1.9953] | -1.1598 [-5.1528, +2.8331] |
+| Dropout live | +0.3246 [-0.4416, +1.0907] | +0.4938 [+0.0807, +0.9070] | +0.1553 [-1.9888, +2.2995] | +0.6403 [-0.9355, +2.2162] | -0.2686 [-1.3706, +0.8334] | +1.5493 [-0.6761, +3.7747] |
+| ArchB dropout live | -0.2542 [-0.9707, +0.4624] | -0.1148 [-1.7950, +1.5654] | -0.3936 [-1.5707, +0.7835] | -1.1782 [-3.8569, +1.5006] | +0.5648 [-2.5617, +3.6912] | -2.9211 [-6.6091, +0.7669] |
+| ArchB prior gain | -3.8335 [-4.6919, -2.9750] | -4.3659 [-5.8790, -2.8529] | -3.3010 [-4.7241, -1.8778] | -2.9361 [-4.0289, -1.8432] | -1.6705 [-3.6825, +0.3414] | -4.2016 [-6.4019, -2.0013] |
+| Prior gain | -0.6785 [-2.1781, +0.8211] | -0.8331 [-2.3522, +0.6860] | -0.5239 [-4.5909, +3.5430] | -21.9546 [-25.7150, -18.1942] | -21.1695 [-24.6642, -17.6748] | -22.7398 [-28.4932, -16.9864] |
+| Online gain | +13.2871 [+10.4073, +16.1669] | +12.5869 [+4.9858, +20.1881] | +13.9872 [+10.9847, +16.9898] | -3.9624 [-9.8564, +1.9315] | -4.2990 [-11.0867, +2.4886] | -3.6258 [-14.1827, +6.9310] |
+| Warm vs 24 | -10.1712 [-13.1915, -7.1510] | -11.7181 [-13.9141, -9.5220] | -8.6244 [-16.1163, -1.1324] | -13.7101 [-18.2321, -9.1880] | -17.6489 [-24.6153, -10.6826] | -9.7712 [-17.9099, -1.6324] |
+| Warm vs 72 | -7.6148 [-9.4972, -5.7324] | -7.3283 [-10.8777, -3.7790] | -7.9012 [-12.0000, -3.8024] | -24.0673 [-28.1803, -19.9543] | -26.3696 [-29.6183, -23.1210] | -21.7650 [-29.3033, -14.2266] |
+| L0_MPC_matched minus RL1 | -22.3255 [-24.6446, -20.0063] | -22.8861 [-27.9586, -17.8135] | -21.7649 [-25.9615, -17.5682] | -30.4291 [-35.1385, -25.7196] | -31.2469 [-36.7422, -25.7516] | -29.6112 [-39.8880, -19.3344] |
+| L_MPC_matched minus RL1 | -24.4438 [-26.6796, -22.2081] | -24.8587 [-30.2186, -19.4987] | -24.0290 [-27.5449, -20.5131] | -36.1675 [-41.8995, -30.4356] | -38.9287 [-44.4221, -33.4353] | -33.4064 [-45.3833, -21.4295] |
+| one_move_MPC minus RL1 | -23.0557 [-25.4277, -20.6837] | -23.6437 [-29.3795, -17.9079] | -22.4677 [-25.9786, -18.9569] | -35.5546 [-41.5273, -29.5818] | -38.9505 [-44.4727, -33.4284] | -32.1586 [-43.7404, -20.5768] |
+| BC_MPC_student_L1 minus RL1 | -24.0658 [-26.4808, -21.6509] | -24.5714 [-30.1243, -19.0184] | -23.5603 [-27.6512, -19.4694] | -35.7216 [-41.8206, -29.6227] | -38.3986 [-43.8514, -32.9459] | -33.0446 [-45.7192, -20.3700] |
+| own_skip6 minus RL1 | -7.6148 [-9.4972, -5.7324] | -7.3283 [-10.8777, -3.7790] | -7.9012 [-12.0000, -3.8024] | -24.0673 [-28.1803, -19.9543] | -26.3696 [-29.6183, -23.1210] | -21.7650 [-29.3033, -14.2266] |
+| L0_MPC_matched minus BC1 | +1.7404 [+1.4072, +2.0735] | +1.6853 [+0.9850, +2.3856] | +1.7954 [+1.1418, +2.4490] | +5.2926 [+3.5672, +7.0180] | +7.1517 [+3.7961, +10.5074] | +3.4334 [+0.4206, +6.4462] |
+| L_MPC_matched minus BC1 | -0.3780 [-0.7457, -0.0103] | -0.2873 [-0.8742, +0.2996] | -0.4687 [-1.3304, +0.3930] | -0.4459 [-1.4641, +0.5723] | -0.5301 [-1.2122, +0.1520] | -0.3618 [-2.0365, +1.3130] |
+| one_move_MPC minus BC1 | +1.0101 [+0.6503, +1.3699] | +0.9277 [+0.2815, +1.5738] | +1.0925 [+0.2982, +1.8869] | +0.1670 [-0.6818, +1.0159] | -0.5519 [-1.8640, +0.7602] | +0.8860 [-1.0146, +2.7866] |
+| own_skip6 minus BC1 | +16.4510 [+12.5885, +20.3136] | +17.2431 [+8.4170, +26.0691] | +15.6590 [+9.0274, +22.2907] | +11.6543 [+6.2236, +17.0850] | +12.0290 [+8.4020, +15.6559] | +11.2796 [+1.8855, +20.6738] |
+| L0_MPC_matched minus ArchB1 | -3.6182 [-4.3232, -2.9133] | -3.9652 [-4.6601, -3.2702] | -3.2713 [-4.9757, -1.5669] | +3.8786 [+1.2404, +6.5169] | +6.5725 [+2.6295, +10.5156] | +1.1847 [-3.0951, +5.4645] |
+| L_MPC_matched minus ArchB1 | -5.7366 [-6.8079, -4.6653] | -5.9378 [-6.7741, -5.1015] | -5.5354 [-8.4899, -2.5808] | -1.8599 [-4.5715, +0.8518] | -1.1093 [-3.7550, +1.5365] | -2.6105 [-6.7721, +1.5511] |
+| one_move_MPC minus ArchB1 | -4.3485 [-5.3700, -3.3270] | -4.7228 [-5.8844, -3.5612] | -3.9741 [-6.5285, -1.4198] | -1.2469 [-3.3684, +0.8746] | -1.1311 [-3.1511, +0.8889] | -1.3627 [-4.3388, +1.6134] |
+| BC_MPC_student_L1 minus ArchB1 | -5.3586 [-6.2351, -4.4821] | -5.6505 [-6.8320, -4.4689] | -5.0667 [-7.1932, -2.9402] | -1.4139 [-3.4801, +0.6523] | -0.5792 [-3.2494, +2.0910] | -2.2487 [-6.0405, +1.5431] |
+| own_skip6 minus ArchB1 | +11.0925 [+7.4013, +14.7836] | +11.5926 [+3.4977, +19.6874] | +10.5924 [+3.6676, +17.5171] | +10.2404 [+5.2092, +15.2716] | +11.4498 [+8.1513, +14.7484] | +9.0309 [+0.6204, +17.4414] |
+| Restricted MPC minus RL0 | -22.3952 [-25.4812, -19.3092] | -22.6285 [-28.3290, -16.9280] | -22.1619 [-29.0638, -15.2600] | -10.5570 [-15.0452, -6.0688] | -12.0664 [-19.6373, -4.4955] | -9.0476 [-17.6105, -0.4847] |
+| Restricted MPC minus BC0 | -0.0848 [-0.3056, +0.1361] | -0.0725 [-0.5208, +0.3758] | -0.0970 [-0.5555, +0.3615] | +1.4094 [-1.0324, +3.8512] | +1.8639 [-0.7583, +4.4862] | +0.9549 [-1.6412, +3.5510] |
+| Restricted MPC minus ArchB0 | -0.2507 [-1.1656, +0.6642] | -0.2411 [-2.0530, +1.5708] | -0.2603 [-2.2077, +1.6871] | +5.6208 [+1.5356, +9.7059] | +8.4514 [+2.0570, +14.8458] | +2.7901 [-3.3560, +8.9363] |
 | MPC live W + V | +1.4953 [+1.2331, +1.7575] | +1.4402 [+1.1184, +1.7619] | +1.5504 [+0.8742, +2.2265] | +3.2669 [+1.7998, +4.7340] | +4.9992 [+2.4363, +7.5622] | +1.5346 [+0.3349, +2.7342] |
-| RL live W + V | +14.9449 [+12.6821, +17.2077] | +15.4212 [+10.8303, +20.0120] | +14.4685 [+9.9218, +19.0153] | +1.5359 [-2.9792, +6.0510] | +9.7571 [+4.0506, +15.4637] | -6.6854 [-10.8701, -2.5006] |
-| Retention margin | +6.7007 [+2.9244, +10.4770] | +7.3543 [-0.2752, +14.9838] | +6.0471 [-1.6633, +13.7575] | -16.0670 [-23.3286, -8.8055] | -7.9572 [-16.6277, +0.7132] | -24.1768 [-31.1471, -17.2066] |
-| BC live W + V | +0.9710 [+0.3990, +1.5430] | +0.6464 [+0.1136, +1.1791] | +1.2956 [-0.0348, +2.6261] | +2.5180 [+0.9079, +4.1280] | +4.2053 [+2.7610, +5.6496] | +0.8307 [-1.2471, +2.9084] |
-| BC retention margin | -0.0366 [-0.4989, +0.4256] | -0.2807 [-1.2269, +0.6656] | +0.2074 [-0.5060, +0.9208] | +0.3556 [-0.8043, +1.5154] | +0.6028 [-1.3486, +2.5543] | +0.1083 [-3.0747, +3.2913] |
+| RL live W + V | +3.6105 [+2.3719, +4.8492] | +3.3283 [+1.3494, +5.3071] | +3.8928 [+0.9747, +6.8109] | -8.1938 [-12.8048, -3.5827] | -0.2663 [-5.7771, +5.2445] | -16.1212 [-20.6813, -11.5611] |
+| Retention margin | -1.6249 [-3.3445, +0.0946] | -1.8356 [-5.0849, +1.4136] | -1.4143 [-5.1742, +2.3457] | -24.4628 [-31.8546, -17.0711] | -25.3259 [-34.6858, -15.9661] | -23.5998 [-31.0824, -16.1171] |
+| BC live W + V | +2.4039 [+1.5794, +3.2284] | +2.2673 [+0.6583, +3.8763] | +2.5405 [+0.7993, +4.2816] | +2.6268 [+1.4120, +3.8417] | +3.8193 [+1.8841, +5.7546] | +1.4343 [+0.4774, +2.3913] |
+| BC retention margin | +0.1304 [-0.3350, +0.5959] | +0.1797 [-0.7054, +1.0648] | +0.0811 [-0.9344, +1.0966] | -0.7076 [-2.4371, +1.0218] | -0.8577 [-3.2944, +1.5791] | -0.5576 [-1.7896, +0.6744] |
+| ArchB live W + V | -2.5143 [-2.9680, -2.0606] | -2.6008 [-3.5220, -1.6795] | -2.4279 [-3.3448, -1.5109] | +2.9607 [+1.3062, +4.6152] | +0.5580 [-2.0375, +3.1536] | +5.3633 [+3.1192, +7.6073] |
+| ArchB retention margin | -5.0622 [-6.1225, -4.0019] | -5.3021 [-7.8607, -2.7436] | -4.8223 [-6.4249, -3.2198] | -6.3329 [-9.6780, -2.9878] | -8.0243 [-12.4172, -3.6314] | -4.6415 [-9.9745, +0.6914] |
 
 H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. Stressed is the equal-weight mean of those two cells. Each panel covers all 16 cells.
 
-| Arm | A mean Y | B mean Y | Stressed Y |
+| Arm (ArchB = paired-branch simulator RL) | A mean Y | B mean Y | Stressed Y |
 |---|---|---|---|
 | zero | 786.53185 | 791.21787 | 745.82954 |
 | own_line_h_H | 794.05881 | 795.35186 | 722.78710 |
@@ -495,20 +782,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 773.99250 | 776.93620 | 713.73409 |
 | L_MPC_tuned | 772.01986 | 774.67209 | 707.99560 |
 | one_move_MPC | 773.23484 | 776.23334 | 708.60857 |
-| RL0_hybrid | 806.87908 | 810.82002 | 750.89453 |
-| RL1_hybrid | 797.94666 | 802.96162 | 762.37077 |
-| RL1_hybrid_plain | 793.60661 | 796.34770 | 741.18303 |
-| RL_drop_L0 | 805.37425 | 808.40820 | 751.51001 |
-| RL_drop_L1 | 803.20471 | 806.07855 | 746.61856 |
-| RL1_scratch72 | 784.79470 | 789.60884 | 735.63233 |
-| RL1_online24 | 786.53185 | 791.21787 | 745.82954 |
-| RL1_offline_only | 820.48654 | 822.77934 | 794.87629 |
-| BC_MPC_student | 772.80162 | 775.62542 | 709.17704 |
-| BC_MPC_student_L0 | 774.09905 | 777.64410 | 714.12342 |
+| RL0_hybrid | 796.62104 | 799.09810 | 724.29109 |
+| RL1_hybrid | 796.87855 | 798.70107 | 744.16314 |
+| RL1_hybrid_plain | 796.04549 | 798.17714 | 722.20853 |
+| RL_drop_L0 | 792.89568 | 794.28314 | 728.87952 |
+| RL_drop_L1 | 792.40185 | 794.12783 | 728.23917 |
+| RL1_scratch72 | 789.55022 | 790.79984 | 720.09583 |
+| RL1_online24 | 785.16048 | 790.07671 | 730.45309 |
+| RL1_offline_only | 809.46549 | 812.68831 | 740.20071 |
+| BC_MPC_student_L1 | 772.30717 | 775.14079 | 708.44153 |
+| BC_MPC_student_L0 | 774.06501 | 777.03321 | 712.32467 |
+| ArchB_L0 | 774.23364 | 777.19646 | 708.11333 |
+| ArchB_L1 | 777.95766 | 780.20749 | 709.85547 |
+| ArchB_plain | 773.59172 | 776.90651 | 706.91938 |
+| ArchB_drop_L0 | 774.76939 | 777.70134 | 709.24522 |
+| ArchB_drop_L1 | 774.88418 | 778.09492 | 710.42339 |
 
 #### Broad
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 788.8749 [784.9909, 792.7588] | 200.5937 | 387.6874 | 588.2811 | 817.0314 | 22.3281 | 21.8750 | 100.0000% | 98.7412% | 24.1578 |
 | own_line_h_H | 794.7053 [790.1379, 799.2728] | 188.6198 | 417.4658 | 606.0856 | 830.7754 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.6288 |
@@ -520,20 +812,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 775.4643 [772.2443, 778.6844] | 189.6338 | 396.1967 | 585.8305 | 814.3759 | 9.4531 | 22.4766 | 100.0000% | 98.7419% | 24.6698 |
 | L_MPC_tuned | 773.3460 [770.1948, 776.4972] | 189.0107 | 395.3245 | 584.3353 | 814.5317 | 7.2500 | 22.2500 | 100.0000% | 98.7410% | 24.6562 |
 | one_move_MPC | 774.7341 [771.5724, 777.8958] | 190.2897 | 394.1546 | 584.4443 | 816.5399 | 6.4375 | 22.6406 | 100.0000% | 98.7419% | 24.7036 |
-| RL0_hybrid | 808.8495 [803.8716, 813.8275] | 194.1336 | 420.5824 | 614.7160 | 857.0094 | 21.1953 | 29.6797 | 100.0000% | 98.7455% | 25.9681 |
-| RL1_hybrid | 800.4541 [796.8642, 804.0441] | 200.6830 | 399.0881 | 599.7711 | 826.5991 | 29.4297 | 25.6875 | 100.0000% | 98.7459% | 24.6050 |
-| RL1_hybrid_plain | 794.9772 [790.5682, 799.3861] | 191.5071 | 411.9630 | 603.4701 | 855.7751 | 15.8594 | 26.0391 | 100.0000% | 98.7549% | 25.6573 |
-| RL_drop_L0 | 806.8912 [802.5876, 811.1948] | 193.9753 | 418.9406 | 612.9159 | 834.1072 | 20.1250 | 24.4609 | 100.0000% | 98.7459% | 25.4300 |
-| RL_drop_L1 | 804.6416 [800.6793, 808.6040] | 193.4572 | 417.7272 | 611.1844 | 831.4803 | 19.3047 | 24.1875 | 100.0000% | 98.7448% | 25.3679 |
-| RL1_scratch72 | 787.2018 [783.6738, 790.7297] | 197.7061 | 391.7896 | 589.4957 | 825.5100 | 15.8516 | 23.1250 | 100.0000% | 98.7448% | 24.5720 |
-| RL1_online24 | 788.8749 [784.9909, 792.7588] | 200.5937 | 387.6874 | 588.2811 | 817.0314 | 22.3281 | 21.8750 | 100.0000% | 98.7412% | 24.1578 |
-| RL1_offline_only | 821.6329 [816.7600, 826.5059] | 195.0055 | 431.6219 | 626.6274 | 846.1700 | 43.2500 | 27.9531 | 100.0000% | 98.7470% | 25.9727 |
-| BC_MPC_student | 774.2135 [770.9757, 777.4513] | 189.4000 | 395.4136 | 584.8135 | 815.8970 | 7.6016 | 21.8672 | 100.0000% | 98.7401% | 24.6468 |
-| BC_MPC_student_L0 | 775.8716 [772.4368, 779.3064] | 190.0870 | 395.6975 | 585.7846 | 814.7646 | 9.5703 | 22.0078 | 100.0000% | 98.7401% | 24.6315 |
+| RL0_hybrid | 797.8596 [793.3604, 802.3587] | 185.5446 | 426.7705 | 612.3150 | 868.4790 | 3.9531 | 33.5156 | 100.0000% | 98.7538% | 26.3645 |
+| RL1_hybrid | 797.7898 [793.9658, 801.6138] | 189.0853 | 419.6191 | 608.7045 | 855.2385 | 14.1328 | 38.1484 | 100.0000% | 98.7459% | 25.7684 |
+| RL1_hybrid_plain | 797.1113 [792.7623, 801.4604] | 188.2750 | 420.5614 | 608.8364 | 826.8317 | 7.5000 | 23.9688 | 100.0000% | 98.7401% | 25.4558 |
+| RL_drop_L0 | 793.5894 [789.0789, 798.0999] | 187.9131 | 417.7633 | 605.6763 | 836.6191 | 9.9219 | 26.2109 | 100.0000% | 98.7495% | 25.5659 |
+| RL_drop_L1 | 793.2648 [788.9159, 797.6137] | 187.6616 | 417.9416 | 605.6032 | 835.1997 | 9.9688 | 25.9219 | 100.0000% | 98.7448% | 25.5717 |
+| RL1_scratch72 | 790.1750 [785.6674, 794.6827] | 188.6198 | 412.9355 | 601.5553 | 826.2354 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.3040 |
+| RL1_online24 | 787.6186 [783.3010, 791.9362] | 193.6979 | 400.2229 | 593.9207 | 870.6590 | 13.8047 | 44.6172 | 100.0000% | 98.7549% | 25.4315 |
+| RL1_offline_only | 811.0769 [808.4172, 813.7366] | 190.5680 | 429.9409 | 620.5089 | 843.6341 | 10.7344 | 31.6953 | 100.0000% | 98.7410% | 25.9113 |
+| BC_MPC_student_L1 | 773.7240 [770.4538, 776.9942] | 189.2612 | 395.2016 | 584.4628 | 813.7866 | 7.2031 | 21.8047 | 100.0000% | 98.7437% | 24.6332 |
+| BC_MPC_student_L0 | 775.5491 [772.4709, 778.6274] | 188.6825 | 398.1842 | 586.8666 | 813.8750 | 8.9141 | 22.1016 | 100.0000% | 98.7448% | 24.7293 |
+| ArchB_L0 | 775.7151 [772.3584, 779.0717] | 186.8586 | 401.9979 | 588.8565 | 822.4998 | 3.8047 | 26.1094 | 100.0000% | 98.7480% | 25.0749 |
+| ArchB_L1 | 779.0826 [776.1986, 781.9666] | 187.7118 | 403.6590 | 591.3708 | 824.6259 | 5.2734 | 25.7500 | 100.0000% | 98.7448% | 25.0411 |
+| ArchB_plain | 775.2491 [771.7957, 778.7026] | 188.4781 | 398.2929 | 586.7710 | 841.3861 | 5.3125 | 42.4766 | 100.0000% | 98.7412% | 25.0666 |
+| ArchB_drop_L0 | 776.2354 [773.2115, 779.2592] | 187.6885 | 400.8583 | 588.5468 | 831.2311 | 5.8203 | 30.1875 | 100.0000% | 98.7470% | 25.0797 |
+| ArchB_drop_L1 | 776.4896 [773.0367, 779.9424] | 187.2158 | 402.0579 | 589.2737 | 824.7100 | 4.8906 | 24.7578 | 100.0000% | 98.7448% | 25.0563 |
 
 #### H360
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 653.4192 [645.6281, 661.2102] | 150.9892 | 351.4407 | 502.4300 | 666.4298 | 159.0000 | 150.0000 | 100.0000% | 99.4167% | 31.9849 |
 | own_line_h_H | 629.4330 [625.1078, 633.7582] | 131.9753 | 365.4825 | 497.4578 | 669.9606 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 33.3619 |
@@ -545,20 +842,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 621.0124 [615.4399, 626.5849] | 131.7834 | 357.4456 | 489.2290 | 661.6292 | 64.8750 | 152.1250 | 100.0000% | 99.4167% | 32.6168 |
 | L_MPC_tuned | 613.3306 [609.7253, 616.9358] | 129.1008 | 355.1289 | 484.2298 | 662.7327 | 41.5000 | 151.8750 | 100.0000% | 99.4167% | 32.6168 |
 | one_move_MPC | 613.3088 [610.1627, 616.4548] | 129.7091 | 353.8905 | 483.5996 | 665.3224 | 31.8750 | 153.3750 | 100.0000% | 99.4167% | 32.7814 |
-| RL0_hybrid | 669.9379 [657.9268, 681.9489] | 142.4143 | 385.1093 | 527.5236 | 708.7684 | 157.5000 | 201.0000 | 100.0000% | 99.4167% | 34.5670 |
-| RL1_hybrid | 671.7497 [665.0107, 678.4886] | 153.9832 | 363.7832 | 517.7664 | 674.0719 | 208.2500 | 167.3750 | 100.0000% | 99.4167% | 32.5388 |
-| RL1_hybrid_plain | 657.7189 [650.9162, 664.5216] | 141.4589 | 374.8010 | 516.2599 | 699.0989 | 137.1250 | 175.3750 | 100.0000% | 99.4167% | 33.7614 |
-| RL_drop_L0 | 664.8998 [657.7988, 672.0007] | 143.4925 | 377.9148 | 521.4073 | 678.3949 | 151.3750 | 166.8750 | 100.0000% | 99.4167% | 33.3860 |
-| RL_drop_L1 | 664.0811 [657.5662, 670.5960] | 143.1746 | 377.7318 | 520.9065 | 676.0655 | 149.5000 | 166.1250 | 100.0000% | 99.4167% | 33.3324 |
-| RL1_scratch72 | 639.5516 [635.4950, 643.6083] | 143.2239 | 353.1038 | 496.3277 | 668.0642 | 101.3750 | 156.8750 | 100.0000% | 99.4167% | 32.3781 |
-| RL1_online24 | 653.4192 [645.6281, 661.2102] | 150.9892 | 351.4407 | 502.4300 | 666.4298 | 159.0000 | 150.0000 | 100.0000% | 99.4167% | 31.9849 |
-| RL1_offline_only | 735.5971 [726.0057, 745.1885] | 154.0780 | 427.4412 | 581.5191 | 693.9870 | 338.0000 | 200.1250 | 100.0000% | 99.4167% | 35.3099 |
-| BC_MPC_student | 613.8829 [610.4726, 617.2932] | 129.1984 | 355.4862 | 484.6846 | 661.2481 | 42.8750 | 149.5000 | 100.0000% | 99.4167% | 32.5992 |
-| BC_MPC_student_L0 | 620.6312 [615.6292, 625.6332] | 131.7414 | 357.1485 | 488.8898 | 660.4844 | 63.1250 | 149.6250 | 100.0000% | 99.4167% | 32.5916 |
+| RL0_hybrid | 633.0788 [626.9345, 639.2230] | 119.9186 | 393.2417 | 513.1602 | 707.0725 | 22.5000 | 202.5000 | 100.0000% | 99.4167% | 35.1202 |
+| RL1_hybrid | 652.2593 [647.5270, 656.9916] | 138.8327 | 374.5938 | 513.4266 | 702.3747 | 112.6250 | 217.8750 | 100.0000% | 99.4167% | 33.8117 |
+| RL1_hybrid_plain | 631.0898 [626.8834, 635.2963] | 131.3480 | 368.3938 | 499.7418 | 670.5319 | 58.0000 | 158.3750 | 100.0000% | 99.4167% | 33.1958 |
+| RL_drop_L0 | 640.5253 [636.6202, 644.4305] | 131.7157 | 377.0938 | 508.8096 | 676.3513 | 81.7500 | 168.5000 | 100.0000% | 99.4167% | 33.6427 |
+| RL_drop_L1 | 640.7939 [637.0825, 644.5053] | 131.8570 | 377.0798 | 508.9369 | 675.8814 | 83.5000 | 170.3750 | 100.0000% | 99.4167% | 33.6030 |
+| RL1_scratch72 | 625.8896 [621.8975, 629.8818] | 131.9753 | 361.9391 | 493.9144 | 667.3936 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 32.9961 |
+| RL1_online24 | 634.6104 [627.4907, 641.7300] | 132.1940 | 370.2224 | 502.4164 | 717.0411 | 80.8750 | 253.5000 | 100.0000% | 99.4167% | 33.7686 |
+| RL1_offline_only | 647.9603 [643.7152, 652.2054] | 133.9675 | 380.0254 | 513.9928 | 693.0902 | 71.3750 | 196.1250 | 100.0000% | 99.4167% | 33.8979 |
+| BC_MPC_student_L1 | 613.8607 [610.1182, 617.6032] | 129.1009 | 355.6589 | 484.7598 | 661.5783 | 41.3750 | 148.7500 | 100.0000% | 99.4167% | 32.6077 |
+| BC_MPC_student_L0 | 619.1484 [613.4191, 624.8778] | 130.5693 | 358.0098 | 488.5791 | 660.5519 | 60.2500 | 150.0000 | 100.0000% | 99.4167% | 32.6559 |
+| ArchB_L0 | 612.5610 [605.7462, 619.3758] | 124.5809 | 363.3992 | 487.9801 | 675.5167 | 26.7500 | 173.3750 | 100.0000% | 99.4167% | 33.6897 |
+| ArchB_L1 | 614.4398 [610.9140, 617.9657] | 127.0178 | 360.4042 | 487.4220 | 672.9162 | 31.7500 | 172.2500 | 100.0000% | 99.4167% | 33.2400 |
+| ArchB_plain | 612.7693 [608.4957, 617.0429] | 126.1080 | 360.5534 | 486.6613 | 695.3295 | 29.8750 | 241.0000 | 100.0000% | 99.4167% | 33.5832 |
+| ArchB_drop_L0 | 617.6134 [613.6403, 621.5864] | 128.2136 | 361.1862 | 489.3998 | 678.2270 | 41.6250 | 189.5000 | 100.0000% | 99.4167% | 33.2374 |
+| ArchB_drop_L1 | 617.0486 [612.1819, 621.9153] | 127.1766 | 362.6953 | 489.8720 | 668.3115 | 31.6250 | 162.8750 | 100.0000% | 99.4167% | 33.2057 |
 
 #### H600
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 838.2399 [831.7448, 844.7350] | 245.4482 | 347.3436 | 592.7917 | 839.0503 | 54.8750 | 16.7500 | 100.0000% | 98.8542% | 19.2112 |
 | own_line_h_H | 816.1411 [805.5181, 826.7642] | 223.3560 | 369.4292 | 592.7852 | 840.3896 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.2271 |
@@ -570,119 +872,168 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 806.4558 [793.6004, 819.3112] | 224.5627 | 357.3304 | 581.8931 | 828.0163 | 27.5000 | 15.5000 | 100.0000% | 98.8455% | 19.6592 |
 | L_MPC_tuned | 802.6606 [789.2458, 816.0754] | 222.3021 | 358.0564 | 580.3585 | 829.1879 | 22.6250 | 15.0000 | 100.0000% | 98.8455% | 19.7772 |
 | one_move_MPC | 803.9084 [790.9097, 816.9071] | 223.1068 | 357.6949 | 580.8016 | 834.0562 | 20.6250 | 15.5000 | 100.0000% | 98.8455% | 19.9116 |
-| RL0_hybrid | 831.8512 [821.1987, 842.5036] | 233.2107 | 365.4297 | 598.6404 | 872.8641 | 41.2500 | 22.6250 | 100.0000% | 98.8715% | 20.2588 |
-| RL1_hybrid | 852.9919 [844.7740, 861.2097] | 247.6661 | 357.6597 | 605.3258 | 851.3082 | 68.6250 | 24.2500 | 100.0000% | 98.8628% | 19.6301 |
-| RL1_hybrid_plain | 824.6472 [813.2162, 836.0782] | 228.2661 | 368.1150 | 596.3811 | 875.7668 | 29.1250 | 20.7500 | 100.0000% | 98.8889% | 20.4803 |
-| RL_drop_L0 | 838.1202 [827.4455, 848.7950] | 234.0572 | 370.0059 | 604.0631 | 848.0446 | 44.0000 | 17.7500 | 100.0000% | 98.8628% | 20.0021 |
-| RL_drop_L1 | 829.1560 [819.2858, 839.0262] | 231.5230 | 366.1099 | 597.6329 | 841.3071 | 37.7500 | 15.8750 | 100.0000% | 98.8542% | 19.8601 |
-| RL1_scratch72 | 831.7130 [825.6549, 837.7712] | 240.9537 | 349.8056 | 590.7593 | 841.7498 | 48.6250 | 17.0000 | 100.0000% | 98.8542% | 19.4284 |
-| RL1_online24 | 838.2399 [831.7448, 844.7350] | 245.4482 | 347.3436 | 592.7917 | 839.0503 | 54.8750 | 16.7500 | 100.0000% | 98.8542% | 19.2112 |
-| RL1_offline_only | 854.1555 [844.2151, 864.0959] | 236.2986 | 381.5582 | 617.8568 | 855.3951 | 58.3750 | 18.7500 | 100.0000% | 98.8628% | 20.3932 |
-| BC_MPC_student | 804.4712 [791.5890, 817.3533] | 222.8255 | 358.8201 | 581.6456 | 828.8539 | 22.0000 | 14.0000 | 100.0000% | 98.8455% | 19.8056 |
-| BC_MPC_student_L0 | 807.6156 [796.1025, 819.1288] | 225.1393 | 357.3370 | 582.4763 | 828.8502 | 27.3750 | 14.3750 | 100.0000% | 98.8455% | 19.6621 |
+| RL0_hybrid | 815.5034 [803.8309, 827.1759] | 221.4563 | 372.5909 | 594.0471 | 890.3227 | 16.5000 | 41.2500 | 100.0000% | 98.8889% | 20.8167 |
+| RL1_hybrid | 836.0670 [824.1010, 848.0330] | 225.8986 | 384.2697 | 610.1684 | 880.4504 | 29.8750 | 42.2500 | 100.0000% | 98.8628% | 20.8062 |
+| RL1_hybrid_plain | 813.3272 [801.3341, 825.3204] | 222.9724 | 367.3824 | 590.3548 | 840.1232 | 20.0000 | 16.8750 | 100.0000% | 98.8455% | 20.0811 |
+| RL_drop_L0 | 817.2337 [806.0046, 828.4628] | 221.6098 | 374.0142 | 595.6240 | 856.1272 | 21.6250 | 25.6250 | 100.0000% | 98.8628% | 20.3643 |
+| RL_drop_L1 | 815.6844 [804.9495, 826.4194] | 221.5396 | 372.6051 | 594.1448 | 847.1327 | 21.0000 | 21.3750 | 100.0000% | 98.8542% | 20.2964 |
+| RL1_scratch72 | 814.3020 [803.6991, 824.9050] | 223.3560 | 367.5900 | 590.9460 | 838.0256 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.0801 |
+| RL1_online24 | 826.2958 [819.2448, 833.3469] | 238.5295 | 349.2368 | 587.7663 | 900.7176 | 51.8750 | 52.1250 | 100.0000% | 98.8889% | 20.0825 |
+| RL1_offline_only | 832.4411 [825.7664, 839.1159] | 221.4338 | 389.5736 | 611.0074 | 867.0291 | 24.5000 | 28.2500 | 100.0000% | 98.8628% | 20.9368 |
+| BC_MPC_student_L1 | 803.0224 [788.8452, 817.1996] | 222.4847 | 358.0530 | 580.5377 | 828.6582 | 22.1250 | 14.5000 | 100.0000% | 98.8455% | 19.7715 |
+| BC_MPC_student_L0 | 805.5009 [791.3792, 819.6226] | 223.5289 | 358.4431 | 581.9720 | 827.3332 | 26.3750 | 14.7500 | 100.0000% | 98.8542% | 19.6910 |
+| ArchB_L0 | 803.6657 [794.3260, 813.0053] | 212.6594 | 378.3469 | 591.0063 | 851.5148 | 8.5000 | 21.2500 | 100.0000% | 98.8802% | 20.8604 |
+| ArchB_L1 | 805.2711 [793.7341, 816.8080] | 219.6281 | 366.0150 | 585.6430 | 839.6015 | 18.0000 | 17.6250 | 100.0000% | 98.8542% | 20.2526 |
+| ArchB_plain | 801.0695 [788.8053, 813.3337] | 217.3990 | 366.2714 | 583.6704 | 870.8418 | 13.6250 | 46.3750 | 100.0000% | 98.8542% | 20.4486 |
+| ArchB_drop_L0 | 800.8771 [792.0944, 809.6597] | 215.7053 | 369.4664 | 585.1717 | 859.3814 | 12.1250 | 30.2500 | 100.0000% | 98.8715% | 20.6467 |
+| ArchB_drop_L1 | 803.7982 [792.2161, 815.3803] | 215.1266 | 373.5451 | 588.6716 | 849.9021 | 11.8750 | 20.6250 | 100.0000% | 98.8542% | 20.6641 |
 
 ### Forecast companions and empirical negative controls
 
 The fixed and split layouts have zero flexible share and four berths. Both pass rival tokens to the live neural controllers. The table reports actual restricted minus live costs. Signals retain link_one. Launch exposes the speed cap at launch. These rows use the same eight days per stratum. Nonzero paired differences in the captive layouts can reflect differences between fitted policies. These two controls have no prespecified pass threshold.
 
-| Condition | MPC live | RL live | BC live | Dropout live | BC1 Y | RL1 Y |
-|---|---|---|---|---|---|---|
-| signals | +5.2291 [+3.5239, +6.9343] | -13.2209 [-21.0869, -5.3549] | +5.3187 [+3.0752, +7.5622] | +5.4414 [+2.8804, +8.0024] | 716.80143 | 771.29273 |
-| signals H360 | +7.4387 [+3.8607, +11.0166] | -2.8772 [-11.4408, +5.6865] | +7.4880 [+4.7202, +10.2557] | +0.4448 [-0.9598, +1.8494] | 621.28184 | 680.85023 |
-| signals H600 | +3.0195 [+1.1946, +4.8445] | -23.5646 [-31.9102, -15.2189] | +3.1494 [-0.1967, +6.4955] | +10.4381 [+4.2012, +16.6750] | 812.32103 | 861.73522 |
-| launch | +8.4014 [+5.8533, +10.9494] | -10.7699 [-19.2010, -2.3388] | +8.0674 [+4.7526, +11.3822] | +4.7813 [+3.3861, +6.1765] | 706.22763 | 761.76513 |
-| launch H360 | +10.1202 [+5.8125, +14.4278] | -1.2371 [-11.9190, +9.4448] | +10.4670 [+7.3858, +13.5481] | +0.5955 [-1.4157, +2.6067] | 610.67785 | 671.35402 |
-| launch H600 | +6.6826 [+2.9256, +10.4395] | -20.3027 [-27.8522, -12.7533] | +5.6679 [+0.6897, +10.6461] | +8.9671 [+4.5198, +13.4144] | 801.77741 | 852.17624 |
-| fixed | +0.0000 [+0.0000, +0.0000] | -5.1886 [-16.6251, +6.2479] | -8.1930 [-10.9394, -5.4466] | +2.8900 [+2.1179, +3.6621] | 818.18281 | 868.72794 |
-| fixed H360 | +0.0000 [+0.0000, +0.0000] | +49.8285 [+43.2082, +56.4488] | -10.3440 [-14.7484, -5.9396] | +5.7989 [+3.5623, +8.0355] | 698.92004 | 718.08777 |
-| fixed H600 | +0.0000 [+0.0000, +0.0000] | -60.2057 [-77.3312, -43.0802] | -6.0420 [-9.2597, -2.8243] | -0.0189 [-2.0494, +2.0115] | 937.44557 | 1019.36810 |
-| split | +0.0000 [+0.0000, +0.0000] | -5.1283 [-16.6213, +6.3648] | -8.1930 [-10.9394, -5.4466] | +2.9494 [+2.1866, +3.7122] | 818.18281 | 868.85645 |
-| split H360 | +0.0000 [+0.0000, +0.0000] | +50.1578 [+43.4679, +56.8477] | -10.3440 [-14.7484, -5.9396] | +5.9178 [+3.6391, +8.1964] | 698.92004 | 718.13613 |
-| split H600 | +0.0000 [+0.0000, +0.0000] | -60.4144 [-77.5677, -43.2610] | -6.0420 [-9.2597, -2.8243] | -0.0189 [-2.0494, +2.0115] | 937.44557 | 1019.57676 |
+| Condition (ArchB = paired-branch simulator RL) | MPC live | RL live | BC live | ArchB live | Dropout live | ArchB dropout live | RL1 Y | BC1 Y | ArchB1 Y |
+|---|---|---|---|---|---|---|---|---|---|
+| signals | +5.2291 [+3.5239, +6.9343] | -20.2707 [-27.4929, -13.0485] | +4.2755 [+2.1253, +6.4256] | -0.5716 [-3.5708, +2.4275] | +0.7328 [-1.2786, +2.7443] | -0.4761 [-2.3756, +1.4235] | 751.57085 | 716.60574 | 717.43813 |
+| signals H360 | +7.4387 [+3.8607, +11.0166] | -20.2123 [-30.9100, -9.5147] | +6.5950 [+3.3356, +9.8544] | -0.1046 [-2.8614, +2.6523] | -0.6458 [-1.7952, +0.5035] | +0.5285 [-2.2800, +3.3370] | 660.08949 | 621.17125 | 622.17750 |
+| signals H600 | +3.0195 [+1.1946, +4.8445] | -20.3290 [-27.1229, -13.5351] | +1.9559 [-0.6660, +4.5779] | -1.0387 [-5.9446, +3.8673] | +2.1115 [-1.1235, +5.3464] | -1.4806 [-4.3930, +1.4318] | 843.05221 | 812.04023 | 812.69876 |
+| launch | +8.4014 [+5.8533, +10.9494] | -17.2579 [-23.7077, -10.8082] | +6.8949 [+4.4277, +9.3622] | -0.5447 [-2.8218, +1.7324] | +1.3267 [-0.4879, +3.1413] | +0.2677 [-0.7912, +1.3267] | 742.63460 | 705.57757 | 708.91516 |
+| launch H360 | +10.1202 [+5.8125, +14.4278] | -15.1510 [-22.1061, -8.1960] | +8.3588 [+5.2033, +11.5143] | -0.0955 [-4.6528, +4.4617] | +0.8142 [-1.0229, +2.6513] | +2.5725 [+0.3893, +4.7558] | 649.72090 | 611.08527 | 613.16516 |
+| launch H600 | +6.6826 [+2.9256, +10.4395] | -19.3648 [-25.8903, -12.8394] | +5.4311 [+1.2644, +9.5977] | -0.9939 [-3.3628, +1.3750] | +1.8392 [-0.2659, +3.9443] | -2.0370 [-3.8539, -0.2202] | 835.54831 | 800.06986 | 804.66517 |
+| fixed | +0.0000 [+0.0000, +0.0000] | +2.9876 [+0.5928, +5.3825] | -3.2510 [-4.8928, -1.6091] | +1.2047 [-0.9186, +3.3280] | +5.3096 [+3.7530, +6.8662] | +0.5818 [-1.1886, +2.3522] | 819.42777 | 819.04030 | 816.70275 |
+| fixed H360 | +0.0000 [+0.0000, +0.0000] | +0.4573 [-0.3481, +1.2626] | -3.2637 [-5.5655, -0.9619] | +1.1597 [-1.2896, +3.6090] | +6.3137 [+2.3978, +10.2296] | -0.4834 [-1.5856, +0.6188] | 695.22891 | 697.98008 | 693.75473 |
+| fixed H600 | +0.0000 [+0.0000, +0.0000] | +5.5180 [+1.0555, +9.9805] | -3.2383 [-6.4753, -0.0013] | +1.2497 [-1.9008, +4.4001] | +4.3055 [+0.5932, +8.0177] | +1.6471 [-2.2388, +5.5329] | 943.62663 | 940.10052 | 939.65078 |
+| split | +0.0000 [+0.0000, +0.0000] | +2.9876 [+0.5928, +5.3825] | -3.2510 [-4.8928, -1.6091] | +1.2056 [-0.9193, +3.3305] | +5.3096 [+3.7530, +6.8662] | +0.5818 [-1.1886, +2.3522] | 819.42777 | 819.04030 | 816.70275 |
+| split H360 | +0.0000 [+0.0000, +0.0000] | +0.4573 [-0.3481, +1.2626] | -3.2637 [-5.5655, -0.9619] | +1.1616 [-1.2899, +3.6131] | +6.3137 [+2.3978, +10.2296] | -0.4834 [-1.5856, +0.6188] | 695.22891 | 697.98008 | 693.75473 |
+| split H600 | +0.0000 [+0.0000, +0.0000] | +5.5180 [+1.0555, +9.9805] | -3.2383 [-6.4753, -0.0013] | +1.2497 [-1.9008, +4.4001] | +4.3055 [+0.5932, +8.0177] | +1.6471 [-2.2388, +5.5329] | 943.62663 | 940.10052 | 939.65078 |
 
 The placebo uses an independent own_skip6 donor for each day and stratum, aligned by the scheduled origin. Only rival event channels change. Positive shuffled minus live cost indicates a benefit from correct alignment. The residual is the restricted twin’s cost minus shuffled cost.
 
-| Arm | Live Y | Shuffled Y | Shuffled minus live | Residual gain |
+| Arm (ArchB = paired-branch simulator RL) | Live Y | Shuffled Y | Shuffled minus live | Residual gain |
 |---|---|---|---|---|
 | L_MPC_matched | 707.99560 | 715.47784 | +7.4822 [+5.1400, +9.8245] | -1.7438 [-4.0777, +0.5902] |
-| RL1_hybrid | 762.37077 | 762.42970 | +0.0589 [-2.5511, +2.6689] | -11.5352 [-17.9671, -5.1032] |
-| BC_MPC_student | 709.17704 | 714.95623 | +5.7792 [+2.5789, +8.9795] | -0.8328 [-3.8161, +2.1505] |
+| RL1_hybrid | 744.16314 | 746.92439 | +2.7612 [-1.0092, +6.5317] | -22.6333 [-29.9962, -15.2704] |
+| BC_MPC_student_L1 | 708.44153 | 715.29451 | +6.8530 [+4.4484, +9.2576] | -2.9698 [-5.8527, -0.0869] |
+| ArchB_L1 | 709.85547 | 713.88877 | +4.0333 [+2.1989, +5.8677] | -5.7754 [-7.5838, -3.9670] |
 
 L_MPC_matched lost its positive gain after shuffling (+5.73849 to -1.74375 s/pax).
 
-RL1_hybrid had no positive gain to remove (-11.47624 to -11.53517 s/pax).
+RL1_hybrid had no positive gain to remove (-19.87206 to -22.63330 s/pax).
 
-BC_MPC_student lost its positive gain after shuffling (+4.94637 to -0.83281 s/pax).
+BC_MPC_student_L1 lost its positive gain after shuffling (+3.88314 to -2.96984 s/pax).
+
+ArchB_L1 had no positive gain to remove (-1.74214 to -5.77544 s/pax).
 
 ### Safeguards by operating cell
 
 Each entry is the worst mean loss across the matched planners and applicable low-compute rivals over eight days. Completion losses are percentage points. The JSON lists all comparator-level losses.
 
-| Pair | Cell | Core harm | Background harm | Core loss pp | Background loss pp |
+| Pair (ArchB = paired-branch simulator RL) | Cell | Core harm | Background harm | Core loss pp | Background loss pp |
 |---|---|---|---|---|---|
-| RL | (360, 'sigma_45', 0.5, 0.6) | 35.26960 | 7.87439 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 0.5, 1.0) | 44.62969 | 10.98682 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 2.0, 0.6) | 8.95508 | 11.35998 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 2.0, 1.0) | 6.14480 | 6.76193 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 0.5, 0.6) | 47.22708 | 9.10929 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 0.5, 1.0) | 58.44094 | 12.82385 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 2.0, 0.6) | 11.72565 | 11.32908 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 2.0, 1.0) | 10.43094 | 6.71354 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 0.5, 0.6) | 33.17101 | 10.49450 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 0.5, 1.0) | 35.82279 | 21.93854 | 0.00000 | -0.00868 |
-| RL | (600, 'sigma_75', 2.0, 0.6) | 7.31608 | 11.84057 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 2.0, 1.0) | 20.19147 | 18.80069 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_120', 0.5, 0.6) | 39.01671 | 11.87355 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_120', 0.5, 1.0) | 50.33125 | 23.29184 | 0.00000 | -0.00868 |
-| RL | (600, 'sigma_120', 2.0, 0.6) | 7.92459 | 11.13267 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_120', 2.0, 1.0) | 21.28079 | 18.85486 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 0.5, 0.6) | 0.84844 | 0.73368 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 0.5, 1.0) | 1.46031 | -0.71057 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 2.0, 0.6) | 1.33848 | 1.53707 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 2.0, 1.0) | -0.51449 | 0.85292 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 0.5, 0.6) | 2.81374 | -0.10503 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 0.5, 1.0) | 0.57418 | -0.38109 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 2.0, 0.6) | 1.05156 | 1.81771 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 2.0, 1.0) | 0.13660 | 0.83729 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 0.5, 0.6) | -1.06500 | 8.52373 | 0.00000 | 0.02894 |
-| BC | (600, 'sigma_75', 0.5, 1.0) | 2.14290 | 2.21476 | 0.00000 | 0.00868 |
-| BC | (600, 'sigma_75', 2.0, 0.6) | 1.11719 | 1.47208 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 2.0, 1.0) | 1.85833 | 2.88490 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 0.5, 0.6) | -1.67459 | 8.38281 | 0.00000 | 0.02894 |
-| BC | (600, 'sigma_120', 0.5, 1.0) | 1.81055 | 0.83759 | 0.00000 | 0.00868 |
-| BC | (600, 'sigma_120', 2.0, 0.6) | 0.91840 | 1.24986 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 2.0, 1.0) | 1.95794 | 2.60816 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 0.5, 0.6) | 13.94076 | 44.83394 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 0.5, 1.0) | 30.99063 | 41.56510 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 2.0, 0.6) | 21.45944 | 35.17179 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 2.0, 1.0) | 13.29871 | 26.31984 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 0.5, 0.6) | 19.94466 | 45.56424 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 0.5, 1.0) | 38.95055 | 40.79635 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 2.0, 0.6) | 25.07070 | 35.60286 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 2.0, 1.0) | 16.78813 | 26.14990 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 0.5, 0.6) | 16.34028 | 54.99392 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 0.5, 1.0) | 29.29277 | 53.01693 | 0.00000 | -0.00868 |
+| RL | (600, 'sigma_75', 2.0, 0.6) | 32.13314 | 44.99465 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 2.0, 1.0) | 24.95221 | 33.20156 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_120', 0.5, 0.6) | 17.82563 | 55.40321 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_120', 0.5, 1.0) | 33.40638 | 52.43411 | 0.00000 | -0.00868 |
+| RL | (600, 'sigma_120', 2.0, 0.6) | 32.65831 | 44.85518 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_120', 2.0, 1.0) | 26.03932 | 33.43767 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 0.5, 0.6) | 0.20742 | -0.64722 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 0.5, 1.0) | 0.27059 | -0.50297 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 2.0, 0.6) | -0.15632 | -0.25139 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 2.0, 1.0) | -0.62668 | 0.18427 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 0.5, 0.6) | 1.37611 | -1.19054 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 0.5, 1.0) | 0.55191 | -0.05083 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 2.0, 0.6) | 0.15755 | -0.38064 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 2.0, 1.0) | -0.05344 | 0.39255 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 0.5, 0.6) | 0.75369 | -1.55281 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 0.5, 1.0) | 0.17214 | 0.99566 | 0.00000 | 0.00868 |
+| BC | (600, 'sigma_75', 2.0, 0.6) | 0.11513 | 0.67998 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 2.0, 1.0) | 1.84746 | 0.66736 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 0.5, 0.6) | -0.25998 | -1.54413 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 0.5, 1.0) | 0.36178 | 0.64184 | 0.00000 | 0.00868 |
+| BC | (600, 'sigma_120', 2.0, 0.6) | 0.38477 | 0.63845 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 2.0, 1.0) | 1.83978 | 0.91111 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 0.5, 0.6) | 5.38411 | 14.40182 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 0.5, 1.0) | 1.91234 | 11.69812 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 2.0, 0.6) | 3.73171 | 10.27717 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 2.0, 1.0) | 2.94219 | 5.05760 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 0.5, 0.6) | 6.34421 | 15.43229 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 0.5, 1.0) | 1.13109 | 11.33786 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 2.0, 0.6) | 7.75599 | 10.58898 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 2.0, 1.0) | 4.53598 | 4.70302 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 0.5, 0.6) | 7.58865 | 14.53125 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 0.5, 1.0) | 4.75951 | 13.09566 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 2.0, 0.6) | 7.58485 | 13.42491 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 2.0, 1.0) | 10.13171 | 6.45304 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 0.5, 0.6) | 5.90972 | 16.02011 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 0.5, 1.0) | 2.61048 | 11.58516 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 2.0, 0.6) | 10.45790 | 13.47106 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 2.0, 1.0) | 10.99531 | 6.46059 | 0.00000 | 0.00000 |
 
 ### Independent action and value diagnostics
 
-As a post-fit diagnostic, we recomputed the core residual at the selected final RL1 offline weights on the behavior archive. The residual averaged -28.20235 s/pax with SD 25.44320. It was negative on 84.728% of decisions. The 12,634 reference actions had a mean target of -29.48425 and the remaining actions -26.37646 s/pax. The reference prediction is always zero.
+At the selected RL1 offline weights we recomputed the core target on the behavior archive. It averaged -0.80325 s/pax with SD 9.13308. It was negative on 48.284% of decisions. The 12,634 reference actions had a mean residual of **-0.8155371437041381 s/pax** and the remaining actions -0.78576 s/pax. The reference prediction is identically zero. Holding these weights, rows and traces fixed, subtracting the mean would have given -21.418199 s/pax on reference actions. The measured expectile minus mean was -20.602662 s/pax.
 
-RL1 Panel A stressed starts use first-decision mean values plus measured initial costs. Mean signed error was -24.81291 s/pax. Each day-cell contributes 16 evenly spaced core decisions. A uniform non-reference action and the reference share a restored prefix, traffic tape and greedy continuation. RL1 predicted lower costs for 48 of 128 alternatives. Observed outcomes included 43 beneficial alternatives and 76 harmful outside ±0.05 s/pax. Coverage was 92.969%. Mean two-action regret was 0.504472 s/pax. Audit time was 11.05 s including 8 full episodes, 8 prefix replays and 256 suffixes.
+Both frozen policies use their own Panel A stressed trajectories. Start estimates sum the first-decision mean value and measured initial costs. For each day-cell, 16 evenly spaced core decisions pair a uniform alternative with the reference from the same restored prefix, exogenous tape and policy continuation. MAE compares predicted and realized differences on all pairs. Balanced sign accuracy averages the two class recalls outside the closed ±0.05 s/pax band. Predicted ties select the reference. Core ΔY determines the ROADMAP gate and regret. The companion uses the same predictions and the same 128 pairs, adding background passenger seconds per core passenger. It has its own informative subset under the same tie band.
+
+| Policy (ArchB = paired-branch simulator RL) | Starts | MAPE | Bias | Pairs | Beneficial | Harmful | Predicted cheaper | Coverage | Balanced sign | Paired MAE | Mean regret |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| RL1_hybrid | 16 | 2.894% | -10.28710 | 128 | 39 | 80 | 23 | 92.969% | 45.160% | 2.246946 | 0.551561 |
+| ArchB_L1 | 16 | 2.536% | -16.61353 | 128 | 40 | 80 | 19 | 93.750% | 56.250% | 0.950034 | 0.315302 |
+
+
+| Policy (ArchB = paired-branch simulator RL) | Stationary pairs | Outside band | Stationary balanced sign | Stationary paired MAE |
+|---|---|---|---|---|
+| RL1_hybrid | 128 | 119 | 43.535% | 2.309688 |
+| ArchB_L1 | 128 | 119 | 54.412% | 0.907208 |
+
+
+| Held-out audit (ArchB = paired-branch simulator RL) | Full episodes | Prefix replays | Suffixes | Wall s |
+|---|---|---|---|---|
+| RL1_hybrid | 8 | 8 | 256 | 11.42 |
+| ArchB_L1 | 8 | 8 | 256 | 13.35 |
 
 ### CPU batch-one latency in milliseconds
 
-AMD Ryzen 9 7945HX with Radeon Graphics. One thread. Cold is the first controller request with weights resident. Each subsequent request includes queue and load extraction, ETA lookup, feasible menu, decision and masking on a shared own_skip6 trace. The deadline column counts requests exceeding one simulation second.
+AMD Ryzen 9 7945HX with Radeon Graphics. One thread. Cold is the first controller request with weights resident. Each subsequent request includes queue and load extraction, ETA lookup, feasible menu, decision and masking on a shared own_skip6 trace. The missed column counts requests exceeding one simulation second.
 
-| Controller | Cold | p50 | p95 | p99 | Max | Missed |
+| Controller (ArchB = paired-branch simulator RL) | Cold | p50 | p95 | p99 | Max | Missed |
 |---|---|---|---|---|---|---|
-| L_MPC_matched | 1.405832 | 0.416978 | 0.988297 | 1.220489 | 1.327583 | 0 |
-| one_move_MPC | 0.356138 | 0.267927 | 0.396601 | 0.538865 | 0.569618 | 0 |
-| BC_MPC_student_L0 | 1.224114 | 0.408687 | 0.644579 | 0.769718 | 1.062288 | 0 |
-| BC_MPC_student | 0.635689 | 0.386382 | 0.624201 | 0.696763 | 1.011113 | 0 |
-| RL1_hybrid | 0.538901 | 0.377837 | 0.616779 | 0.688740 | 0.740415 | 0 |
+| L_MPC_matched | 1.559801 | 0.415153 | 0.996509 | 1.096433 | 1.387900 | 0 |
+| one_move_MPC | 0.398739 | 0.270373 | 0.363066 | 0.416367 | 0.576341 | 0 |
+| BC_MPC_student_L0 | 1.436660 | 0.475703 | 0.607378 | 0.837213 | 1.397806 | 0 |
+| BC_MPC_student_L1 | 0.685049 | 0.457094 | 0.571837 | 0.702225 | 0.936324 | 0 |
+| RL1_hybrid | 0.652359 | 0.449918 | 0.569277 | 0.715126 | 1.169173 | 0 |
+| ArchB_L1 | 0.698580 | 0.437576 | 0.546621 | 0.736219 | 1.087713 | 0 |
 
 ### Independent native SUMO 1.25.0 reconciliation
 
-Each engine recomputed its own decisions. The original six-policy check and the additional restricted student check have separate ledgers.
+Each engine recomputed its own decisions on both highlighted cells on each of the four Panel A days under link_one. The checks compare minimum dwell, release times, final exchanges, all visit fields, passenger carriers, boarding and exit clocks, and denials. Native stop and trip outputs are reconciled independently.
 
-| Group | Exact | Visit differences | Passenger differences | Max abs ΔY | Premature | Missed | Teleports | Warnings | Metric differences | Wall s |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Original six arms | 48/48 | 0/53760 | 0/215040 | 0.000000000 | 0 | 0 | 0 | 0 | 0 | 14.06 |
-| BC restricted | 8/8 | 0/8960 | 0/35840 | 0.000000000 | 0 | 0 | 0 | 0 | 0 | 2.61 |
+| Arm (ArchB = paired-branch simulator RL) | Episodes | Visit diffs | Passenger diffs | Premature | Missed | Teleports | Warnings | Metric diffs | Max abs ΔY |
+|---|---|---|---|---|---|---|---|---|---|
+| L0_MPC_matched | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| L_MPC_matched | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| one_move_MPC | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| BC_MPC_student_L0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| BC_MPC_student_L1 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| RL0_hybrid | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| RL1_hybrid | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| ArchB_L0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| ArchB_L1 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
 
-The checks compare minimum dwell, release times, final exchanges, all visit fields, passenger carriers, boarding and exit clocks, and denial counts. Native stop and trip outputs are also reconciled independently.
+Exact parity on 72/72 episodes across 80,640 stop visits and 322,560 passengers. Wall time was 12.07 s.
 
-The 3,888 fast results include per-direction passenger cost and fleet time checks through the full tail. The absolute passenger-cost tolerance was 1e-9 s/pax.
+The 4,864 fast results include per-direction passenger cost and fleet time checks through the full tail. The absolute passenger-cost tolerance was 1e-9 s/pax.
 
 The fixed nonlearned comparisons share the seed-42 runs from this replication after checking the manifest, forecast, layout and donor. Every learned policy, native comparison and CPU benchmark ran separately for this seed.
 
@@ -690,128 +1041,220 @@ The fixed nonlearned comparisons share the seed-42 runs from this replication af
 
 ### Decision scorecard
 
-| Pair | Gate | Status | Evidence |
+| Pair (ArchB = paired-branch simulator RL) | Gate | Status | Evidence |
 |---|---|---|---|
-| RL | Physical integrity | PASS | 48/48 exact, 0 fast violations, 7/7 information and trace checks |
+| RL | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
 | RL | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
-| RL | Learned live gain | PASS | A, B +6.501368, +6.557503 |
-| RL | Numerical 80% retention | FAIL | Pooled, H360, H600 margins +13.855563, +28.968820, -1.257695 |
-| RL | Day-shuffle falsification | FAIL | Restricted minus shuffled RL1 +15.995332 s/pax |
-| RL | Point superiority | FAIL | Full MPC minus RL1 -19.952281 |
-| RL | Best low-compute rival | FAIL | BC_MPC_student minus RL1 -18.952334 |
-| RL | Engineering margin | FAIL | RL1 loss +19.952281, p99 0.481219 vs 0.996964 ms |
-| RL | 1 s/pax vs low-compute rivals | FAIL | Worst RL1 loss +18.952334 vs BC_MPC_student |
-| RL | CPU measurement | PASS | 5 arms, 1,000 warm requests each, one thread |
+| RL | Learned live gain | PASS | A, B +0.890647, +0.015512 |
+| RL | Numerical 80% retention | PASS | Pooled, H360, H600 margins +17.743733, +33.151672, +2.335794 |
+| RL | Day-shuffle falsification | FAIL | Restricted minus shuffled RL1 +20.320280 s/pax |
+| RL | Point superiority | FAIL | Full MPC minus RL1 -31.970361 |
+| RL | Best low-compute rival | FAIL | BC_MPC_student_L1 minus RL1 -31.648840 |
+| RL | Engineering margin | FAIL | RL1 loss +31.970361, p99 0.609227 vs 1.058709 ms |
+| RL | 1 s/pax vs low-compute rivals | FAIL | Worst RL1 loss +31.648840 vs BC_MPC_student_L1 |
+| RL | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
 | RL | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
 | RL | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
-| RL | Background completion | PASS | 0.014468 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
-| RL | Core harm | FAIL | 25.456055 s/pax vs BC_MPC_student at (600, 'sigma_120', 0.5, 0.6), limit 5 |
-| RL | Background harm | FAIL | 32.041042 s/pax vs BC_MPC_student at (360, 'sigma_75', 0.5, 1.0), limit 5 |
-| RL | Start value | PASS | MAPE 1.2886% over 16 starts |
-| RL | Action sign | FAIL | Balanced accuracy 60.2381%, 122/128 outside band |
+| RL | Background completion | PASS | 0.043403 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
+| RL | Core harm | FAIL | 57.640430 s/pax vs BC_MPC_student_L1 at (360, 'sigma_45', 2.0, 1.0), limit 5 |
+| RL | Background harm | FAIL | 51.879919 s/pax vs L0_MPC_matched at (600, 'sigma_120', 2.0, 0.6), limit 5 |
+| RL | Start value | PASS | MAPE 2.4203% over 16 starts |
+| RL | Action sign | FAIL | Balanced accuracy 49.9449%, 117/128 outside band |
 | RL | Three training seeds | PASS | 42, 43, 44 |
 | RL | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
-| BC | Physical integrity | PASS | 48/48 + 8/8 exact, 0 fast violations, 7/7 information and trace checks |
+| BC | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
 | BC | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
-| BC | Learned live gain | PASS | A, B +2.064907, +1.996712 |
-| BC | Numerical 80% retention | PASS | Pooled, H360, H600 margins +1.254326, +0.470383, +2.038268 |
-| BC | Day-shuffle falsification | PASS | Restricted minus shuffled BC1 -0.571660 s/pax |
-| BC | Point superiority | FAIL | Full MPC minus BC1 -0.999947 |
-| BC | Best low-compute rival | PASS | one_move_MPC minus BC1 +0.388165 |
-| BC | Engineering margin | PASS | BC1 loss +0.999947, p99 0.494517 vs 0.996964 ms |
-| BC | 1 s/pax vs low-compute rivals | PASS | Worst BC1 loss -0.388165 vs one_move_MPC |
-| BC | CPU measurement | PASS | 5 arms, 1,000 warm requests each, one thread |
+| BC | Learned live gain | PASS | A, B +1.833133, +1.680770 |
+| BC | Numerical 80% retention | PASS | Pooled, H360, H600 margins +0.394911, +0.376555, +0.413268 |
+| BC | Day-shuffle falsification | PASS | Restricted minus shuffled BC1 -1.478424 s/pax |
+| BC | Point superiority | FAIL | Full MPC minus BC1 -0.321521 |
+| BC | Best low-compute rival | PASS | one_move_MPC minus BC1 +1.066590 |
+| BC | Engineering margin | PASS | BC1 loss +0.321521, p99 0.631461 vs 1.058709 ms |
+| BC | 1 s/pax vs low-compute rivals | PASS | Worst BC1 loss -1.066590 vs one_move_MPC |
+| BC | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
 | BC | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
 | BC | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
-| BC | Background completion | PASS | 0.043403 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
-| BC | Core harm | PASS | 2.661263 s/pax vs L_MPC_matched at (360, 'sigma_75', 0.5, 0.6), limit 5 |
-| BC | Background harm | PASS | 4.981047 s/pax vs L_MPC_matched at (600, 'sigma_120', 0.5, 0.6), limit 5 |
+| BC | Background completion | PASS | 0.028935 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
+| BC | Core harm | PASS | 2.502344 s/pax vs L_MPC_matched at (600, 'sigma_120', 2.0, 1.0), limit 5 |
+| BC | Background harm | PASS | 2.215972 s/pax vs L0_MPC_matched at (600, 'sigma_75', 2.0, 1.0), limit 5 |
 | BC | Three training seeds | PASS | 42, 43, 44 |
 | BC | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
+| ArchB | Physical integrity | PASS | 72/72 exact, 0 fast violations, 8/8 information and trace checks |
+| ArchB | Matched MPC information | PASS | A, B +1.972636, +2.264110 |
+| ArchB | Learned live gain | FAIL | A, B -1.884189, -1.500203 |
+| ArchB | Numerical 80% retention | FAIL | Pooled, H360, H600 margins -4.118493, -5.071414, -3.165573 |
+| ArchB | Day-shuffle falsification | PASS | Restricted minus shuffled ArchB1 -4.199785 s/pax |
+| ArchB | Point superiority | FAIL | Full MPC minus ArchB1 -4.217944 |
+| ArchB | Best low-compute rival | FAIL | BC_MPC_student_L1 minus ArchB1 -3.896423 |
+| ArchB | Engineering margin | FAIL | ArchB1 loss +4.217944, p99 0.645870 vs 1.058709 ms |
+| ArchB | 1 s/pax vs low-compute rivals | FAIL | Worst ArchB1 loss +3.896423 vs BC_MPC_student_L1 |
+| ArchB | CPU measurement | PASS | 6 arms, 1,000 warm requests each, one thread |
+| ArchB | Core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0.1 |
+| ArchB | Strict core completion | PASS | 0.000000 pp vs L0_MPC_matched at (360, 'sigma_45', 0.5, 0.6), limit 0 |
+| ArchB | Background completion | PASS | 0.028935 pp vs own_skip6 at (600, 'sigma_75', 0.5, 0.6), limit 0.1 |
+| ArchB | Core harm | FAIL | 10.713650 s/pax vs L_MPC_matched at (600, 'sigma_120', 2.0, 0.6), limit 5 |
+| ArchB | Background harm | FAIL | 21.195023 s/pax vs L_MPC_matched at (600, 'sigma_120', 0.5, 0.6), limit 5 |
+| ArchB | Start value | PASS | MAPE 2.2436% over 16 starts |
+| ArchB | Action sign | FAIL | Balanced accuracy 65.5882%, 121/128 outside band |
+| ArchB | Three training seeds | PASS | 42, 43, 44 |
+| ArchB | Independent review for expansion | FAIL | Tier-L and Tier-W milestone 3 sign-off outstanding |
 
 Retention divides each stressed live gain by the matched MPC live gain. A weak restricted twin can inflate retention. The restricted loss column compares each restricted learner to restricted MPC on the broad panel. Waiting, riding and total changes compare each live learner with full MPC on that same panel in seconds per passenger.
 
-| Pair | Stressed | H360 | H600 | Restricted loss | ΔW | ΔV | ΔY |
+| Pair (ArchB = paired-branch simulator RL) | Stressed | H360 | H600 | Restricted loss | ΔW | ΔV | ΔY |
 |---|---|---|---|---|---|---|---|
-| RL | 321.450% | 457.110% | 46.861% | +24.36334 | +2.91313 | +14.12601 | +19.95228 |
-| BC | 101.858% | 86.123% | 133.707% | +0.91238 | +0.45654 | +0.08688 | +0.99995 |
+| RL | 389.206% | 511.561% | 141.546% | +30.30507 | -3.67188 | +39.31412 | +31.97036 |
+| BC | 86.882% | 84.902% | 90.889% | -0.03990 | +0.38243 | -0.44333 | +0.32152 |
+| ArchB | 8.230% | 13.981% | -3.410% | +0.40737 | -0.65640 | +5.53073 | +4.21794 |
 
 The point and engineering claims are separate. The engineering check allows 1 s/pax loss against full MPC and requires a lower CPU p99. The 0.1 ms p99 aspiration is descriptive. The retention margin subtracts 80% of matched MPC live gain from learned live gain. Both highlighted strata and their average are shown. The low-compute rivals are one_move_MPC, the live student and own_skip6. When assessing the student, we exclude self-comparisons.
 
 ### Validation and interaction budget
 
-The training pool had run for 442.61 s when this seed was recorded. The following times include each candidate’s own validation overhead. The core Monte Carlo return SD is 310.9732 s/pax. Advantage SD uses the final offline target refresh and the same physical units.
+The trajectory and student training pool had run for 473.67 s when this seed was recorded. The following times include each candidate’s own validation overhead. The core Monte Carlo return SD is 310.9732 s/pax. Advantage SD uses the final offline target refresh and the same physical units.
 
-| Offline arm | Alpha | Validation Y | Advantage SD | Updates | Wall s |
+| Offline arm | Alpha | Validation Y | Advantage SD | Reference n | Post-fit mean residual | Mismatched mean | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|
+| RL0_hybrid | 0.01 | 838.34228 | 11.2256 | 12634 | -2.1296762225591572 | -8.592794964885561 | 10000 | 147.33 |
+| RL0_hybrid | 0.05 | 849.53489 | 12.0063 | 12634 | -2.7186683602621646 | -13.554273251511566 | 10000 | 147.41 |
+| RL1_hybrid | 0.01 | 838.03106 | 11.1470 | 12634 | -1.28184586137193 | -17.719989828406646 | 10000 | 146.74 |
+| RL1_hybrid | 0.05 | 848.45691 | 11.8826 | 12634 | -1.617551102466007 | -23.378194648911784 | 10000 | 147.98 |
+| RL1_hybrid_plain | 0.01 | 841.53909 | 13.0351 | 12634 | -4.182295941155009 | -15.786383683786422 | 10000 | 143.51 |
+| RL1_hybrid_plain | 0.05 | 837.64976 | 13.5596 | 12634 | -3.1332664031088466 | -27.52922222665118 | 10000 | 141.22 |
+| RL_drop | 0.01 | 830.82798 | 10.8566 | 12634 | -2.279745003166952 | -19.91096591750432 | 10000 | 150.02 |
+| RL_drop | 0.05 | 827.33214 | 11.4449 | 12634 | -0.5619594134525546 | -31.061592375202203 | 10000 | 147.41 |
+| BC_MPC_student_L1 | BC | 782.30183 | — | — | — | — | 10000 | 138.82 |
+| BC_MPC_student_L0 | BC | 784.22492 | — | — | — | — | 10000 | 105.59 |
+
+The post-fit core target on reference actions equals its residual in s/pax. For online models this uses replay through the selected batch, with the newest batch centered at the mean. Batch zero has no selected replay.
+
+| Online arm | Offline α | Initial Y | Best batch | Validation Y | Days | Decisions | Unique holds | Reference n | Post-fit mean residual | Mismatched mean | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RL0_hybrid | 0.01 | 838.34228 | 2 | 812.48500 | 24 | 10752 | 61 | 1725 | 0.18909293906683372 | -2.2852169302294754 | 900 | 39.45 |
+| RL1_hybrid | 0.01 | 838.03106 | 4 | 815.13519 | 24 | 10752 | 61 | 3319 | 0.9357752994526873 | -9.295943098937736 | 900 | 39.36 |
+| RL1_hybrid_plain | 0.05 | 837.64976 | 6 | 812.57977 | 24 | 10752 | 61 | 4932 | 1.0743095989291254 | -10.063478250144447 | 900 | 39.47 |
+| RL_drop | 0.05 | 827.33214 | 3 | 807.11850 | 24 | 10752 | 61 | 2378 | 0.21509405083989688 | -4.498734110606664 | 900 | 60.38 |
+| RL1_scratch72 | none | 800.87422 | 1 | 799.81938 | 72 | 32256 | 61 | 1651 | 7.951419884673189 | 7.951419884673189 | 2700 | 217.72 |
+| RL1_online24 | none | 800.87422 | 0 | 800.87422 | 24 | 10752 | 61 | — | — | — | 900 | 71.49 |
+
+### Student checkpoint selection and paired-branch training
+
+Each student completed all five blocks. Bold scores mark the retained checkpoint on the eight validation days.
+
+| Student | 2,000 | 4,000 | 6,000 | 8,000 | 10,000 | Selected update |
+|---|---|---|---|---|---|---|
+| BC_MPC_student_L1 | 782.43338 | 782.65162 | **782.30183** | 783.02104 | 782.67557 | 6000 |
+| BC_MPC_student_L0 | 785.26490 | 784.67533 | 784.99947 | **784.22492** | 785.07949 | 8000 |
+
+The final training scores and predicted hold counts use every teacher decision at update 10,000, before restoring the selected checkpoint. Other holds include off-grid reference and feeder commands.
+
+| Student | Final CE | Train accuracy | 0 s | 15 s | 30 s | 45 s | 60 s | Other |
+|---|---|---|---|---|---|---|---|---|
+| BC_MPC_student_L1 | 0.061738 | 97.600% | 18526 | 762 | 433 | 302 | 731 | 750 |
+| BC_MPC_student_L0 | 0.057962 | 97.545% | 18487 | 739 | 507 | 263 | 594 | 914 |
+
+For paired-branch simulator RL the three validation columns show core Y at each candidate update. The SD uses all feasible stationary differences in the cumulative buffer. The reference check covers all four physical cost components.
+
+| Arm (ArchB = paired-branch simulator RL) | Iteration | Days | New states | Buffer | Suffixes | Stationary SD | Max abs ΔF(r) | 1,000 | 2,000 | 3,000 | Best step | Kept | Rollout s | Fit s | Val s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB_L0 | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 795.21247 | 789.59042 | 792.25263 | 2000 | — | 194.72 | 20.38 | 15.91 |
+| ArchB_L0 | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2779 | 1.2681943 | 0.0 | 783.79345 | 784.30822 | 787.73219 | 1000 | yes | 247.83 | 19.87 | 14.08 |
+| ArchB_L0 | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2735 | 1.2411145 | 0.0 | 784.16753 | 784.92562 | 786.65041 | 1000 | — | 243.34 | 19.40 | 15.29 |
+| ArchB_L1 | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 796.36794 | 793.27502 | 792.89937 | 3000 | — | 198.73 | 21.64 | 14.10 |
+| ArchB_L1 | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2765 | 1.2505170 | 0.0 | 785.56323 | 790.61261 | 792.46589 | 1000 | yes | 256.53 | 20.74 | 14.38 |
+| ArchB_L1 | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2760 | 1.2544034 | 0.0 | 788.37300 | 787.97917 | 788.63740 | 2000 | — | 247.43 | 19.88 | 12.84 |
+| ArchB_plain | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 789.74153 | 792.74414 | 791.47558 | 1000 | — | 199.31 | 21.60 | 14.55 |
+| ArchB_plain | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2793 | 1.2312904 | 0.0 | 784.73366 | 784.22605 | 787.22998 | 2000 | yes | 257.58 | 20.35 | 13.54 |
+| ArchB_plain | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2744 | 1.1975692 | 0.0 | 787.48816 | 788.32808 | 788.14169 | 1000 | — | 248.83 | 18.75 | 13.17 |
+| ArchB_drop | 1 | 11101, 11102, 11103, 11104, 11105, 11106, 11107, 11108 | 512 | 512 | 2804 | 1.3537296 | 0.0 | 792.82757 | 792.77938 | 790.42080 | 3000 | — | 195.10 | 19.77 | 29.06 |
+| ArchB_drop | 2 | 11109, 11110, 11111, 11112, 11113, 11114, 11115, 11116 | 512 | 1024 | 2784 | 1.2498243 | 0.0 | 787.38452 | 786.54076 | 788.44518 | 2000 | — | 254.22 | 20.33 | 27.07 |
+| ArchB_drop | 3 | 11117, 11118, 11119, 11120, 11121, 11122, 11123, 11124 | 512 | 1536 | 2747 | 1.2005535 | 0.0 | 785.86133 | 788.51638 | 789.04648 | 1000 | yes | 245.60 | 14.89 | 21.82 |
+
+Vehicle-seconds and decisions cover the base episodes and all fork suffixes. Each base day counts once, plus that day's suffix vehicle-seconds divided by its base vehicle-seconds. Validation rollouts are counted separately. Wall times include all three iterations and validation.
+
+| Arm (ArchB = paired-branch simulator RL) | Base episodes | States | Suffixes | Vehicle s | Decisions | Equivalent episodes | Val episodes | Val vehicle s | Val decisions | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB_L0 | 24 | 1,536 | 8,318 | 232,285,452 | 2,608,333 | 2,559.40 | 72 | 6,545,921 | 72,576 | 9,000 | 790.87 |
+| ArchB_L1 | 24 | 1,536 | 8,329 | 233,502,700 | 2,613,597 | 2,567.32 | 72 | 6,549,297 | 72,576 | 9,000 | 806.31 |
+| ArchB_plain | 24 | 1,536 | 8,341 | 232,972,829 | 2,614,291 | 2,556.75 | 72 | 6,552,966 | 72,576 | 9,000 | 807.71 |
+| ArchB_drop | 24 | 1,536 | 8,335 | 235,360,231 | 2,614,899 | 2,573.68 | 144 | 13,104,701 | 145,152 | 9,000 | 827.93 |
+
+The ArchB_L1 paired-branch simulator RL training audit compares the two objectives on identical feasible holds. Affected means at least one action changes background cost. The last columns give mean minimizing holds in seconds, taking the shorter hold for ties within 1e−9 s/pax. These are realized branch optima under the frozen continuations.
+
+| Core slot | States | Affected | Changed optimum | Core hold | Stationary hold |
 |---|---|---|---|---|---|
-| RL0_hybrid | 0.01 | 826.93970 | 32.3809 | 10000 | 159.68 |
-| RL0_hybrid | 0.05 | 853.81681 | 35.4079 | 10000 | 159.95 |
-| RL1_hybrid | 0.01 | 822.73937 | 35.5643 | 10000 | 158.15 |
-| RL1_hybrid | 0.05 | 854.88369 | 35.6814 | 10000 | 153.78 |
-| RL1_hybrid_plain | 0.01 | 820.48413 | 29.6881 | 10000 | 130.94 |
-| RL1_hybrid_plain | 0.05 | 820.89378 | 29.4909 | 10000 | 127.96 |
-| RL_drop | 0.01 | 897.45068 | 34.4134 | 10000 | 129.52 |
-| RL_drop | 0.05 | 911.47636 | 37.2956 | 10000 | 130.99 |
-| BC_MPC_student | BC | 783.50574 | — | 10000 | 105.27 |
-| BC_MPC_student_L0 | BC | 786.41407 | — | 10000 | 103.07 |
+| 0 | 192 | 190 | 45 | 16.505 | 9.630 |
+| 1 | 192 | 0 | 0 | 12.891 | 12.891 |
+| 2 | 192 | 0 | 0 | 13.693 | 13.693 |
+| 3 | 192 | 0 | 0 | 9.458 | 9.458 |
+| 4 | 192 | 1 | 0 | 12.969 | 12.969 |
+| 5 | 192 | 11 | 0 | 15.510 | 15.510 |
+| 6 | 192 | 38 | 1 | 13.854 | 13.776 |
+| 7 | 192 | 119 | 21 | 11.109 | 12.281 |
 
 
-| Online arm | Offline α | Initial Y | Best batch | Validation Y | Days | Decisions | Unique holds | Updates | Wall s |
-|---|---|---|---|---|---|---|---|---|---|
-| RL0_hybrid | 0.01 | 826.93970 | 1 | 806.93553 | 24 | 10752 | 53 | 900 | 36.71 |
-| RL1_hybrid | 0.01 | 822.73937 | 1 | 799.86819 | 24 | 10752 | 61 | 900 | 36.29 |
-| RL1_hybrid_plain | 0.01 | 820.48413 | 1 | 811.99435 | 24 | 10752 | 43 | 900 | 36.22 |
-| RL_drop | 0.01 | 897.45068 | 1 | 800.87422 | 24 | 10752 | 60 | 900 | 56.94 |
-| RL1_scratch72 | none | 800.87422 | 1 | 800.36678 | 72 | 32256 | 61 | 2700 | 254.46 |
-| RL1_online24 | none | 800.87422 | 1 | 792.68591 | 24 | 10752 | 61 | 900 | 112.39 |
-
-
-| Frozen checkpoint | SHA-256 |
+| Frozen checkpoint (ArchB = paired-branch simulator RL) | SHA-256 |
 |---|---|
-| RL0_hybrid | d75f2a291651a8c3e825bb455bc967067b861b3d316b9f774eadaf9e2d47e8a8 |
-| RL1_hybrid | e79c9383da4a5595a32cd9b5c5e64b7e157e67bbfc9ab4b1eb1cb0d1e4c29b92 |
-| RL1_hybrid_plain | 0047c2ef4f5e9fcc7e9c8c810ae067d986b5974ca0dd6ef180da285d50ca8c64 |
-| RL_drop | aa9381b32c15436f4533f1e0ba2b0392b4e701ba2409505eb2f45b1210e7cfd5 |
-| RL1_scratch72 | 7895de3cf1183052a79d98f3be0764f5d4fb9c6a13a0f715922189222d296b55 |
-| RL1_online24 | d49a771755108bd3f351b1ba882c50343323c1c5958d55f1debfe95630951b40 |
-| RL1_offline_only | b588c10414ba689ec142c62c050b09f0f4093e7cc693e3916e6aed7c40808c09 |
-| BC_MPC_student | c6e3e45d08e470d2890155b4d5458bb11dcd4550a0d79de2377bfa92c9da7acb |
-| BC_MPC_student_L0 | cd0c605a17f8696df4a8435e254a70c21b304e3f229a707e48ba86c721f38375 |
+| RL0_hybrid | b5a3c0adf044cefa0960d16b3e9dc258e4593119da32b749d81d47e55c0ca0e8 |
+| RL1_hybrid | 312b93f3570fb5fa1081826f6bb059c7edffe586fa85b91bb1bb3cce8d8bc043 |
+| RL1_hybrid_plain | 7233f351432c36a38ca3bbc7bbb7f35cf460b0f242128d0b85256abd67cbbf93 |
+| RL_drop | be9e246b4d676ad0516657c8eab343bd814deed3509d5996ae419c70a347d2a7 |
+| RL1_scratch72 | a0cc73256360683f249aa69a44c0ad638f39c987056dab97dbd5ab400414164a |
+| RL1_online24 | 5e353535ccff62ff30a9fa94446c8d0e234fb930f3e542c138d24f3e061617e7 |
+| RL1_offline_only | c8d31c51ff72d3926a8f1f394ca8ebceed853cbf9f6b9155f7521711ff7446f9 |
+| BC_MPC_student_L1 | 0e22525871e13fc10a40e5125a8dbc6e74f4b2661406c2d32fe72820aba5431e |
+| BC_MPC_student_L0 | 1a8e325ae82c763e714e4a8a3810f9f9410e8abff7d6b44a24950875964563dd |
+| ArchB_L0 | 24c5a58f85c501dea7557f79d7f25c4deb6320a23fc6bdfddd8b1ba7e04b41f6 |
+| ArchB_L1 | da48cd310366249e946baba4e7bc858d28ca540844c7a27d1d386b1f1655c695 |
+| ArchB_plain | e34114ba507d81743f009adc54c4b1af56aacfe41dc382d2e7aa25a119869905 |
+| ArchB_drop | 7acbe6df32fc3eac29d05dafa5ebb48f2fa1169b015bc2c56eeb53a35fe24592 |
 
 ### Paired differences in seconds per passenger
 
+G_learn subtracts each live learner's Y from the comparator's Y. A live gain subtracts the live twin's Y from its restricted twin's Y. Intervals are paired by day.
 
-| Contrast | Broad | Panel A | Panel B | Stressed | H360 | H600 |
+| Contrast (ArchB = paired-branch simulator RL) | Broad | Panel A | Panel B | Stressed | H360 | H600 |
 |---|---|---|---|---|---|---|
 | MPC live | +2.1184 [+1.5563, +2.6805] | +1.9726 [+1.2002, +2.7451] | +2.2641 [+0.8746, +3.6536] | +5.7385 [+3.8392, +7.6377] | +7.6818 [+4.0534, +11.3102] | +3.7952 [+1.2155, +6.3749] |
-| RL live | +6.5294 [+3.9763, +9.0826] | +6.5014 [-0.8266, +13.8293] | +6.5575 [+5.3755, +7.7395] | +18.4464 [+14.1784, +22.7143] | +35.1143 [+30.0585, +40.1700] | +1.7785 [-4.8378, +8.3947] |
-| BC live | +2.0308 [+1.1770, +2.8847] | +2.0649 [+0.3925, +3.7373] | +1.9967 [+0.1642, +3.8292] | +5.8451 [+3.0705, +8.6197] | +6.6158 [+4.6204, +8.6113] | +5.0744 [+0.2258, +9.9230] |
+| RL live | +0.4531 [-0.8874, +1.7936] | +0.8906 [-2.6394, +4.4207] | +0.0155 [-1.1824, +1.2134] | +22.3345 [+19.9478, +24.7213] | +39.2971 [+34.2835, +44.3107] | +5.3719 [-2.6156, +13.3595] |
+| BC live | +1.7570 [+1.4328, +2.0811] | +1.8331 [+1.1126, +2.5537] | +1.6808 [+1.1066, +2.2549] | +4.9857 [+3.0696, +6.9018] | +6.5220 [+3.0486, +9.9954] | +3.4494 [+2.0086, +4.8903] |
+| ArchB live | -1.6922 [-2.3492, -1.0352] | -1.8842 [-2.8220, -0.9464] | -1.5002 [-3.0878, +0.0874] | +0.4723 [-1.3441, +2.2887] | +1.0740 [-0.4954, +2.6434] | -0.1294 [-4.5329, +4.2740] |
 | Tuned MPC live | +2.1184 [+1.5563, +2.6805] | +1.9726 [+1.2002, +2.7451] | +2.2641 [+0.8746, +3.6536] | +5.7385 [+3.8392, +7.6377] | +7.6818 [+4.0534, +11.3102] | +3.7952 [+1.2155, +6.3749] |
-| Dropout live | +0.0000 [+0.0000, +0.0000] | +0.0000 [+0.0000, +0.0000] | +0.0000 [+0.0000, +0.0000] | +0.0000 [+0.0000, +0.0000] | +0.0000 [+0.0000, +0.0000] | +0.0000 [+0.0000, +0.0000] |
-| Prior gain | +11.0140 [+8.7282, +13.2998] | +10.3836 [+5.0428, +15.7243] | +11.6444 [+8.0446, +15.2443] | +24.1393 [+20.9956, +27.2829] | +42.9177 [+37.6163, +48.2191] | +5.3609 [+1.5900, +9.1317] |
-| Online gain | +22.2579 [+20.4941, +24.0217] | +23.3005 [+19.6937, +26.9072] | +21.2153 [+18.7762, +23.6544] | +29.1816 [+25.9148, +32.4484] | +31.8542 [+26.6333, +37.0751] | +26.5090 [+22.7064, +30.3115] |
-| Warm vs 24 | -7.6439 [-11.0393, -4.2486] | -7.4795 [-16.5713, +1.6123] | -7.8084 [-11.6299, -3.9869] | -5.4190 [-7.6646, -3.1734] | -1.6582 [-4.8968, +1.5804] | -9.1798 [-15.1731, -3.1865] |
-| Warm vs 72 | -2.3802 [-7.0194, +2.2590] | -1.3697 [-12.6327, +9.8934] | -3.3907 [-10.3316, +3.5502] | -5.0282 [-9.5346, -0.5219] | -0.5478 [-1.9717, +0.8761] | -9.5087 [-19.2457, +0.2283] |
-| L0_MPC_matched minus RL1 | -17.8339 [-20.3493, -15.3185] | -17.4138 [-22.1912, -12.6364] | -18.2540 [-23.6823, -12.8257] | -14.2040 [-18.9401, -9.4680] | -8.2868 [-12.4416, -4.1321] | -20.1212 [-29.2775, -10.9649] |
-| L_MPC_matched minus RL1 | -19.9523 [-22.7404, -17.1641] | -19.3864 [-23.7702, -15.0027] | -20.5181 [-27.1763, -13.8599] | -19.9425 [-25.1201, -14.7650] | -15.9686 [-19.9425, -11.9948] | -23.9164 [-33.8390, -13.9938] |
-| one_move_MPC minus RL1 | -18.5642 [-21.0976, -16.0308] | -18.1715 [-22.3664, -13.9765] | -18.9569 [-24.9245, -12.9892] | -19.3295 [-24.7016, -13.9575] | -15.9905 [-19.8233, -12.1577] | -22.6686 [-32.1782, -13.1590] |
-| BC_MPC_student minus RL1 | -18.9523 [-21.5601, -16.3446] | -18.7270 [-23.8209, -13.6331] | -19.1777 [-24.7626, -13.5928] | -18.5134 [-23.7693, -13.2574] | -15.1698 [-18.9059, -11.4338] | -21.8569 [-30.6607, -13.0531] |
-| own_skip6 minus RL1 | -3.1232 [-8.1084, +1.8619] | -1.8561 [-13.1083, +9.3962] | -4.3904 [-12.9118, +4.1311] | -7.8423 [-11.7956, -3.8890] | -3.4096 [-5.7372, -1.0820] | -12.2750 [-20.9511, -3.5989] |
-| L0_MPC_matched minus BC1 | +1.1184 [+0.6382, +1.5987] | +1.3132 [+0.9390, +1.6874] | +0.9237 [-0.3227, +2.1700] | +4.3093 [+2.2024, +6.4163] | +6.8830 [+3.7812, +9.9848] | +1.7357 [-2.8136, +6.2850] |
-| L_MPC_matched minus BC1 | -0.9999 [-1.7035, -0.2964] | -0.6594 [-1.7869, +0.4680] | -1.3405 [-2.7999, +0.1190] | -1.4291 [-4.0148, +1.1565] | -0.7988 [-2.6068, +1.0092] | -2.0595 [-7.3170, +3.1979] |
-| one_move_MPC minus BC1 | +0.3882 [-0.1782, +0.9545] | +0.5555 [-0.8588, +1.9699] | +0.2208 [-0.5015, +0.9431] | -0.8162 [-3.1227, +1.4904] | -0.8206 [-2.3952, +0.7539] | -0.8117 [-5.2720, +3.6485] |
-| own_skip6 minus BC1 | +15.8291 [+12.2471, +19.4111] | +16.8709 [+8.5737, +25.1681] | +14.7873 [+9.1053, +20.4693] | +10.6711 [+5.1859, +16.1563] | +11.7603 [+7.9801, +15.5405] | +9.5819 [+1.8274, +17.3364] |
-| Restricted MPC minus RL0 | -24.3633 [-27.0978, -21.6289] | -23.9152 [-29.3392, -18.4912] | -24.8115 [-30.5063, -19.1168] | -32.6504 [-39.3291, -25.9717] | -43.4011 [-46.7596, -40.0426] | -21.8997 [-33.4143, -10.3850] |
-| Restricted MPC minus BC0 | -0.9124 [-1.7268, -0.0979] | -0.7517 [-2.4726, +0.9692] | -1.0731 [-2.6452, +0.4991] | -1.5358 [-2.8731, -0.1984] | +0.2672 [-1.6405, +2.1748] | -3.3387 [-7.6559, +0.9784] |
+| Dropout live | -0.1652 [-0.6578, +0.3273] | +0.0187 [-0.9839, +1.0212] | -0.3491 [-1.2532, +0.5549] | -0.0845 [-1.9384, +1.7693] | -0.8606 [-3.4416, +1.7204] | +0.6915 [-1.8481, +3.2312] |
+| ArchB dropout live | +0.7521 [+0.2604, +1.2437] | +0.5902 [-0.1763, +1.3567] | +0.9139 [-0.2170, +2.0448] | +1.1422 [-0.4700, +2.7545] | +1.3435 [-0.5407, +3.2276] | +0.9410 [-0.7807, +2.6628] |
+| ArchB prior gain | -0.9573 [-1.9472, +0.0327] | -1.1874 [-2.2408, -0.1340] | -0.7271 [-3.3378, +1.8836] | -1.2309 [-2.1867, -0.2752] | -1.7002 [-4.2947, +0.8942] | -0.7616 [-3.5816, +2.0585] |
+| Prior gain | -1.2074 [-5.1580, +2.7432] | -1.0905 [-9.3413, +7.1603] | -1.3244 [-9.3093, +6.6605] | +27.5303 [+19.2966, +35.7640] | +32.3008 [+24.7574, +39.8442] | +22.7598 [+13.1719, +32.3476] |
+| Online gain | +21.4145 [+18.4673, +24.3618] | +20.6756 [+16.3488, +25.0023] | +22.1535 [+15.0109, +29.2960] | +22.0412 [+18.3299, +25.7526] | +38.6186 [+33.0912, +44.1460] | +5.4639 [+0.9425, +9.9852] |
+| Warm vs 24 | -15.1413 [-18.7481, -11.5345] | -14.6260 [-23.9337, -5.3184] | -15.6566 [-20.2977, -11.0155] | -2.0100 [-7.4840, +3.4641] | -2.4654 [-8.6467, +3.7160] | -1.5546 [-7.4218, +4.3127] |
+| Warm vs 72 | -16.5525 [-19.5114, -13.5935] | -16.3197 [-23.1900, -9.4493] | -16.7853 [-21.9271, -11.6434] | -4.8378 [-8.2875, -1.3882] | -5.8789 [-9.6284, -2.1294] | -3.7968 [-7.2451, -0.3486] |
+| L0_MPC_matched minus RL1 | -29.8520 [-31.0322, -28.6717] | -30.1838 [-31.8876, -28.4799] | -29.5202 [-32.3712, -26.6692] | -8.3717 [-10.2178, -6.5256] | -7.3426 [-11.6228, -3.0625] | -9.4008 [-12.1517, -6.6499] |
+| L_MPC_matched minus RL1 | -31.9704 [-32.9261, -31.0147] | -32.1564 [-33.6393, -30.6735] | -31.7843 [-34.0838, -29.4848] | -14.1102 [-15.7544, -12.4660] | -15.0244 [-19.4385, -10.6103] | -13.1960 [-16.9121, -9.4798] |
+| one_move_MPC minus RL1 | -30.5823 [-31.5503, -29.6142] | -30.9414 [-32.3058, -29.5770] | -30.2231 [-32.5008, -27.9454] | -13.4972 [-15.4866, -11.5078] | -15.0463 [-18.6350, -11.4575] | -11.9482 [-15.6098, -8.2865] |
+| BC_MPC_student_L1 minus RL1 | -31.6488 [-32.8295, -30.4682] | -31.9904 [-33.6005, -30.3804] | -31.3073 [-34.2061, -28.4084] | -14.0752 [-15.3884, -12.7621] | -14.5756 [-18.9257, -10.2255] | -13.5749 [-17.8689, -9.2808] |
+| own_skip6 minus RL1 | -15.1413 [-18.7481, -11.5345] | -14.6260 [-23.9337, -5.3184] | -15.6566 [-20.2977, -11.0155] | -2.0100 [-7.4840, +3.4641] | -2.4654 [-8.6467, +3.7160] | -1.5546 [-7.4218, +4.3127] |
+| L0_MPC_matched minus BC1 | +1.7969 [+1.4582, +2.1355] | +1.8067 [+1.1484, +2.4649] | +1.7870 [+1.0553, +2.5188] | +5.7035 [+3.9804, +7.4267] | +7.2330 [+3.6625, +10.8036] | +4.1741 [+1.1571, +7.1910] |
+| L_MPC_matched minus BC1 | -0.3215 [-0.6853, +0.0422] | -0.1660 [-0.3516, +0.0197] | -0.4771 [-1.4365, +0.4824] | -0.0349 [-1.0206, +0.9507] | -0.4488 [-1.1730, +0.2754] | +0.3789 [-1.3366, +2.0944] |
+| one_move_MPC minus BC1 | +1.0666 [+0.6812, +1.4520] | +1.0490 [+0.4869, +1.6111] | +1.0842 [+0.1159, +2.0524] | +0.5780 [-0.3780, +1.5340] | -0.4706 [-1.8127, +0.8714] | +1.6267 [-0.2194, +3.4728] |
+| own_skip6 minus BC1 | +16.5075 [+12.7090, +20.3061] | +17.3644 [+8.9524, +25.7763] | +15.6507 [+8.8502, +22.4512] | +12.0653 [+6.8740, +17.2566] | +12.1103 [+8.5771, +15.6434] | +12.0203 [+2.8574, +21.1832] |
+| L0_MPC_matched minus ArchB1 | -2.0996 [-2.8204, -1.3787] | -2.2922 [-3.2787, -1.3056] | -1.9070 [-3.6870, -0.1269] | +4.1575 [+1.8373, +6.4778] | +5.6677 [+2.4917, +8.8437] | +2.6474 [-0.0063, +5.3011] |
+| L_MPC_matched minus ArchB1 | -4.2179 [-5.2858, -3.1501] | -4.2648 [-5.7832, -2.7464] | -4.1711 [-6.8764, -1.4657] | -1.5810 [-4.1080, +0.9461] | -2.0141 [-5.3978, +1.3696] | -1.1478 [-3.5541, +1.2585] |
+| one_move_MPC minus ArchB1 | -2.8298 [-3.9161, -1.7435] | -3.0498 [-4.7869, -1.3128] | -2.6098 [-5.1849, -0.0348] | -0.9680 [-3.0427, +1.1067] | -2.0360 [-4.9032, +0.8313] | +0.1000 [-1.7253, +1.9253] |
+| BC_MPC_student_L1 minus ArchB1 | -3.8964 [-4.7067, -3.0862] | -4.0988 [-5.5634, -2.6343] | -3.6940 [-5.4625, -1.9255] | -1.5460 [-3.3510, +0.2589] | -1.5654 [-4.7621, +1.6314] | -1.5267 [-3.0026, -0.0508] |
+| own_skip6 minus ArchB1 | +12.6111 [+8.6420, +16.5802] | +13.2656 [+4.8520, +21.6791] | +11.9567 [+4.2439, +19.6695] | +10.5193 [+4.9434, +16.0952] | +10.5449 [+6.9892, +14.1006] | +10.4936 [+1.8620, +19.1253] |
+| Restricted MPC minus RL0 | -30.3051 [-31.7050, -28.9052] | -31.0744 [-34.1873, -27.9616] | -29.5357 [-31.2324, -27.8390] | -30.7062 [-33.5292, -27.8832] | -46.6397 [-51.8951, -41.3843] | -14.7727 [-23.1250, -6.4204] |
+| Restricted MPC minus BC0 | +0.0399 [-0.2329, +0.3127] | -0.0265 [-0.4846, +0.4317] | +0.1063 [-0.5176, +0.7302] | +0.7178 [-0.6966, +2.1323] | +0.7110 [-0.2787, +1.7007] | +0.7247 [-1.6027, +3.0520] |
+| Restricted MPC minus ArchB0 | -0.4074 [-1.0288, +0.2140] | -0.4080 [-0.8582, +0.0422] | -0.4068 [-2.1564, +1.3429] | +3.6852 [+1.0802, +6.2903] | +4.5936 [+0.2557, +8.9315] | +2.7768 [-1.1624, +6.7161] |
 | MPC live W + V | +1.4953 [+1.2331, +1.7575] | +1.4402 [+1.1184, +1.7619] | +1.5504 [+0.8742, +2.2265] | +3.2669 [+1.7998, +4.7340] | +4.9992 [+2.4363, +7.5622] | +1.5346 [+0.3349, +2.7342] |
-| RL live W + V | +4.1577 [+2.1350, +6.1803] | +4.6278 [-1.1189, +10.3746] | +3.6875 [+3.4354, +3.9397] | +10.4666 [+7.7386, +13.1947] | +22.2541 [+19.1367, +25.3714] | -1.3208 [-5.3420, +2.7004] |
-| Retention margin | +4.8347 [+2.3094, +7.3601] | +4.9233 [-2.2030, +12.0495] | +4.7462 [+2.9943, +6.4982] | +13.8556 [+10.4977, +17.2135] | +28.9688 [+24.6316, +33.3060] | -1.2577 [-7.2531, +4.7377] |
-| BC live W + V | +1.4716 [+0.7454, +2.1978] | +1.4856 [+0.3946, +2.5765] | +1.4577 [-0.3496, +3.2649] | +2.9769 [+1.1134, +4.8404] | +4.2604 [+3.0269, +5.4939] | +1.6934 [-1.1177, +4.5046] |
-| BC retention margin | +0.3361 [-0.3842, +1.0564] | +0.4868 [-1.4243, +2.3979] | +0.1854 [-0.5764, +0.9472] | +1.2543 [-1.0410, +3.5497] | +0.4704 [-1.2331, +2.1739] | +2.0383 [-2.3332, +6.4097] |
+| RL live W + V | -2.9001 [-4.2744, -1.5258] | -2.2480 [-5.7457, +1.2497] | -3.5522 [-4.4792, -2.6252] | +18.4813 [+16.9089, +20.0536] | +35.2695 [+31.6726, +38.8664] | +1.6930 [-2.8159, +6.2018] |
+| Retention margin | -1.2416 [-2.6564, +0.1732] | -0.6875 [-4.4401, +3.0651] | -1.7958 [-2.6696, -0.9220] | +17.7437 [+15.3430, +20.1445] | +33.1517 [+26.3595, +39.9439] | +2.3358 [-6.7236, +11.3952] |
+| BC live W + V | +1.8990 [+1.2865, +2.5115] | +1.9633 [+0.9678, +2.9587] | +1.8348 [+0.3676, +3.3019] | +2.8754 [+1.7494, +4.0013] | +4.5151 [+2.5658, +6.4644] | +1.2356 [+0.4791, +1.9921] |
+| BC retention margin | +0.0623 [-0.3215, +0.4460] | +0.2550 [-0.1829, +0.6930] | -0.1305 [-1.0259, +0.7649] | +0.3949 [-0.7634, +1.5532] | +0.3766 [-0.8944, +1.6475] | +0.4133 [-0.9578, +1.7843] |
+| ArchB live W + V | -2.9229 [-3.4548, -2.3911] | -3.1301 [-3.9247, -2.3355] | -2.7158 [-3.9281, -1.5035] | -0.9801 [-2.5535, +0.5934] | -0.5985 [-1.9162, +0.7192] | -1.3617 [-3.9115, +1.1882] |
+| ArchB retention margin | -3.3869 [-4.0651, -2.7087] | -3.4623 [-4.9004, -2.0242] | -3.3115 [-4.6463, -1.9766] | -4.1185 [-6.3548, -1.8822] | -5.0714 [-9.0096, -1.1332] | -3.1656 [-6.9126, +0.5814] |
 
 H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. Stressed is the equal-weight mean of those two cells. Each panel covers all 16 cells.
 
-| Arm | A mean Y | B mean Y | Stressed Y |
+| Arm (ArchB = paired-branch simulator RL) | A mean Y | B mean Y | Stressed Y |
 |---|---|---|---|
 | zero | 786.53185 | 791.21787 | 745.82954 |
 | own_line_h_H | 794.05881 | 795.35186 | 722.78710 |
@@ -823,20 +1266,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 773.99250 | 776.93620 | 713.73409 |
 | L_MPC_tuned | 772.01986 | 774.67209 | 707.99560 |
 | one_move_MPC | 773.23484 | 776.23334 | 708.60857 |
-| RL0_hybrid | 797.90767 | 801.74772 | 746.38447 |
-| RL1_hybrid | 791.40630 | 795.19021 | 727.93812 |
-| RL1_hybrid_plain | 801.78985 | 806.83463 | 752.07740 |
-| RL_drop_L0 | 789.55022 | 790.79984 | 720.09583 |
-| RL_drop_L1 | 789.55022 | 790.79984 | 720.09583 |
-| RL1_scratch72 | 790.03662 | 791.79952 | 722.90987 |
-| RL1_online24 | 783.92682 | 787.38186 | 722.51911 |
-| RL1_offline_only | 814.70677 | 816.40554 | 757.11970 |
-| BC_MPC_student | 772.67930 | 776.01255 | 709.42475 |
-| BC_MPC_student_L0 | 774.74421 | 778.00926 | 715.26986 |
+| RL0_hybrid | 805.06691 | 806.47192 | 744.44031 |
+| RL1_hybrid | 804.17627 | 806.45641 | 722.10579 |
+| RL1_hybrid_plain | 803.08580 | 805.13201 | 749.63608 |
+| RL_drop_L0 | 793.34634 | 795.86194 | 735.03692 |
+| RL_drop_L1 | 793.32767 | 796.21108 | 735.12146 |
+| RL1_scratch72 | 787.85661 | 789.67114 | 717.26795 |
+| RL1_online24 | 789.55022 | 790.79984 | 720.09583 |
+| RL1_offline_only | 824.85183 | 828.60987 | 744.14702 |
+| BC_MPC_student_L1 | 772.18584 | 775.14915 | 708.03054 |
+| BC_MPC_student_L0 | 774.01897 | 776.82992 | 713.01624 |
+| ArchB_L0 | 774.40048 | 777.34296 | 710.04886 |
+| ArchB_L1 | 776.28467 | 778.84317 | 709.57656 |
+| ArchB_plain | 775.09725 | 778.11608 | 708.34565 |
+| ArchB_drop_L0 | 775.15697 | 779.49375 | 710.81599 |
+| ArchB_drop_L1 | 774.56676 | 778.57982 | 709.67374 |
 
 #### Broad
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 788.8749 [784.9909, 792.7588] | 200.5937 | 387.6874 | 588.2811 | 817.0314 | 22.3281 | 21.8750 | 100.0000% | 98.7412% | 24.1578 |
 | own_line_h_H | 794.7053 [790.1379, 799.2728] | 188.6198 | 417.4658 | 606.0856 | 830.7754 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.6288 |
@@ -848,20 +1296,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 775.4643 [772.2443, 778.6844] | 189.6338 | 396.1967 | 585.8305 | 814.3759 | 9.4531 | 22.4766 | 100.0000% | 98.7419% | 24.6698 |
 | L_MPC_tuned | 773.3460 [770.1948, 776.4972] | 189.0107 | 395.3245 | 584.3353 | 814.5317 | 7.2500 | 22.2500 | 100.0000% | 98.7410% | 24.6562 |
 | one_move_MPC | 774.7341 [771.5724, 777.8958] | 190.2897 | 394.1546 | 584.4443 | 816.5399 | 6.4375 | 22.6406 | 100.0000% | 98.7419% | 24.7036 |
-| RL0_hybrid | 799.8277 [795.5609, 804.0945] | 194.2956 | 411.2365 | 605.5321 | 833.5561 | 19.1016 | 24.1328 | 100.0000% | 98.7459% | 25.2523 |
-| RL1_hybrid | 793.2983 [789.9558, 796.6407] | 191.9239 | 409.4506 | 601.3744 | 831.2887 | 9.2734 | 32.7266 | 100.0000% | 98.7430% | 25.1159 |
-| RL1_hybrid_plain | 804.3122 [799.8615, 808.7630] | 197.5502 | 409.2119 | 606.7621 | 833.8799 | 26.2109 | 27.7891 | 100.0000% | 98.7412% | 25.0754 |
-| RL_drop_L0 | 790.1750 [785.6674, 794.6827] | 188.6198 | 412.9355 | 601.5553 | 826.0010 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.2978 |
-| RL_drop_L1 | 790.1750 [785.6674, 794.6827] | 188.6198 | 412.9355 | 601.5553 | 826.2354 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.3040 |
-| RL1_scratch72 | 790.9181 [786.4064, 795.4297] | 189.2686 | 412.3810 | 601.6495 | 826.2932 | 6.4375 | 22.5234 | 100.0000% | 98.7448% | 25.2807 |
-| RL1_online24 | 785.6543 [781.6651, 789.6436] | 191.5792 | 402.4959 | 594.0751 | 825.6489 | 8.3438 | 22.5703 | 100.0000% | 98.7448% | 25.0191 |
-| RL1_offline_only | 815.5562 [811.8264, 819.2859] | 193.6721 | 428.2119 | 621.8840 | 836.8273 | 19.0703 | 29.0547 | 100.0000% | 98.7448% | 25.6235 |
-| BC_MPC_student | 774.3459 [770.8893, 777.8025] | 189.4673 | 395.4114 | 584.8787 | 814.9035 | 7.5547 | 21.6016 | 100.0000% | 98.7383% | 24.6045 |
-| BC_MPC_student_L0 | 776.3767 [772.9493, 779.8042] | 190.0264 | 396.3239 | 586.3503 | 814.5721 | 9.7578 | 22.0938 | 100.0000% | 98.7419% | 24.6430 |
+| RL0_hybrid | 805.7694 [802.8531, 808.6858] | 188.6920 | 428.3853 | 617.0774 | 844.6331 | 14.6562 | 31.8984 | 100.0000% | 98.7448% | 26.1842 |
+| RL1_hybrid | 805.3163 [801.9896, 808.6430] | 185.3388 | 434.6387 | 619.9775 | 852.1907 | 6.8984 | 29.9062 | 100.0000% | 98.7356% | 26.2711 |
+| RL1_hybrid_plain | 804.1089 [799.9965, 808.2213] | 191.4593 | 421.1904 | 612.6496 | 832.3619 | 20.1172 | 26.5938 | 100.0000% | 98.7459% | 25.4198 |
+| RL_drop_L0 | 794.6041 [790.2543, 798.9540] | 189.0272 | 416.5498 | 605.5770 | 837.4129 | 13.3906 | 25.2500 | 100.0000% | 98.7495% | 25.5906 |
+| RL_drop_L1 | 794.7694 [790.3838, 799.1549] | 188.6779 | 417.4135 | 606.0914 | 834.0431 | 13.0312 | 25.6875 | 100.0000% | 98.7419% | 25.5532 |
+| RL1_scratch72 | 788.7639 [784.0325, 793.4952] | 187.8355 | 413.0929 | 600.9284 | 845.4099 | 6.3672 | 23.3359 | 100.0000% | 98.7549% | 25.6957 |
+| RL1_online24 | 790.1750 [785.6674, 794.6827] | 188.6198 | 412.9355 | 601.5553 | 826.2354 | 6.8203 | 22.4922 | 100.0000% | 98.7448% | 25.3040 |
+| RL1_offline_only | 826.7308 [821.8691, 831.5926] | 187.2846 | 452.1616 | 639.4462 | 861.9048 | 15.7031 | 30.8125 | 100.0000% | 98.7430% | 26.8366 |
+| BC_MPC_student_L1 | 773.6675 [770.4995, 776.8355] | 189.3931 | 394.8812 | 584.2744 | 814.1337 | 7.5391 | 21.8125 | 100.0000% | 98.7401% | 24.6267 |
+| BC_MPC_student_L0 | 775.4244 [772.1948, 778.6541] | 189.2511 | 396.9223 | 586.1734 | 813.6854 | 9.3047 | 22.4844 | 100.0000% | 98.7437% | 24.6821 |
+| ArchB_L0 | 775.8717 [772.6378, 779.1056] | 189.5851 | 396.7016 | 586.2867 | 826.5313 | 6.3359 | 25.9297 | 100.0000% | 98.7509% | 24.8873 |
+| ArchB_L1 | 777.5639 [774.0995, 781.0284] | 188.3543 | 400.8553 | 589.2096 | 825.7565 | 3.8828 | 28.2969 | 100.0000% | 98.7423% | 24.9272 |
+| ArchB_plain | 776.6067 [773.5227, 779.6906] | 186.7335 | 403.1397 | 589.8732 | 834.3783 | 4.0078 | 36.1875 | 100.0000% | 98.7430% | 25.1732 |
+| ArchB_drop_L0 | 777.3254 [773.7232, 780.9275] | 188.7626 | 399.8001 | 588.5627 | 821.5267 | 6.5078 | 24.9375 | 100.0000% | 98.7480% | 24.9106 |
+| ArchB_drop_L1 | 776.5733 [773.3219, 779.8247] | 188.5239 | 399.5255 | 588.0494 | 823.7161 | 5.9141 | 23.5703 | 100.0000% | 98.7459% | 24.9665 |
 
 #### H360
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 653.4192 [645.6281, 661.2102] | 150.9892 | 351.4407 | 502.4300 | 666.4298 | 159.0000 | 150.0000 | 100.0000% | 99.4167% | 31.9849 |
 | own_line_h_H | 629.4330 [625.1078, 633.7582] | 131.9753 | 365.4825 | 497.4578 | 669.9606 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 33.3619 |
@@ -873,20 +1326,25 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 621.0124 [615.4399, 626.5849] | 131.7834 | 357.4456 | 489.2290 | 661.6292 | 64.8750 | 152.1250 | 100.0000% | 99.4167% | 32.6168 |
 | L_MPC_tuned | 613.3306 [609.7253, 616.9358] | 129.1008 | 355.1289 | 484.2298 | 662.7327 | 41.5000 | 151.8750 | 100.0000% | 99.4167% | 32.6168 |
 | one_move_MPC | 613.3088 [610.1627, 616.4548] | 129.7091 | 353.8905 | 483.5996 | 665.3224 | 31.8750 | 153.3750 | 100.0000% | 99.4167% | 32.7814 |
-| RL0_hybrid | 664.4135 [657.3111, 671.5159] | 143.9800 | 376.4534 | 520.4334 | 678.7383 | 154.3750 | 166.6250 | 100.0000% | 99.4167% | 33.3627 |
-| RL1_hybrid | 629.2992 [625.1319, 633.4666] | 131.1198 | 367.0595 | 498.1794 | 693.0060 | 54.6250 | 213.8750 | 100.0000% | 99.4167% | 33.3742 |
-| RL1_hybrid_plain | 672.2169 [665.4943, 678.9395] | 148.3070 | 375.6030 | 523.9100 | 685.9933 | 191.7500 | 187.5000 | 100.0000% | 99.4167% | 33.3683 |
-| RL_drop_L0 | 625.8896 [621.8975, 629.8818] | 131.9753 | 361.9391 | 493.9144 | 667.3936 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 32.9961 |
-| RL_drop_L1 | 625.8896 [621.8975, 629.8818] | 131.9753 | 361.9391 | 493.9144 | 667.3936 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 32.9961 |
-| RL1_scratch72 | 628.7514 [624.7228, 632.7801] | 133.6709 | 361.4096 | 495.0805 | 667.6153 | 48.5000 | 151.6250 | 100.0000% | 99.4167% | 32.9293 |
-| RL1_online24 | 627.6410 [623.4434, 631.8387] | 135.0630 | 357.5151 | 492.5780 | 667.3551 | 53.5000 | 151.8750 | 100.0000% | 99.4167% | 32.7590 |
-| RL1_offline_only | 661.1534 [653.9267, 668.3801] | 136.2768 | 388.5999 | 524.8766 | 709.7789 | 117.7500 | 198.2500 | 100.0000% | 99.4167% | 34.4534 |
-| BC_MPC_student | 614.1294 [610.5852, 617.6735] | 129.2837 | 355.5620 | 484.8457 | 660.9650 | 43.2500 | 147.2500 | 100.0000% | 99.4167% | 32.5845 |
-| BC_MPC_student_L0 | 620.7452 [615.5987, 625.8917] | 131.6391 | 357.4670 | 489.1061 | 660.6680 | 62.2500 | 150.1250 | 100.0000% | 99.4167% | 32.6075 |
+| RL0_hybrid | 667.6521 [661.5905, 673.7137] | 132.0614 | 403.5294 | 535.5907 | 729.0180 | 115.3750 | 227.6250 | 100.0000% | 99.4167% | 36.1641 |
+| RL1_hybrid | 628.3550 [623.2955, 633.4145] | 128.0338 | 372.2874 | 500.3212 | 684.4137 | 56.5000 | 186.3750 | 100.0000% | 99.4167% | 33.8603 |
+| RL1_hybrid_plain | 660.6558 [653.7139, 667.5977] | 142.1325 | 376.3907 | 518.5233 | 685.6215 | 144.7500 | 179.7500 | 100.0000% | 99.4167% | 33.4030 |
+| RL_drop_L0 | 647.2708 [638.8983, 655.6433] | 139.1417 | 368.9873 | 508.1291 | 676.6627 | 109.2500 | 171.7500 | 100.0000% | 99.4167% | 33.3486 |
+| RL_drop_L1 | 648.1314 [641.1610, 655.1018] | 139.1578 | 369.8158 | 508.9736 | 675.9781 | 109.6250 | 171.8750 | 100.0000% | 99.4167% | 33.3429 |
+| RL1_scratch72 | 622.4761 [618.6882, 626.2641] | 130.0923 | 362.2914 | 492.3838 | 676.0137 | 47.8750 | 157.3750 | 100.0000% | 99.4167% | 33.3840 |
+| RL1_online24 | 625.8896 [621.8975, 629.8818] | 131.9753 | 361.9391 | 493.9144 | 667.3936 | 51.3750 | 151.3750 | 100.0000% | 99.4167% | 32.9961 |
+| RL1_offline_only | 666.9736 [659.5326, 674.4146] | 133.9457 | 399.0823 | 533.0279 | 683.4664 | 132.5000 | 186.3750 | 100.0000% | 99.4167% | 34.2843 |
+| BC_MPC_student_L1 | 613.7794 [610.4644, 617.0944] | 129.3082 | 355.1630 | 484.4712 | 661.4612 | 43.8750 | 148.7500 | 100.0000% | 99.4167% | 32.5945 |
+| BC_MPC_student_L0 | 620.3014 [614.8183, 625.7845] | 131.3150 | 357.6713 | 488.9863 | 661.1971 | 63.8750 | 152.3750 | 100.0000% | 99.4167% | 32.6425 |
+| ArchB_L0 | 616.4188 [612.3346, 620.5029] | 127.9704 | 360.4780 | 488.4484 | 671.4740 | 39.1250 | 169.3750 | 100.0000% | 99.4167% | 33.2134 |
+| ArchB_L1 | 615.3447 [611.3229, 619.3665] | 126.2979 | 362.7489 | 489.0468 | 670.4884 | 18.8750 | 176.8750 | 100.0000% | 99.4167% | 33.1507 |
+| ArchB_plain | 613.6445 [609.2117, 618.0773] | 124.1049 | 365.4347 | 489.5396 | 687.8655 | 21.7500 | 220.8750 | 100.0000% | 99.4167% | 33.6620 |
+| ArchB_drop_L0 | 616.2368 [610.4932, 621.9804] | 128.0503 | 360.1362 | 488.1865 | 669.9254 | 43.6250 | 168.5000 | 100.0000% | 99.4167% | 33.2128 |
+| ArchB_drop_L1 | 614.8933 [610.6246, 619.1620] | 127.8052 | 359.2829 | 487.0881 | 670.4198 | 34.2500 | 162.5000 | 100.0000% | 99.4167% | 33.2218 |
 
 #### H600
 
-| Arm | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
+| Arm (ArchB = paired-branch simulator RL) | Y [95% CI] | W | V | W + V | Background Y | Denials | Background denials | Core R | Background R | Bus h |
 |---|---|---|---|---|---|---|---|---|---|---|
 | zero | 838.2399 [831.7448, 844.7350] | 245.4482 | 347.3436 | 592.7917 | 839.0503 | 54.8750 | 16.7500 | 100.0000% | 98.8542% | 19.2112 |
 | own_line_h_H | 816.1411 [805.5181, 826.7642] | 223.3560 | 369.4292 | 592.7852 | 840.3896 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.2271 |
@@ -898,119 +1356,168 @@ H360 uses σ = 75 and H600 uses σ = 120. Both use ρ = 0.5 and pressure 1.0. St
 | L0_MPC_tuned | 806.4558 [793.6004, 819.3112] | 224.5627 | 357.3304 | 581.8931 | 828.0163 | 27.5000 | 15.5000 | 100.0000% | 98.8455% | 19.6592 |
 | L_MPC_tuned | 802.6606 [789.2458, 816.0754] | 222.3021 | 358.0564 | 580.3585 | 829.1879 | 22.6250 | 15.0000 | 100.0000% | 98.8455% | 19.7772 |
 | one_move_MPC | 803.9084 [790.9097, 816.9071] | 223.1068 | 357.6949 | 580.8016 | 834.0562 | 20.6250 | 15.5000 | 100.0000% | 98.8455% | 19.9116 |
-| RL0_hybrid | 828.3555 [820.1294, 836.5815] | 234.3389 | 359.6777 | 594.0166 | 846.7780 | 37.6250 | 15.8750 | 100.0000% | 98.8628% | 19.7439 |
-| RL1_hybrid | 826.5770 [819.7041, 833.4499] | 231.2396 | 364.0977 | 595.3374 | 846.5702 | 35.6250 | 21.1250 | 100.0000% | 98.8542% | 19.9256 |
-| RL1_hybrid_plain | 831.9379 [826.5352, 837.3405] | 234.9546 | 362.0286 | 596.9833 | 853.5614 | 43.0000 | 21.7500 | 100.0000% | 98.8542% | 19.8728 |
-| RL_drop_L0 | 814.3020 [803.6991, 824.9050] | 223.3560 | 367.5900 | 590.9460 | 838.0256 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.0801 |
-| RL_drop_L1 | 814.3020 [803.6991, 824.9050] | 223.3560 | 367.5900 | 590.9460 | 838.0256 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.0801 |
-| RL1_scratch72 | 817.0683 [805.5721, 828.5645] | 224.9507 | 367.1669 | 592.1176 | 837.9741 | 19.3750 | 15.2500 | 100.0000% | 98.8542% | 20.0569 |
-| RL1_online24 | 817.3972 [808.4812, 826.3132] | 229.5051 | 358.3869 | 587.8921 | 837.9005 | 24.1250 | 15.3750 | 100.0000% | 98.8542% | 19.8181 |
-| RL1_offline_only | 853.0860 [844.1950, 861.9770] | 237.4593 | 378.1674 | 615.6267 | 850.2932 | 59.2500 | 17.8750 | 100.0000% | 98.8542% | 20.1059 |
-| BC_MPC_student | 804.7201 [792.3253, 817.1149] | 223.0283 | 358.6636 | 581.6919 | 828.8184 | 22.2500 | 14.0000 | 100.0000% | 98.8455% | 19.7785 |
-| BC_MPC_student_L0 | 809.7945 [799.0114, 820.5777] | 226.4092 | 356.9760 | 583.3853 | 827.8635 | 29.7500 | 14.2500 | 100.0000% | 98.8455% | 19.6186 |
+| RL0_hybrid | 821.2285 [810.1475, 832.3096] | 219.8698 | 381.4889 | 601.3587 | 853.5917 | 18.0000 | 14.1250 | 100.0000% | 98.8542% | 20.7675 |
+| RL1_hybrid | 815.8566 [804.1956, 827.5175] | 216.1908 | 383.4749 | 599.6658 | 864.1330 | 17.1250 | 30.6250 | 100.0000% | 98.8368% | 20.6624 |
+| RL1_hybrid_plain | 838.6163 [830.7610, 846.4717] | 232.6242 | 373.3680 | 605.9922 | 850.0197 | 46.6250 | 19.3750 | 100.0000% | 98.8628% | 19.9549 |
+| RL_drop_L0 | 822.8031 [809.4485, 836.1577] | 223.8336 | 375.1359 | 598.9695 | 850.8087 | 27.3750 | 17.2500 | 100.0000% | 98.8628% | 20.4627 |
+| RL_drop_L1 | 822.1115 [808.8590, 835.3641] | 223.3265 | 375.4585 | 598.7850 | 854.2953 | 25.5000 | 17.8750 | 100.0000% | 98.8455% | 20.5254 |
+| RL1_scratch72 | 812.0598 [800.6080, 823.5115] | 222.2458 | 367.5682 | 589.8140 | 860.9879 | 20.0000 | 16.1250 | 100.0000% | 98.8889% | 20.5318 |
+| RL1_online24 | 814.3020 [803.6991, 824.9050] | 223.3560 | 367.5900 | 590.9460 | 838.0256 | 20.3750 | 15.2500 | 100.0000% | 98.8542% | 20.0801 |
+| RL1_offline_only | 821.3204 [810.5284, 832.1125] | 218.7708 | 383.7789 | 602.5497 | 868.5385 | 25.8750 | 27.6250 | 100.0000% | 98.8542% | 20.9530 |
+| BC_MPC_student_L1 | 802.2817 [788.8576, 815.7058] | 222.1065 | 358.0687 | 580.1752 | 828.5995 | 21.6250 | 14.5000 | 100.0000% | 98.8455% | 19.7847 |
+| BC_MPC_student_L0 | 805.7311 [792.1625, 819.2998] | 224.3203 | 357.0905 | 581.4108 | 826.9517 | 27.3750 | 15.7500 | 100.0000% | 98.8455% | 19.6618 |
+| ArchB_L0 | 803.6790 [793.2468, 814.1112] | 219.2027 | 365.2736 | 584.4763 | 860.7114 | 15.6250 | 24.5000 | 100.0000% | 98.8889% | 20.5113 |
+| ArchB_L1 | 803.8084 [790.1774, 817.4394] | 217.9704 | 367.8675 | 585.8380 | 845.5430 | 13.6250 | 24.2500 | 100.0000% | 98.8628% | 20.3552 |
+| ArchB_plain | 803.0468 [790.1281, 815.9655] | 215.2335 | 372.5798 | 587.8133 | 865.8464 | 11.2500 | 35.6250 | 100.0000% | 98.8542% | 20.6055 |
+| ArchB_drop_L0 | 805.3952 [796.4722, 814.3181] | 217.5074 | 370.3805 | 587.8878 | 846.2053 | 16.3750 | 17.6250 | 100.0000% | 98.8802% | 20.5108 |
+| ArchB_drop_L1 | 804.4542 [796.9890, 811.9193] | 216.1199 | 372.2143 | 588.3342 | 840.5828 | 15.6250 | 13.1250 | 100.0000% | 98.8628% | 20.5518 |
 
 ### Forecast companions and empirical negative controls
 
 The fixed and split layouts have zero flexible share and four berths. Both pass rival tokens to the live neural controllers. The table reports actual restricted minus live costs. Signals retain link_one. Launch exposes the speed cap at launch. These rows use the same eight days per stratum. Nonzero paired differences in the captive layouts can reflect differences between fitted policies. These two controls have no prespecified pass threshold.
 
-| Condition | MPC live | RL live | BC live | Dropout live | BC1 Y | RL1 Y |
-|---|---|---|---|---|---|---|
-| signals | +5.2291 [+3.5239, +6.9343] | +19.1999 [+14.5244, +23.8753] | +5.9334 [+3.4504, +8.4164] | +0.0000 [+0.0000, +0.0000] | 717.12201 | 734.69156 |
-| signals H360 | +7.4387 [+3.8607, +11.0166] | +34.4703 [+29.6469, +39.2937] | +6.5185 [+4.5331, +8.5039] | +0.0000 [+0.0000, +0.0000] | 622.03484 | 637.56645 |
-| signals H600 | +3.0195 [+1.1946, +4.8445] | +3.9294 [-2.4818, +10.3407] | +5.3483 [+1.7759, +8.9207] | +0.0000 [+0.0000, +0.0000] | 812.20918 | 831.81667 |
-| launch | +8.4014 [+5.8533, +10.9494] | +19.7718 [+15.4681, +24.0754] | +8.9305 [+5.1283, +12.7328] | +0.0000 [+0.0000, +0.0000] | 706.68990 | 726.22366 |
-| launch H360 | +10.1202 [+5.8125, +14.4278] | +33.2753 [+28.1163, +38.4344] | +10.3665 [+7.4627, +13.2703] | +0.0000 [+0.0000, +0.0000] | 611.01605 | 630.28332 |
-| launch H600 | +6.6826 [+2.9256, +10.4395] | +6.2682 [-0.2618, +12.7983] | +7.4946 [+1.8073, +13.1819] | +0.0000 [+0.0000, +0.0000] | 802.36374 | 822.16400 |
-| fixed | +0.0000 [+0.0000, +0.0000] | +55.9242 [+44.2493, +67.5991] | -4.9920 [-7.2231, -2.7610] | +0.0000 [+0.0000, +0.0000] | 814.56439 | 822.43357 |
-| fixed H360 | +0.0000 [+0.0000, +0.0000] | +35.8379 [+27.3007, +44.3751] | -6.0600 [-9.8020, -2.3180] | +0.0000 [+0.0000, +0.0000] | 692.65145 | 695.52320 |
-| fixed H600 | +0.0000 [+0.0000, +0.0000] | +76.0105 [+58.7764, +93.2446] | -3.9240 [-9.2198, +1.3718] | +0.0000 [+0.0000, +0.0000] | 936.47734 | 949.34395 |
-| split | +0.0000 [+0.0000, +0.0000] | +56.1194 [+44.4317, +67.8071] | -4.9997 [-7.2299, -2.7695] | +0.0000 [+0.0000, +0.0000] | 814.57207 | 822.43357 |
-| split H360 | +0.0000 [+0.0000, +0.0000] | +35.9959 [+27.4145, +44.5773] | -6.0754 [-9.8170, -2.3337] | +0.0000 [+0.0000, +0.0000] | 692.66680 | 695.52320 |
-| split H600 | +0.0000 [+0.0000, +0.0000] | +76.2429 [+58.9852, +93.5006] | -3.9240 [-9.2198, +1.3718] | +0.0000 [+0.0000, +0.0000] | 936.47734 | 949.34395 |
+| Condition (ArchB = paired-branch simulator RL) | MPC live | RL live | BC live | ArchB live | Dropout live | ArchB dropout live | RL1 Y | BC1 Y | ArchB1 Y |
+|---|---|---|---|---|---|---|---|---|---|
+| signals | +5.2291 [+3.5239, +6.9343] | +21.2986 [+18.3014, +24.2958] | +4.9996 [+3.2238, +6.7754] | +0.5928 [-0.8982, +2.0839] | +0.1188 [-1.4867, +1.7243] | +0.7434 [-1.0227, +2.5095] | 730.39898 | 716.66043 | 717.54102 |
+| signals H360 | +7.4387 [+3.8607, +11.0166] | +38.0014 [+34.1300, +41.8728] | +7.0196 [+4.1606, +9.8785] | +0.9980 [-1.6988, +3.6948] | -1.2941 [-2.9595, +0.3713] | +1.3519 [-0.7676, +3.4715] | 637.76867 | 621.56480 | 623.36746 |
+| signals H600 | +3.0195 [+1.1946, +4.8445] | +4.5958 [-3.6801, +12.8716] | +2.9796 [+1.1043, +4.8548] | +0.1876 [-3.8729, +4.2482] | +1.5318 [-1.3705, +4.4341] | +0.1348 [-1.8862, +2.1558] | 823.02930 | 811.75605 | 811.71458 |
+| launch | +8.4014 [+5.8533, +10.9494] | +21.9253 [+17.2766, +26.5740] | +7.5487 [+4.4432, +10.6541] | +1.3077 [-1.4291, +4.0445] | +2.4847 [-0.7659, +5.7352] | +1.9723 [+0.7228, +3.2218] | 721.84150 | 705.51649 | 709.20986 |
+| launch H360 | +10.1202 [+5.8125, +14.4278] | +39.0511 [+34.3642, +43.7379] | +9.3564 [+5.0367, +13.6760] | +2.5629 [+0.8657, +4.2601] | +4.0440 [-0.4410, +8.5290] | +3.7213 [+1.1208, +6.3218] | 627.28516 | 611.04281 | 614.79336 |
+| launch H600 | +6.6826 [+2.9256, +10.4395] | +4.7995 [-2.9604, +12.5594] | +5.7410 [+1.6640, +9.8179] | +0.0526 [-4.5075, +4.6127] | +0.9253 [-3.6234, +5.4740] | +0.2233 [-1.9271, +2.3738] | 816.39785 | 799.99017 | 803.62637 |
+| fixed | +0.0000 [+0.0000, +0.0000] | -10.7183 [-13.9811, -7.4556] | +5.7647 [+3.0260, +8.5035] | +0.8503 [-4.1897, +5.8903] | +0.0605 [-0.0826, +0.2037] | +0.9117 [+0.2509, +1.5724] | 829.32459 | 811.51999 | 816.14305 |
+| fixed H360 | +0.0000 [+0.0000, +0.0000] | -17.8295 [-24.9108, -10.7483] | +4.9965 [+2.8377, +7.1552] | +1.6809 [+0.4101, +2.9516] | +0.0000 [+0.0000, +0.0000] | +1.6877 [+0.2497, +3.1256] | 713.18160 | 691.71895 | 694.96344 |
+| fixed H600 | +0.0000 [+0.0000, +0.0000] | -3.6072 [-5.5292, -1.6851] | +6.5330 [-0.2458, +13.3118] | +0.0198 [-9.1807, +9.2202] | +0.1211 [-0.1652, +0.4074] | +0.1357 [-0.1248, +0.3961] | 945.46758 | 931.32103 | 937.32266 |
+| split | +0.0000 [+0.0000, +0.0000] | -10.7201 [-13.9853, -7.4548] | +5.7647 [+3.0260, +8.5035] | +0.8503 [-4.1897, +5.8903] | +0.0605 [-0.0826, +0.2037] | +0.9117 [+0.2509, +1.5724] | 829.32631 | 811.51999 | 816.14305 |
+| split H360 | +0.0000 [+0.0000, +0.0000] | -17.8330 [-24.9190, -10.7470] | +4.9965 [+2.8377, +7.1552] | +1.6809 [+0.4101, +2.9516] | +0.0000 [+0.0000, +0.0000] | +1.6877 [+0.2497, +3.1256] | 713.18504 | 691.71895 | 694.96344 |
+| split H600 | +0.0000 [+0.0000, +0.0000] | -3.6072 [-5.5292, -1.6851] | +6.5330 [-0.2458, +13.3118] | +0.0198 [-9.1807, +9.2202] | +0.1211 [-0.1652, +0.4074] | +0.1357 [-0.1248, +0.3961] | 945.46758 | 931.32103 | 937.32266 |
 
 The placebo uses an independent own_skip6 donor for each day and stratum, aligned by the scheduled origin. Only rival event channels change. Positive shuffled minus live cost indicates a benefit from correct alignment. The residual is the restricted twin’s cost minus shuffled cost.
 
-| Arm | Live Y | Shuffled Y | Shuffled minus live | Residual gain |
+| Arm (ArchB = paired-branch simulator RL) | Live Y | Shuffled Y | Shuffled minus live | Residual gain |
 |---|---|---|---|---|
 | L_MPC_matched | 707.99560 | 715.47784 | +7.4822 [+5.1400, +9.8245] | -1.7438 [-4.0777, +0.5902] |
-| RL1_hybrid | 727.93812 | 730.38914 | +2.4510 [+0.0297, +4.8723] | +15.9953 [+13.0652, +18.9255] |
-| BC_MPC_student | 709.42475 | 715.84152 | +6.4168 [+2.8319, +10.0016] | -0.5717 [-2.7804, +1.6371] |
+| RL1_hybrid | 722.10579 | 724.12003 | +2.0142 [-1.4717, +5.5002] | +20.3203 [+17.0450, +23.5956] |
+| BC_MPC_student_L1 | 708.03054 | 714.49467 | +6.4641 [+4.5246, +8.4036] | -1.4784 [-3.8467, +0.8898] |
+| ArchB_L1 | 709.57656 | 714.24865 | +4.6721 [+2.3080, +7.0361] | -4.1998 [-6.6100, -1.7896] |
 
 L_MPC_matched lost its positive gain after shuffling (+5.73849 to -1.74375 s/pax).
 
-RL1_hybrid retained a positive gain after shuffling (+18.44635 to +15.99533 s/pax).
+RL1_hybrid retained a positive gain after shuffling (+22.33452 to +20.32028 s/pax).
 
-BC_MPC_student lost its positive gain after shuffling (+5.84512 to -0.57166 s/pax).
+BC_MPC_student_L1 lost its positive gain after shuffling (+4.98570 to -1.47842 s/pax).
+
+ArchB_L1 lost its positive gain after shuffling (+0.47230 to -4.19979 s/pax).
 
 ### Safeguards by operating cell
 
 Each entry is the worst mean loss across the matched planners and applicable low-compute rivals over eight days. Completion losses are percentage points. The JSON lists all comparator-level losses.
 
-| Pair | Cell | Core harm | Background harm | Core loss pp | Background loss pp |
+| Pair (ArchB = paired-branch simulator RL) | Cell | Core harm | Background harm | Core loss pp | Background loss pp |
 |---|---|---|---|---|---|
-| RL | (360, 'sigma_45', 0.5, 0.6) | 16.41406 | 19.99965 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 0.5, 1.0) | 17.18055 | 31.92391 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 2.0, 0.6) | 19.43743 | 14.65747 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_45', 2.0, 1.0) | 23.02410 | 22.05458 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 0.5, 0.6) | 17.88398 | 20.57543 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 0.5, 1.0) | 15.99047 | 32.04104 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 2.0, 0.6) | 24.33678 | 15.14705 | 0.00000 | 0.00000 |
-| RL | (360, 'sigma_75', 2.0, 1.0) | 22.73074 | 21.29552 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 0.5, 0.6) | 25.26519 | 9.73741 | 0.00000 | 0.01447 |
-| RL | (600, 'sigma_75', 0.5, 1.0) | 23.24974 | 19.42101 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 2.0, 0.6) | 13.14355 | 7.63310 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_75', 2.0, 1.0) | 19.61549 | 16.25052 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_120', 0.5, 0.6) | 25.45605 | 9.75506 | 0.00000 | 0.01447 |
-| RL | (600, 'sigma_120', 0.5, 1.0) | 23.91641 | 18.55391 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_120', 2.0, 0.6) | 14.26161 | 7.27922 | 0.00000 | 0.00000 |
-| RL | (600, 'sigma_120', 2.0, 1.0) | 18.95977 | 15.58142 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 0.5, 0.6) | 0.37539 | -0.27986 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 0.5, 1.0) | 1.14281 | -0.99656 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 2.0, 0.6) | 1.02773 | 0.17300 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_45', 2.0, 1.0) | -0.33125 | 0.52286 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 0.5, 0.6) | 2.66126 | -0.94167 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 0.5, 1.0) | 0.82063 | -0.66417 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 2.0, 0.6) | 0.93711 | 0.45052 | 0.00000 | 0.00000 |
-| BC | (360, 'sigma_75', 2.0, 1.0) | 0.14031 | 0.51609 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 0.5, 0.6) | 0.35308 | 4.61458 | 0.00000 | 0.04340 |
-| BC | (600, 'sigma_75', 0.5, 1.0) | 2.18939 | 1.65885 | 0.00000 | 0.00868 |
-| BC | (600, 'sigma_75', 2.0, 0.6) | 1.33051 | 1.26157 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_75', 2.0, 1.0) | 1.25749 | 1.85130 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 0.5, 0.6) | -0.40441 | 4.98105 | 0.00000 | 0.04340 |
-| BC | (600, 'sigma_120', 0.5, 1.0) | 2.05951 | 0.80208 | 0.00000 | 0.00868 |
-| BC | (600, 'sigma_120', 2.0, 0.6) | 1.70226 | 1.17405 | 0.00000 | 0.00000 |
-| BC | (600, 'sigma_120', 2.0, 1.0) | 1.63112 | 1.73620 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 0.5, 0.6) | 14.47695 | 21.56675 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 0.5, 1.0) | 12.70781 | 22.57786 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 2.0, 0.6) | 36.22376 | 48.45165 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_45', 2.0, 1.0) | 57.64043 | 50.33375 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 0.5, 0.6) | 20.65885 | 21.83924 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 0.5, 1.0) | 15.04625 | 22.95250 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 2.0, 0.6) | 38.88001 | 49.03663 | 0.00000 | 0.00000 |
+| RL | (360, 'sigma_75', 2.0, 1.0) | 54.92105 | 47.63964 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 0.5, 0.6) | 20.68891 | 31.30237 | 0.00000 | 0.04340 |
+| RL | (600, 'sigma_75', 0.5, 1.0) | 17.37415 | 35.58047 | 0.00000 | 0.02604 |
+| RL | (600, 'sigma_75', 2.0, 0.6) | 48.65028 | 51.78935 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_75', 2.0, 1.0) | 50.40313 | 45.88464 | 0.00000 | 0.00868 |
+| RL | (600, 'sigma_120', 0.5, 0.6) | 19.17871 | 32.41233 | 0.00000 | 0.04340 |
+| RL | (600, 'sigma_120', 0.5, 1.0) | 13.57487 | 36.11667 | 0.00000 | 0.01736 |
+| RL | (600, 'sigma_120', 2.0, 0.6) | 47.55610 | 51.87992 | 0.00000 | 0.00000 |
+| RL | (600, 'sigma_120', 2.0, 1.0) | 45.11862 | 47.64757 | 0.00000 | 0.00868 |
+| BC | (360, 'sigma_45', 0.5, 0.6) | -0.11465 | -0.61441 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 0.5, 1.0) | 0.39656 | -0.62302 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 2.0, 0.6) | -0.03477 | -0.58707 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_45', 2.0, 1.0) | -0.08766 | 0.03896 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 0.5, 0.6) | 0.67012 | -0.92274 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 0.5, 1.0) | 0.47062 | -0.16797 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 2.0, 0.6) | 0.08040 | -0.63976 | 0.00000 | 0.00000 |
+| BC | (360, 'sigma_75', 2.0, 1.0) | 0.12039 | 0.24568 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 0.5, 0.6) | 0.03993 | 0.84838 | 0.00000 | 0.02894 |
+| BC | (600, 'sigma_75', 0.5, 1.0) | 0.88724 | 1.34332 | 0.00000 | 0.00868 |
+| BC | (600, 'sigma_75', 2.0, 0.6) | 0.06771 | 0.13845 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_75', 2.0, 1.0) | 1.06615 | 2.21597 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 0.5, 0.6) | -0.06434 | 0.49711 | 0.00000 | 0.02894 |
+| BC | (600, 'sigma_120', 0.5, 1.0) | -0.37891 | 0.58316 | 0.00000 | 0.00868 |
+| BC | (600, 'sigma_120', 2.0, 0.6) | 0.41699 | 0.05917 | 0.00000 | 0.00000 |
+| BC | (600, 'sigma_120', 2.0, 1.0) | 2.50234 | 2.12786 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 0.5, 0.6) | 3.85560 | 13.03715 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 0.5, 1.0) | 1.39355 | 9.53953 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 2.0, 0.6) | 0.83145 | 8.83733 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_45', 2.0, 1.0) | 1.75137 | 6.91135 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 0.5, 0.6) | 5.90176 | 13.87734 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 0.5, 1.0) | 2.03598 | 9.02719 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 2.0, 0.6) | 3.76823 | 9.17396 | 0.00000 | 0.00000 |
+| ArchB | (360, 'sigma_75', 2.0, 1.0) | 3.44117 | 6.32922 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 0.5, 0.6) | 4.60569 | 20.42419 | 0.00000 | 0.02894 |
+| ArchB | (600, 'sigma_75', 0.5, 1.0) | 2.98405 | 18.19722 | 0.00000 | -0.00868 |
+| ArchB | (600, 'sigma_75', 2.0, 0.6) | 8.03863 | 12.23047 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_75', 2.0, 1.0) | 5.35065 | 7.47899 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 0.5, 0.6) | 5.85449 | 21.19502 | 0.00000 | 0.02894 |
+| ArchB | (600, 'sigma_120', 0.5, 1.0) | 1.52669 | 17.52665 | 0.00000 | -0.00868 |
+| ArchB | (600, 'sigma_120', 2.0, 0.6) | 10.71365 | 12.61878 | 0.00000 | 0.00000 |
+| ArchB | (600, 'sigma_120', 2.0, 1.0) | 7.00827 | 7.65964 | 0.00000 | 0.00000 |
 
 ### Independent action and value diagnostics
 
-As a post-fit diagnostic, we recomputed the core residual at the selected final RL1 offline weights on the behavior archive. The residual averaged -26.77681 s/pax with SD 29.86019. It was negative on 80.185% of decisions. The 12,634 reference actions had a mean target of -27.93151 and the remaining actions -25.13212 s/pax. The reference prediction is always zero.
+At the selected RL1 offline weights we recomputed the core target on the behavior archive. It averaged -1.30553 s/pax with SD 10.14561. It was negative on 49.126% of decisions. The 12,634 reference actions had a mean residual of **-1.28184586137193 s/pax** and the remaining actions -1.33927 s/pax. The reference prediction is identically zero. Holding these weights, rows and traces fixed, subtracting the mean would have given -17.719990 s/pax on reference actions. The measured expectile minus mean was -16.438144 s/pax.
 
-RL1 Panel A stressed starts use first-decision mean values plus measured initial costs. Mean signed error was -1.04762 s/pax. Each day-cell contributes 16 evenly spaced core decisions. A uniform non-reference action and the reference share a restored prefix, traffic tape and greedy continuation. RL1 predicted lower costs for 36 of 128 alternatives. Observed outcomes included 42 beneficial alternatives and 80 harmful outside ±0.05 s/pax. Coverage was 95.312%. Mean two-action regret was 0.360702 s/pax. Audit time was 12.32 s including 8 full episodes, 8 prefix replays and 256 suffixes.
+Both frozen policies use their own Panel A stressed trajectories. Start estimates sum the first-decision mean value and measured initial costs. For each day-cell, 16 evenly spaced core decisions pair a uniform alternative with the reference from the same restored prefix, exogenous tape and policy continuation. MAE compares predicted and realized differences on all pairs. Balanced sign accuracy averages the two class recalls outside the closed ±0.05 s/pax band. Predicted ties select the reference. Core ΔY determines the ROADMAP gate and regret. The companion uses the same predictions and the same 128 pairs, adding background passenger seconds per core passenger. It has its own informative subset under the same tie band.
+
+| Policy (ArchB = paired-branch simulator RL) | Starts | MAPE | Bias | Pairs | Beneficial | Harmful | Predicted cheaper | Coverage | Balanced sign | Paired MAE | Mean regret |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| RL1_hybrid | 16 | 2.420% | +12.53976 | 128 | 32 | 85 | 35 | 91.406% | 49.945% | 2.802642 | 0.351004 |
+| ArchB_L1 | 16 | 2.244% | -12.07650 | 128 | 36 | 85 | 37 | 94.531% | 65.588% | 0.644468 | 0.142640 |
+
+
+| Policy (ArchB = paired-branch simulator RL) | Stationary pairs | Outside band | Stationary balanced sign | Stationary paired MAE |
+|---|---|---|---|---|
+| RL1_hybrid | 128 | 118 | 48.547% | 2.839334 |
+| ArchB_L1 | 128 | 124 | 67.586% | 0.582979 |
+
+
+| Held-out audit (ArchB = paired-branch simulator RL) | Full episodes | Prefix replays | Suffixes | Wall s |
+|---|---|---|---|---|
+| RL1_hybrid | 8 | 8 | 256 | 11.33 |
+| ArchB_L1 | 8 | 8 | 256 | 11.38 |
 
 ### CPU batch-one latency in milliseconds
 
-AMD Ryzen 9 7945HX with Radeon Graphics. One thread. Cold is the first controller request with weights resident. Each subsequent request includes queue and load extraction, ETA lookup, feasible menu, decision and masking on a shared own_skip6 trace. The deadline column counts requests exceeding one simulation second.
+AMD Ryzen 9 7945HX with Radeon Graphics. One thread. Cold is the first controller request with weights resident. Each subsequent request includes queue and load extraction, ETA lookup, feasible menu, decision and masking on a shared own_skip6 trace. The missed column counts requests exceeding one simulation second.
 
-| Controller | Cold | p50 | p95 | p99 | Max | Missed |
+| Controller (ArchB = paired-branch simulator RL) | Cold | p50 | p95 | p99 | Max | Missed |
 |---|---|---|---|---|---|---|
-| L_MPC_matched | 1.401206 | 0.376814 | 0.948807 | 0.996964 | 1.566381 | 0 |
-| one_move_MPC | 0.389207 | 0.257115 | 0.342581 | 0.375551 | 0.481322 | 0 |
-| BC_MPC_student_L0 | 1.073861 | 0.394417 | 0.463093 | 0.506247 | 0.914061 | 0 |
-| BC_MPC_student | 0.680629 | 0.377982 | 0.455974 | 0.494517 | 0.589290 | 0 |
-| RL1_hybrid | 0.553405 | 0.370025 | 0.448951 | 0.481219 | 0.543690 | 0 |
+| L_MPC_matched | 1.528991 | 0.415434 | 1.000467 | 1.058709 | 1.310506 | 0 |
+| one_move_MPC | 0.407541 | 0.270051 | 0.363322 | 0.413241 | 0.604217 | 0 |
+| BC_MPC_student_L0 | 1.268593 | 0.472148 | 0.579131 | 0.707936 | 1.127914 | 0 |
+| BC_MPC_student_L1 | 0.715056 | 0.449450 | 0.549223 | 0.631461 | 0.999901 | 0 |
+| RL1_hybrid | 0.684931 | 0.437501 | 0.544068 | 0.609227 | 0.717394 | 0 |
+| ArchB_L1 | 0.696423 | 0.437715 | 0.543839 | 0.645870 | 0.920189 | 0 |
 
 ### Independent native SUMO 1.25.0 reconciliation
 
-Each engine recomputed its own decisions. The original six-policy check and the additional restricted student check have separate ledgers.
+Each engine recomputed its own decisions on both highlighted cells on each of the four Panel A days under link_one. The checks compare minimum dwell, release times, final exchanges, all visit fields, passenger carriers, boarding and exit clocks, and denials. Native stop and trip outputs are reconciled independently.
 
-| Group | Exact | Visit differences | Passenger differences | Max abs ΔY | Premature | Missed | Teleports | Warnings | Metric differences | Wall s |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Original six arms | 48/48 | 0/53760 | 0/215040 | 0.000000000 | 0 | 0 | 0 | 0 | 0 | 9.56 |
-| BC restricted | 8/8 | 0/8960 | 0/35840 | 0.000000000 | 0 | 0 | 0 | 0 | 0 | 2.65 |
+| Arm (ArchB = paired-branch simulator RL) | Episodes | Visit diffs | Passenger diffs | Premature | Missed | Teleports | Warnings | Metric diffs | Max abs ΔY |
+|---|---|---|---|---|---|---|---|---|---|
+| L0_MPC_matched | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| L_MPC_matched | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| one_move_MPC | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| BC_MPC_student_L0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| BC_MPC_student_L1 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| RL0_hybrid | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| RL1_hybrid | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| ArchB_L0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
+| ArchB_L1 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.000000000 |
 
-The checks compare minimum dwell, release times, final exchanges, all visit fields, passenger carriers, boarding and exit clocks, and denial counts. Native stop and trip outputs are also reconciled independently.
+Exact parity on 72/72 episodes across 80,640 stop visits and 322,560 passengers. Wall time was 14.15 s.
 
-The 3,888 fast results include per-direction passenger cost and fleet time checks through the full tail. The absolute passenger-cost tolerance was 1e-9 s/pax.
+The 4,864 fast results include per-direction passenger cost and fleet time checks through the full tail. The absolute passenger-cost tolerance was 1e-9 s/pax.
 
 The fixed nonlearned comparisons share the seed-42 runs from this replication after checking the manifest, forecast, layout and donor. Every learned policy, native comparison and CPU benchmark ran separately for this seed.
 
@@ -1027,19 +1534,20 @@ Run in the pinned LSTM-RL environment from the repository worktree.
 
 ```bash
 python -m bus_h2o.network_b_pilot1c.run_pilot1c --seeds 42 43 44
+python -m bus_h2o.network_b_pilot1c.verify_ledgers
 ```
 
 Generated archives and checkpoints are under `diagnostics/artifacts/`. The JSON includes seed partition hashes, source hashes, training schedules, checkpoint digests, per-day results, comparisons, forks and gate decisions.
 
-## 3-seed scorecard
+## 3-seed scorecard for ROADMAP §4
 
-Trajectory-only Architecture A is RL. The two search-distilled SetEncoders are BC. Expansion decisions are **RL HOLD** and **BC HOLD**. Each gate requires a pass for every training seed.
+Expansion decisions are **RL HOLD**, **BC HOLD**, **ArchB HOLD**. Each gate requires a pass for every training seed.
 
 Entries show the mean ± sample SD over training seeds. Each seed has the same eight evaluation days. The day-paired intervals above capture a separate source of variation.
 
 ### Core cost in seconds per passenger
 
-| Arm | Broad | Panel A | Panel B | Stressed | H360 | H600 |
+| Arm (ArchB = paired-branch simulator RL) | Broad | Panel A | Panel B | Stressed | H360 | H600 |
 |---|---|---|---|---|---|---|
 | zero | 788.8749 ± 0.0000 | 786.5319 ± 0.0000 | 791.2179 ± 0.0000 | 745.8295 ± 0.0000 | 653.4192 ± 0.0000 | 838.2399 ± 0.0000 |
 | own_line_h_H | 794.7053 ± 0.0000 | 794.0588 ± 0.0000 | 795.3519 ± 0.0000 | 722.7871 ± 0.0000 | 629.4330 ± 0.0000 | 816.1411 ± 0.0000 |
@@ -1051,99 +1559,159 @@ Entries show the mean ± sample SD over training seeds. Each seed has the same e
 | L0_MPC_tuned | 775.4643 ± 0.0000 | 773.9925 ± 0.0000 | 776.9362 ± 0.0000 | 713.7341 ± 0.0000 | 621.0124 ± 0.0000 | 806.4558 ± 0.0000 |
 | L_MPC_tuned | 773.3460 ± 0.0000 | 772.0199 ± 0.0000 | 774.6721 ± 0.0000 | 707.9956 ± 0.0000 | 613.3306 ± 0.0000 | 802.6606 ± 0.0000 |
 | one_move_MPC | 774.7341 ± 0.0000 | 773.2348 ± 0.0000 | 776.2333 ± 0.0000 | 708.6086 ± 0.0000 | 613.3088 ± 0.0000 | 803.9084 ± 0.0000 |
-| RL0_hybrid | 807.1566 ± 6.6461 | 805.3088 ± 6.7543 | 809.0043 ± 6.5406 | 752.7373 ± 7.4473 | 669.6896 ± 5.1565 | 835.7851 ± 9.9951 |
-| RL1_hybrid | 802.1074 ± 9.7415 | 800.1005 ± 9.9476 | 804.1143 ± 9.5527 | 748.7988 ± 18.3370 | 655.4742 ± 22.8913 | 842.1233 ± 13.8147 |
-| RL1_hybrid_plain | 802.8278 ± 7.2237 | 800.8773 ± 6.8601 | 804.7783 ± 7.6136 | 748.3101 ± 6.1756 | 663.0918 ± 7.9440 | 833.5284 ± 9.7739 |
-| RL_drop_L0 | 795.6896 ± 9.7013 | 794.1693 ± 9.7534 | 797.2098 ± 9.7319 | 739.0829 ± 16.7029 | 648.1330 ± 20.0734 | 830.0328 ± 13.6250 |
-| RL_drop_L1 | 794.9114 ± 8.4276 | 793.3918 ± 8.5647 | 796.4310 ± 8.3939 | 736.5212 ± 14.3491 | 646.2100 ± 19.2132 | 826.8324 ± 11.5453 |
-| RL1_scratch72 | 789.6621 ± 2.1308 | 788.2608 ± 3.0020 | 791.0634 ± 1.2597 | 727.1847 ± 7.3161 | 632.4243 ± 6.1734 | 821.9450 ± 8.4593 |
-| RL1_online24 | 788.1438 ± 2.2163 | 786.4458 ± 2.4771 | 789.8418 ± 2.1354 | 729.8993 ± 13.8084 | 636.1574 ± 14.9496 | 823.6411 ± 12.6869 |
-| RL1_offline_only | 816.5290 ± 4.6937 | 815.3766 ± 4.8101 | 817.6814 ± 4.5948 | 769.5387 ± 21.9445 | 687.6494 ± 41.6005 | 851.4279 ± 3.8355 |
-| BC_MPC_student | 774.2443 ± 0.0903 | 772.6706 ± 0.1356 | 775.8180 ± 0.1936 | 709.2478 ± 0.1543 | 614.1585 ± 0.2912 | 804.3371 ± 0.4648 |
-| BC_MPC_student_L0 | 777.6003 ± 2.5692 | 775.9137 ± 2.6044 | 779.2869 ± 2.5357 | 718.2152 ± 6.1212 | 624.8058 ± 7.1321 | 811.6245 ± 5.1727 |
+| RL0_hybrid | 798.0308 ± 7.6544 | 796.6603 ± 8.3870 | 799.4013 ± 6.9240 | 734.3950 ± 10.0747 | 647.8292 ± 17.8361 | 820.9609 ± 5.3287 |
+| RL1_hybrid | 801.1044 ± 3.8426 | 800.1578 ± 3.7046 | 802.0511 ± 3.9839 | 736.8607 ± 12.7784 | 645.3232 ± 14.7762 | 828.3983 ± 10.9510 |
+| RL1_hybrid_plain | 799.1889 ± 4.2779 | 798.2598 ± 4.1842 | 800.1181 ± 4.3789 | 741.7635 ± 17.0419 | 649.9589 ± 16.3898 | 833.5681 ± 18.2482 |
+| RL_drop_L0 | 796.3133 ± 3.8725 | 795.1351 ± 3.4958 | 797.4915 ± 4.2634 | 732.6817 ± 3.3239 | 641.3811 ± 5.5118 | 823.9822 ± 7.4088 |
+| RL_drop_L1 | 796.3843 ± 4.1685 | 795.0662 ± 3.8410 | 797.7024 ± 4.5092 | 731.5506 ± 3.4485 | 640.7716 ± 7.3709 | 822.3296 ± 6.7569 |
+| RL1_scratch72 | 788.6004 ± 1.6623 | 787.4112 ± 2.3930 | 789.7897 ± 0.9564 | 721.1765 ± 4.5462 | 626.5086 ± 4.3750 | 815.8443 ± 4.7475 |
+| RL1_online24 | 788.1669 ± 1.7978 | 786.5494 ± 2.6012 | 789.7844 ± 1.1888 | 724.6762 ± 5.2813 | 629.4507 ± 4.5749 | 819.9018 ± 6.0362 |
+| RL1_offline_only | 817.8883 ± 8.0222 | 815.8660 ± 8.0124 | 819.9107 ± 8.0629 | 739.9701 ± 4.2968 | 653.0164 ± 12.2393 | 826.9239 ± 5.5609 |
+| BC_MPC_student_L1 | 773.5786 ± 0.2048 | 772.0821 ± 0.2911 | 775.0752 ± 0.1210 | 707.9926 ± 0.4691 | 613.4833 ± 0.5845 | 802.5018 ± 0.4526 |
+| BC_MPC_student_L0 | 775.4920 ± 0.0630 | 774.0299 ± 0.0311 | 776.9541 ± 0.1089 | 712.9289 ± 0.5656 | 620.0893 ± 0.8548 | 805.7684 ± 0.2879 |
+| ArchB_L0 | 776.0781 ± 0.4994 | 774.6331 ± 0.5536 | 777.5232 ± 0.4451 | 709.0953 ± 0.9681 | 614.2619 ± 1.9689 | 803.9287 ± 0.4442 |
+| ArchB_L1 | 777.7737 ± 1.2176 | 776.5190 ± 1.3370 | 779.0284 ± 1.0983 | 709.0746 ± 1.1196 | 614.3332 ± 1.0688 | 803.8161 ± 1.4512 |
+| ArchB_plain | 775.7493 ± 0.7460 | 774.2025 ± 0.7919 | 777.2961 ± 0.7105 | 707.4033 ± 0.8162 | 612.6526 ± 1.0551 | 802.1539 ± 1.0025 |
+| ArchB_drop_L0 | 776.7148 ± 0.5567 | 774.9295 ± 0.2024 | 778.5002 ± 0.9119 | 710.3434 ± 0.9541 | 616.5856 ± 0.9053 | 804.1012 ± 2.8102 |
+| ArchB_drop_L1 | 776.5209 ± 0.0457 | 774.8782 ± 0.3084 | 778.1636 ± 0.3865 | 710.7742 ± 1.3116 | 616.5381 ± 1.4582 | 805.0104 ± 1.5662 |
 
 ### Paired differences in seconds per passenger
 
-| Contrast | Broad | Panel A | Panel B | Stressed | H360 | H600 |
+| Contrast (ArchB = paired-branch simulator RL) | Broad | Panel A | Panel B | Stressed | H360 | H600 |
 |---|---|---|---|---|---|---|
 | MPC live | 2.1184 ± 0.0000 | 1.9726 ± 0.0000 | 2.2641 ± 0.0000 | 5.7385 ± 0.0000 | 7.6818 ± 0.0000 | 3.7952 ± 0.0000 |
-| RL live | 5.0492 ± 4.2827 | 5.2083 ± 4.5118 | 4.8900 ± 4.0671 | 3.9386 ± 14.9819 | 14.2154 ± 18.9389 | -6.3382 ± 12.8392 |
-| BC live | 3.3560 ± 2.6248 | 3.2431 ± 2.7325 | 3.4689 ± 2.5309 | 8.9674 ± 6.2026 | 10.6473 ± 6.8684 | 7.2875 ± 5.5885 |
+| RL live | -3.0736 ± 5.7796 | -3.4975 ± 6.6310 | -2.6497 ± 4.9504 | -2.4657 ± 22.0534 | 2.5060 ± 32.0315 | -7.4374 ± 12.9707 |
+| BC live | 1.9134 ± 0.2146 | 1.9478 ± 0.2665 | 1.8790 ± 0.1918 | 4.9363 ± 1.0293 | 6.6060 ± 1.3621 | 3.2665 ± 0.7144 |
+| ArchB live | -1.6956 ± 1.6703 | -1.8860 ± 1.8372 | -1.5052 ± 1.5034 | 0.0207 ± 1.5860 | -0.0713 ± 1.5839 | 0.1127 ± 1.8510 |
 | Tuned MPC live | 2.1184 ± 0.0000 | 1.9726 ± 0.0000 | 2.2641 ± 0.0000 | 5.7385 ± 0.0000 | 7.6818 ± 0.0000 | 3.7952 ± 0.0000 |
-| Dropout live | 0.7781 ± 1.2750 | 0.7775 ± 1.2083 | 0.7788 ± 1.3431 | 2.5617 ± 2.4540 | 1.9230 ± 2.6535 | 3.2004 ± 5.0018 |
-| Prior gain | 0.7204 ± 8.9762 | 0.7768 ± 8.3256 | 0.6641 ± 9.6759 | -0.4887 ± 22.9175 | 7.6175 ± 30.8312 | -8.5949 ± 17.5839 |
-| Online gain | 14.4216 ± 12.6498 | 15.2761 ± 13.2454 | 13.5672 ± 12.0569 | 20.7399 ± 17.5788 | 32.1752 ± 31.5130 | 9.3046 ± 14.9066 |
-| Warm vs 24 | -13.9636 ± 7.7905 | -13.6547 ± 7.5487 | -14.2725 ± 8.0328 | -18.8995 ± 14.8012 | -19.3168 ± 18.1719 | -18.4822 ± 11.6253 |
-| Warm vs 72 | -12.4453 ± 9.6868 | -11.8397 ± 9.8795 | -13.0509 ± 9.5129 | -21.6141 ± 14.7091 | -23.0499 ± 19.6006 | -20.1783 ± 10.1641 |
-| L0_MPC_matched minus RL1 | -26.6430 ± 9.7415 | -26.1080 ± 9.9476 | -27.1780 ± 9.5527 | -35.0647 ± 18.3370 | -34.4618 ± 22.8913 | -35.6675 ± 13.8147 |
-| L_MPC_matched minus RL1 | -28.7614 ± 9.7415 | -28.0807 ± 9.9476 | -29.4422 ± 9.5527 | -40.8032 ± 18.3370 | -42.1436 ± 22.8913 | -39.4627 ± 13.8147 |
-| one_move_MPC minus RL1 | -27.3733 ± 9.7415 | -26.8657 ± 9.9476 | -27.8809 ± 9.5527 | -40.1902 ± 18.3370 | -42.1655 ± 22.8913 | -38.2149 ± 13.8147 |
-| BC_MPC_student minus RL1 | -27.8631 ± 9.8230 | -27.4299 ± 10.0423 | -28.2963 ± 9.6346 | -39.5510 ± 18.4850 | -41.3158 ± 22.9086 | -37.7862 ± 14.0705 |
-| own_skip6 minus RL1 | -11.9323 ± 9.7415 | -10.5503 ± 9.9476 | -13.3144 ± 9.5527 | -28.7029 ± 18.3370 | -29.5846 ± 22.8913 | -27.8213 ± 13.8147 |
-| L0_MPC_matched minus BC1 | 1.2201 ± 0.0903 | 1.3219 ± 0.1356 | 1.1182 ± 0.1936 | 4.4863 ± 0.1543 | 6.8539 ± 0.2912 | 2.1187 ± 0.4648 |
-| L_MPC_matched minus BC1 | -0.8983 ± 0.0903 | -0.6507 ± 0.1356 | -1.1459 ± 0.1936 | -1.2522 ± 0.1543 | -0.8279 ± 0.2912 | -1.6765 ± 0.4648 |
-| one_move_MPC minus BC1 | 0.4898 ± 0.0903 | 0.5643 ± 0.1356 | 0.4154 ± 0.1936 | -0.6392 ± 0.1543 | -0.8497 ± 0.2912 | -0.4287 ± 0.4648 |
-| own_skip6 minus BC1 | 15.9307 ± 0.0903 | 16.8796 ± 0.1356 | 14.9819 ± 0.1936 | 10.8481 ± 0.1543 | 11.7312 ± 0.2912 | 9.9650 ± 0.4648 |
-| Restricted MPC minus RL0 | -31.6922 ± 6.6461 | -31.3163 ± 6.7543 | -32.0681 ± 6.5406 | -39.0033 ± 7.4473 | -48.6772 ± 5.1565 | -29.3293 ± 9.9951 |
-| Restricted MPC minus BC0 | -2.1360 ± 2.5692 | -1.9212 ± 2.6044 | -2.3507 ± 2.5357 | -4.4811 ± 6.1212 | -3.7934 ± 7.1321 | -5.1687 ± 5.1727 |
+| Dropout live | -0.0710 ± 0.3579 | 0.0690 ± 0.4021 | -0.2109 ± 0.3203 | 1.1310 ± 1.5215 | 0.6095 ± 2.0551 | 1.6526 ± 1.0166 |
+| ArchB dropout live | 0.1939 ± 0.5121 | 0.0513 ± 0.4780 | 0.3366 ± 0.6670 | -0.4308 ± 1.3629 | 0.0475 ± 1.6179 | -0.9092 ± 1.9361 |
+| ArchB prior gain | -2.0244 ± 1.5751 | -2.3165 ± 1.7779 | -1.7323 ± 1.3763 | -1.6714 ± 1.1119 | -1.6806 ± 0.0170 | -1.6621 ± 2.2300 |
+| Prior gain | -1.9155 ± 1.7051 | -1.8980 ± 1.6267 | -1.9330 ± 1.7926 | 4.9028 ± 25.0122 | 4.6358 ± 26.7836 | 5.1698 ± 24.4422 |
+| Online gain | 16.7839 ± 4.1807 | 15.7082 ± 4.3489 | 17.8596 ± 4.0994 | 3.1094 ± 16.5693 | 7.6932 ± 27.0061 | -1.4744 ± 6.1515 |
+| Warm vs 24 | -12.9375 ± 2.5323 | -13.6084 ± 1.6387 | -12.2666 ± 3.5229 | -12.1845 ± 9.5040 | -15.8725 ± 12.6131 | -8.4965 ± 6.4005 |
+| Warm vs 72 | -12.5040 ± 4.5278 | -12.7466 ± 4.7712 | -12.2614 ± 4.4443 | -15.6842 ± 9.8486 | -18.8145 ± 11.2552 | -12.5540 ± 8.9927 |
+| L0_MPC_matched minus RL1 | -25.6401 ± 3.8426 | -26.1653 ± 3.7046 | -25.1149 ± 3.9839 | -23.1266 ± 12.7784 | -24.3108 ± 14.7762 | -21.9425 ± 10.9510 |
+| L_MPC_matched minus RL1 | -27.7585 ± 3.8426 | -28.1380 ± 3.7046 | -27.3790 ± 3.9839 | -28.8651 ± 12.7784 | -31.9926 ± 14.7762 | -25.7377 ± 10.9510 |
+| one_move_MPC minus RL1 | -26.3704 ± 3.8426 | -26.9230 ± 3.7046 | -25.8177 ± 3.9839 | -28.2522 ± 12.7784 | -32.0144 ± 14.7762 | -24.4899 ± 10.9510 |
+| BC_MPC_student_L1 minus RL1 | -27.5258 ± 3.8347 | -28.0757 ± 3.7265 | -26.9759 ± 3.9538 | -28.8681 ± 12.8225 | -31.8398 ± 15.0943 | -25.8965 ± 10.7164 |
+| own_skip6 minus RL1 | -10.9294 ± 3.8426 | -10.6076 ± 3.7046 | -11.2512 ± 3.9839 | -16.7649 ± 12.7784 | -19.4335 ± 14.7762 | -14.0963 ± 10.9510 |
+| L0_MPC_matched minus BC1 | 1.8857 ± 0.2048 | 1.9104 ± 0.2911 | 1.8610 ± 0.1210 | 5.7415 ± 0.4691 | 7.5290 ± 0.5845 | 3.9539 ± 0.4526 |
+| L_MPC_matched minus BC1 | -0.2327 ± 0.2048 | -0.0622 ± 0.2911 | -0.4031 ± 0.1210 | 0.0030 ± 0.4691 | -0.1528 ± 0.5845 | 0.1588 ± 0.4526 |
+| one_move_MPC minus BC1 | 1.1554 ± 0.2048 | 1.1527 ± 0.2911 | 1.1582 ± 0.1210 | 0.6160 ± 0.4691 | -0.1746 ± 0.5845 | 1.4066 ± 0.4526 |
+| own_skip6 minus BC1 | 16.5964 ± 0.2048 | 17.4681 ± 0.2911 | 15.7247 ± 0.1210 | 12.1032 ± 0.4691 | 12.4063 ± 0.5845 | 11.8002 ± 0.4526 |
+| L0_MPC_matched minus ArchB1 | -2.3093 ± 1.2176 | -2.5265 ± 1.3370 | -2.0921 ± 1.0983 | 4.6594 ± 1.1196 | 6.6792 ± 1.0688 | 2.6397 ± 1.4512 |
+| L_MPC_matched minus ArchB1 | -4.4277 ± 1.2176 | -4.4991 ± 1.3370 | -4.3563 ± 1.0983 | -1.0790 ± 1.1196 | -1.0026 ± 1.0688 | -1.1555 ± 1.4512 |
+| one_move_MPC minus ArchB1 | -3.0396 ± 1.2176 | -3.2842 ± 1.3370 | -2.7950 ± 1.0983 | -0.4661 ± 1.1196 | -1.0245 ± 1.0688 | 0.0923 ± 1.4512 |
+| BC_MPC_student_L1 minus ArchB1 | -4.1950 ± 1.0467 | -4.4369 ± 1.0848 | -3.9532 ± 1.0092 | -1.0820 ± 0.6924 | -0.8499 ± 0.6257 | -1.3142 ± 1.0568 |
+| own_skip6 minus ArchB1 | 12.4014 ± 1.2176 | 13.0312 ± 1.3370 | 11.7715 ± 1.0983 | 11.0212 ± 1.1196 | 11.5564 ± 1.0688 | 10.4859 ± 1.4512 |
+| Restricted MPC minus RL0 | -22.5665 ± 7.6544 | -22.6678 ± 8.3870 | -22.4651 ± 6.9240 | -20.6609 ± 10.0747 | -26.8168 ± 17.8361 | -14.5051 ± 5.3287 |
+| Restricted MPC minus BC0 | -0.0277 ± 0.0630 | -0.0374 ± 0.0311 | -0.0179 ± 0.1089 | 0.8052 ± 0.5656 | 0.9231 ± 0.8548 | 0.6874 ± 0.2879 |
+| Restricted MPC minus ArchB0 | -0.6138 ± 0.4994 | -0.6406 ± 0.5536 | -0.5870 ± 0.4451 | 4.6388 ± 0.9681 | 6.7505 ± 1.9689 | 2.5271 ± 0.4442 |
 | MPC live W + V | 1.4953 ± 0.0000 | 1.4402 ± 0.0000 | 1.5504 ± 0.0000 | 3.2669 ± 0.0000 | 4.9992 ± 0.0000 | 1.5346 ± 0.0000 |
-| RL live W + V | 5.9082 ± 8.3010 | 6.2388 ± 8.4923 | 5.5776 ± 8.1127 | 4.5676 ± 5.1094 | 11.6849 ± 9.7493 | -2.5497 ± 3.6786 |
-| Retention margin | 3.3545 ± 4.2827 | 3.6302 ± 4.5118 | 3.0788 ± 4.0671 | -0.6522 ± 14.9819 | 8.0700 ± 18.9389 | -9.3744 ± 12.8392 |
-| BC live W + V | 1.1520 ± 0.2776 | 1.0565 ± 0.4199 | 1.2475 ± 0.2379 | 3.8142 ± 1.8619 | 5.5706 ± 2.3173 | 2.0578 ± 1.4443 |
-| BC retention margin | 1.6613 ± 2.6248 | 1.6650 ± 2.7325 | 1.6576 ± 2.5309 | 4.3766 ± 6.2026 | 4.5019 ± 6.8684 | 4.2513 ± 5.5885 |
+| RL live W + V | -4.4268 ± 8.8995 | -4.5705 ± 9.2805 | -4.2832 ± 8.5650 | -0.1070 ± 16.1431 | 6.5434 ± 25.9989 | -6.7574 ± 8.9422 |
+| Retention margin | -4.7683 ± 5.7796 | -5.0756 ± 6.6310 | -4.4610 ± 4.9504 | -7.0565 ± 22.0534 | -3.6394 ± 32.0315 | -10.4736 ± 12.9707 |
+| BC live W + V | 1.9608 ± 0.4156 | 1.9441 ± 0.3331 | 1.9775 ± 0.5069 | 2.8800 ± 0.2555 | 4.4156 ± 0.5533 | 1.3444 ± 0.1007 |
+| BC retention margin | 0.2187 ± 0.2146 | 0.3697 ± 0.2665 | 0.0677 ± 0.1918 | 0.3455 ± 1.0293 | 0.4605 ± 1.3621 | 0.2304 ± 0.7144 |
+| ArchB live W + V | -3.3257 ± 1.0711 | -3.4179 ± 0.9929 | -3.2334 ± 1.1549 | -0.0868 ± 2.7135 | -0.0758 ± 0.5862 | -0.0979 ± 4.9518 |
+| ArchB retention margin | -3.3902 ± 1.6703 | -3.4641 ± 1.8372 | -3.3164 ± 1.5034 | -4.5701 ± 1.5860 | -6.2167 ± 1.5839 | -2.9235 ± 1.8510 |
 
 ### Retention and negative controls
 
 Retention divides the paired live gain by the matched MPC gain within each seed. A nonpositive denominator leaves the ratio undefined. Fixed and split are restricted minus live costs. Shuffle loss is shuffled minus live. Residual is restricted minus shuffled. All four control columns use seconds per passenger.
 
-| Pair | Stressed | H360 | H600 | Fixed | Split | Shuffle loss | Residual |
+| Pair (ArchB = paired-branch simulator RL) | Stressed | H360 | H600 | Fixed | Split | Shuffle loss | Residual |
 |---|---|---|---|---|---|---|---|
-| RL | 68.634% ± 261.078% | 185.053% ± 246.543% | -167.007% ± 338.304% | 14.8665 ± 35.5601 | 14.9568 ± 35.6513 | 1.1190 ± 1.2190 | 2.8196 ± 13.8031 |
-| BC | 156.268% ± 108.087% | 138.605% ± 89.411% | 192.019% ± 147.252% | -3.2431 ± 6.0180 | -3.2457 ± 6.0191 | 6.0741 ± 0.3215 | 2.8933 ± 6.2290 |
+| RL | -42.968% ± 384.306% | 32.623% ± 416.980% | -195.970% ± 341.767% | -0.6108 ± 8.8735 | -0.6114 ± 8.8745 | 1.0275 ± 2.3855 | -3.4932 ± 21.8548 |
+| BC | 86.020% ± 17.936% | 85.995% ± 17.732% | 86.071% ± 18.823% | 0.9660 ± 4.5359 | 0.9660 ± 4.5359 | 6.8163 ± 0.3353 | -1.8800 ± 0.9546 |
+| ArchB | 0.361% ± 27.638% | -0.928% ± 20.619% | 2.968% ± 48.773% | 0.4408 ± 1.0316 | 0.4411 ± 1.0319 | 4.3597 ± 0.3196 | -4.3390 ± 1.3721 |
 
-RL1 start MAPE was 2.715% ± 1.238% with a signed error of -16.8608 ± 13.6947 s/pax. Balanced action-sign accuracy was 54.637% ± 5.187% and mean regret was 0.5721 ± 0.2521 s/pax.
+Matched MPC shuffle loss was 7.4822 ± 0.0000 s/pax. Residual gain was -1.7438 ± 0.0000 s/pax.
 
-A post-fit check on the offline mixture found a mean training target of -27.7387 ± 1.8495 s/pax on reference actions and -24.8024 ± 1.7622 on other actions. The model fixes the reference score at zero. Subtracting the mean value from an expectile-bootstrapped return can leave a common offset in the targets. These two logged groups contain different states and cannot identify the effect of switching actions.
+To check whether a weak restricted twin inflates retention, the sensitivity below uses the lower of the learned and matched MPC restricted costs in each stratum. This comparison retains the original denominator. The prospective numerical gate above uses the actual learned twins.
 
-### Gate decisions
+| Pair (ArchB = paired-branch simulator RL) | Stressed | H360 | H600 |
+|---|---|---|---|
+| RL | -403.009% ± 222.678% | -316.472% ± 192.353% | -578.168% ± 288.551% |
+| BC | 86.020% ± 17.936% | 85.995% ± 17.732% | 86.071% ± 18.823% |
+| ArchB | 0.361% ± 27.638% | -0.928% ± 20.619% | 2.968% ± 48.773% |
 
-The critic and counterfactual action-sign gates apply only to RL. BC learns teacher actions and has no fitted value target.
+### Held-out Panel A diagnostics and CPU latency
 
-| Pair | Gate | 42 | 43 | 44 | All |
-|---|---|---|---|---|---|
-| RL | Physical integrity | PASS | PASS | PASS | PASS |
-| RL | Matched MPC information | PASS | PASS | PASS | PASS |
-| RL | Learned live gain | PASS | PASS | PASS | PASS |
-| RL | Numerical 80% retention | FAIL | FAIL | FAIL | FAIL |
-| RL | Day-shuffle falsification | FAIL | FAIL | FAIL | FAIL |
-| RL | Point superiority | FAIL | FAIL | FAIL | FAIL |
-| RL | Best low-compute rival | FAIL | FAIL | FAIL | FAIL |
-| RL | Engineering margin | FAIL | FAIL | FAIL | FAIL |
-| RL | 1 s/pax vs low-compute rivals | FAIL | FAIL | FAIL | FAIL |
-| RL | CPU measurement | PASS | PASS | PASS | PASS |
-| RL | Core completion | PASS | PASS | PASS | PASS |
-| RL | Strict core completion | PASS | PASS | PASS | PASS |
-| RL | Background completion | PASS | PASS | PASS | PASS |
-| RL | Core harm | FAIL | FAIL | FAIL | FAIL |
-| RL | Background harm | FAIL | FAIL | FAIL | FAIL |
-| RL | Start value | PASS | PASS | PASS | PASS |
-| RL | Action sign | FAIL | FAIL | FAIL | FAIL |
-| RL | Three training seeds | PASS | PASS | PASS | PASS |
-| RL | Independent review for expansion | FAIL | FAIL | FAIL | FAIL |
-| BC | Physical integrity | PASS | PASS | PASS | PASS |
-| BC | Matched MPC information | PASS | PASS | PASS | PASS |
-| BC | Learned live gain | PASS | PASS | PASS | PASS |
-| BC | Numerical 80% retention | PASS | PASS | PASS | PASS |
-| BC | Day-shuffle falsification | FAIL | PASS | PASS | FAIL |
-| BC | Point superiority | FAIL | FAIL | FAIL | FAIL |
-| BC | Best low-compute rival | PASS | PASS | PASS | PASS |
-| BC | Engineering margin | PASS | PASS | PASS | PASS |
-| BC | 1 s/pax vs low-compute rivals | PASS | PASS | PASS | PASS |
-| BC | CPU measurement | PASS | PASS | PASS | PASS |
-| BC | Core completion | PASS | PASS | PASS | PASS |
-| BC | Strict core completion | PASS | PASS | PASS | PASS |
-| BC | Background completion | PASS | PASS | PASS | PASS |
-| BC | Core harm | PASS | PASS | PASS | PASS |
-| BC | Background harm | FAIL | FAIL | PASS | FAIL |
-| BC | Three training seeds | PASS | PASS | PASS | PASS |
-| BC | Independent review for expansion | FAIL | FAIL | FAIL | FAIL |
+| Policy (ArchB = paired-branch simulator RL) | Start MAPE | Start bias | Core balanced sign | Core paired MAE | Mean regret | Stationary balanced sign | Stationary paired MAE |
+|---|---|---|---|---|---|---|---|
+| RL1_hybrid | 2.612% ± 0.249% | -3.2594 ± 13.7102 | 49.938% ± 4.774% | 2.4858 ± 0.2860 | 0.4534 ± 0.1003 | 48.981% ± 5.676% | 2.5350 ± 0.2735 |
+| ArchB_L1 | 2.177% ± 0.396% | -12.9999 ± 3.2518 | 61.507% ± 4.779% | 0.7653 ± 0.1625 | 0.2068 ± 0.0945 | 62.293% ± 6.958% | 0.7284 ± 0.1647 |
+
+Round 3B reported −27.74 s/pax on reference actions. The selected offline RL1 checkpoints now have a mean post-fit residual of -1.1989 ± 0.3494 s/pax on reference actions and -1.2869 ± 0.4771 on other actions. At the same Round 3D weights, the previous subtraction gives -19.5426 ± 1.8497 s/pax on reference actions. Matching the continuation and subtraction removes the algebraic expectile–mean shift. Finite samples, value error and the behavior mixture can still give a nonzero reference mean. Only the paired forks compare actions at the same state.
+
+CPU measurements are in milliseconds with 1,000 warm requests per controller per seed.
+
+| Controller (ArchB = paired-branch simulator RL) | Cold | p50 | p95 | p99 | Max | Missed |
+|---|---|---|---|---|---|---|
+| L_MPC_matched | 1.5826 ± 0.0680 | 0.4033 ± 0.0208 | 0.9953 ± 0.0058 | 1.1176 ± 0.0718 | 1.3413 ± 0.0410 | 0.0000 ± 0.0000 |
+| one_move_MPC | 0.4242 ± 0.0367 | 0.2683 ± 0.0033 | 0.3600 ± 0.0055 | 0.4094 ± 0.0095 | 0.5389 ± 0.0901 | 0.0000 ± 0.0000 |
+| BC_MPC_student_L0 | 1.6569 ± 0.5336 | 0.4669 ± 0.0123 | 0.5700 ± 0.0428 | 0.7085 ± 0.1285 | 1.1929 ± 0.1814 | 0.0000 ± 0.0000 |
+| BC_MPC_student_L1 | 0.6883 ± 0.0253 | 0.4479 ± 0.0100 | 0.5462 ± 0.0274 | 0.6319 ± 0.0700 | 0.8687 ± 0.1750 | 0.0000 ± 0.0000 |
+| RL1_hybrid | 0.6495 ± 0.0369 | 0.4387 ± 0.0107 | 0.5449 ± 0.0239 | 0.6336 ± 0.0724 | 1.0138 ± 0.2568 | 0.0000 ± 0.0000 |
+| ArchB_L1 | 0.7178 ± 0.0351 | 0.4339 ± 0.0065 | 0.5362 ± 0.0157 | 0.6493 ± 0.0853 | 0.9150 ± 0.1753 | 0.0000 ± 0.0000 |
+
+### Native parity and paired-branch training costs
+
+SUMO 1.25.0 matched 216/216 episodes. The visit difference count was 0/241,920 and the passenger difference count was 0/967,680. Maximum absolute ΔY was 0.000000000 s/pax. The native checks found 0 premature departures, 0 missed alightings, 0 teleports and 0 warnings.
+
+Training costs sum all four independent paired-branch fits for every seed. The base and validation counts include repeated use of the same authorized days across fits. Wall seconds are summed over parallel jobs. This invocation took 1,879.14 s before rendering.
+
+| Arm (ArchB = paired-branch simulator RL) | Base episodes | States | Suffixes | Vehicle s | Decisions | Equivalent episodes | Val episodes | Val vehicle s | Val decisions | Updates | Wall s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ArchB total | 288 | 18,432 | 100,023 | 2,792,285,178 | 31,358,574 | 30,757.42 | 1080 | 98,106,995 | 1,088,640 | 108,000 | 9,671.21 |
+
+### Side-by-side gate decisions
+
+RL uses unbranched trajectories, BC uses supervised MPC labels, and ArchB uses paired-branch simulator RL. BC has no value or counterfactual difference target. N/A marks those two inapplicable gates. Each cell lists seed results in order 42, 43, 44, followed by the all-seed decision. The engineering comparison, strict zero completion loss and shuffle test are reported separately from point superiority and the 0.10 pp completion bound. Independent review remains outstanding.
+
+| Roadmap gate or diagnostic (ArchB = paired-branch simulator RL) | RL | BC | ArchB |
+|---|---|---|---|
+| Physical integrity | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Matched MPC gain > 0 in both panels | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Learned live gain > 0 in both panels | FAIL / FAIL / PASS → **FAIL** | PASS / PASS / PASS → **PASS** | FAIL / FAIL / FAIL → **FAIL** |
+| Retention ≥ 80% pooled and in each stressed cell | FAIL / FAIL / PASS → **FAIL** | PASS / FAIL / PASS → **FAIL** | FAIL / FAIL / FAIL → **FAIL** |
+| Day-shuffle falsification | FAIL / FAIL / FAIL → **FAIL** | PASS / PASS / PASS → **PASS** | PASS / FAIL / PASS → **FAIL** |
+| G_learn ≥ 0 vs full MPC | FAIL / FAIL / FAIL → **FAIL** | PASS / FAIL / FAIL → **FAIL** | FAIL / FAIL / FAIL → **FAIL** |
+| Gain ≥ 0 vs best low-compute rival | FAIL / FAIL / FAIL → **FAIL** | PASS / PASS / PASS → **PASS** | FAIL / FAIL / FAIL → **FAIL** |
+| Loss ≤ 1 s/pax and lower p99 vs full MPC | FAIL / FAIL / FAIL → **FAIL** | PASS / PASS / PASS → **PASS** | FAIL / FAIL / FAIL → **FAIL** |
+| 1 s/pax vs low-compute rivals | FAIL / FAIL / FAIL → **FAIL** | PASS / PASS / PASS → **PASS** | FAIL / FAIL / FAIL → **FAIL** |
+| CPU measurement | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Core completion loss ≤ 0.10 pp | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Core completion loss ≤ 0.00 pp | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Background completion loss ≤ 0.10 pp | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Core harm ≤ 5 s/pax per cell | FAIL / FAIL / FAIL → **FAIL** | PASS / PASS / PASS → **PASS** | FAIL / FAIL / FAIL → **FAIL** |
+| Background harm ≤ 5 s/pax per cell | FAIL / FAIL / FAIL → **FAIL** | PASS / PASS / PASS → **PASS** | FAIL / FAIL / FAIL → **FAIL** |
+| Start-value MAPE < 10% | PASS / PASS / PASS → **PASS** | N/A | PASS / PASS / PASS → **PASS** |
+| Balanced action-sign accuracy ≥ 70% | FAIL / FAIL / FAIL → **FAIL** | N/A | FAIL / FAIL / FAIL → **FAIL** |
+| Three training seeds | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** | PASS / PASS / PASS → **PASS** |
+| Independent review for expansion | FAIL / FAIL / FAIL → **FAIL** | FAIL / FAIL / FAIL → **FAIL** | FAIL / FAIL / FAIL → **FAIL** |
+
+### Round 3C → Round 3D
+
+Each entry compares three-seed means on the same eight evaluation days. Lower costs, errors and latencies are better. Higher gains, retention and sign accuracy are better. Changes combine the effects of all revisions. The same panels were used in both rounds, so this comparison is developmental.
+
+The archived Round 3C report has SHA-256 `4af661d39b7fb7b1685e3dd216d7b7e0d954afbe3969a20e5098ec9387ac903b`. Its extracted means and sample SDs are in `round3c_baseline.json`.
+
+| Measure (ArchB = paired-branch simulator RL) | RL | BC | ArchB |
+|---|---|---|---|
+| Restricted validation Y (s/pax) | 802.2315 → 807.1442 | 789.1251 → 784.2962 | 792.9758 → 784.6138 |
+| Live validation Y (s/pax) | 802.8891 → 810.9704 | 784.1612 → 782.3575 | 791.2647 → 786.1512 |
+| Restricted evaluation Y (s/pax) | 793.3108 → 798.0308 | 779.2438 → 775.4920 | 782.7940 → 776.0781 |
+| Live evaluation Y (s/pax) | 794.6363 → 801.1044 | 775.3065 → 773.5786 | 782.3961 → 777.7737 |
+| Live background Y (s/pax) | 826.4991 → 847.6949 | 815.2543 → 813.9372 | 833.1983 → 827.5307 |
+| G_learn (s/pax) | -21.2904 → -27.7585 | -1.9605 → -0.2327 | -9.0501 → -4.4277 |
+| Gain vs one move (s/pax) | -19.9023 → -26.3704 | -0.5724 → 1.1554 | -7.6620 → -3.0396 |
+| Panel A live gain (s/pax) | -1.6015 → -3.4975 | 4.0269 → 1.9478 | 0.3193 → -1.8860 |
+| Panel B live gain (s/pax) | -1.0496 → -2.6497 | 3.8477 → 1.8790 | 0.4766 → -1.5052 |
+| Stressed retention | 46.30% → -42.97% | 198.36% → 86.02% | 16.42% → 0.36% |
+| Anchored retention | -348.90% → -403.01% | 55.18% → 86.02% | -9.71% → 0.36% |
+| Start MAPE | 5.56% → 2.61% | N/A | 1.85% → 2.18% |
+| Core balanced sign | 51.90% → 49.94% | N/A | 60.33% → 61.51% |
+| Core paired MAE (s/pax) | 2.0888 → 2.4858 | N/A | 0.7287 → 0.7653 |
+| CPU p99 (ms) | 0.5886 → 0.6336 | 0.5965 → 0.6319 | 0.5995 → 0.6493 |

@@ -9,8 +9,7 @@ from .protocol import feeder_action, feeder_phase, menu, own_skip6
 
 K = 8
 A = 7
-ACTOR_LOCAL = 16
-LOCAL = ACTOR_LOCAL + 1
+ACTOR_LOCAL = LOCAL = 19
 
 
 class Encoder:
@@ -49,7 +48,9 @@ class Encoder:
         local = np.asarray([f/h, b/h, gf is None, gb is None, i == 2, i == 3, i == 4, i == 5,
                             h/600, feeder_phase(obs)/h, obs["eligible_queue"]/cap, n/cap,
                             scale, age, single, c.flexible_share,
-                            self.nominal_rate * h / (2*cap)], dtype=np.float32)
+                            self.nominal_rate * h / (2*cap),
+                            obs["captive_rate"] * h / cap,
+                            obs["arrival_rate"] * h / cap], dtype=np.float32)
 
         tokens = []
 

@@ -102,10 +102,13 @@ def test_collect_rejects_inconsistent_propensities():
 def test_fork_summary_signs_coverage_and_reference_ties():
     starts = [dict(predicted=660, actual=600), dict(predicted=800, actual=800)]
     pairs = [(-0.05, 0), (-1, 0), (-1, -1), (1, 0), (0.05, 0)]
-    rows = [dict(predicted=p, actual=y, regret=max(0, y if p < 0 else -y)) for y, p in pairs]
+    rows = [dict(predicted=p, actual=y, actual_stationary=-y, regret=max(0, y if p < 0 else -y))
+            for y, p in pairs]
     result = _summarize(starts, rows)
     assert result["critic_mape"] == 0.05
     assert result["critic_bias"] == 30
     assert result["beneficial"] == 2 and result["harmful"] == 1
     assert result["balanced_accuracy"] == 0.75 and result["coverage"] == 0.6
+    assert result["stationary_balanced_accuracy"] == 0.25
+    assert result["stationary_paired_mae"] == pytest.approx(4.1 / 5)
     assert _summarize(starts, rows[:2])["balanced_accuracy"] is None

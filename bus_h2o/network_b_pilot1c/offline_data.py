@@ -14,7 +14,7 @@ from time import perf_counter
 import numpy as np
 
 from .accounting import AccountingSimulator, DIRECTIONS
-from .features import Encoder
+from .features import Encoder, LOCAL
 from .opponents import make_policy
 from .protocol import CONTROL_STOPS, OFFLINE, analytic_own, make_tape, menu, own_skip6
 
@@ -116,12 +116,16 @@ def save_archive(path, trajectories):
                                          for pair in t.observations for obs in pair))):
         stacked = np.asarray(values)
         arrays[name] = stacked.reshape((-1, 2) + stacked.shape[1:])
+    local = arrays["local"]
+    if local.shape[1:] != (2, LOCAL) or not np.array_equal(local[:, 0], local[:, 1]):
+        raise AssertionError("Both information masks must share the full published local state")
     np.savez_compressed(path, **arrays)
     idx = arrays["actions"]
     commands = arrays["menu"][np.arange(len(idx)), 0, idx]
     return dict(path=str(path.relative_to(ARTIFACTS.parent) if ARTIFACTS in path.parents else path),
                 sha256=hashlib.sha256(path.read_bytes()).hexdigest(), decisions=len(idx),
-                days=len(set(arrays["day"])), unique_actions=np.unique(commands).tolist())
+                days=len(set(arrays["day"])), unique_actions=np.unique(commands).tolist(),
+                local_shape=list(local.shape), identical_local=True)
 
 
 def load_archive(path):

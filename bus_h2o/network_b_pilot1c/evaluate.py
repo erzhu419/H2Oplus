@@ -17,8 +17,12 @@ from .accounting import AccountingSimulator
 from .model import Actor
 
 DAYS = protocol.FRESH_PANEL_A + protocol.FRESH_PANEL_B
-PLACEBO = ("RL1_hybrid", "BC_MPC_student", "L_MPC_matched")
-TIMED = ("L_MPC_matched", "one_move_MPC", "BC_MPC_student_L0", "BC_MPC_student", "RL1_hybrid")
+PLACEBO = ("RL1_hybrid", "BC_MPC_student", "ArchB_L1", "L_MPC_matched")
+TIMED = ("L_MPC_matched", "one_move_MPC", "BC_MPC_student_L0", "BC_MPC_student",
+         "RL1_hybrid", "ArchB_L1")
+TWINS = (("RL0_hybrid", "RL1_hybrid"), ("BC_MPC_student_L0", "BC_MPC_student"),
+         ("ArchB_L0", "ArchB_L1"), ("RL_drop_L0", "RL_drop_L1"),
+         ("ArchB_drop_L0", "ArchB_drop_L1"))
 METRICS = ("Y_core", "W_core", "V_core", "Y_background", "W_background", "V_background",
            "R_core", "R_background", "denials_core", "denials_background", "bus_hours",
            "peak_active_vehicles", "berth_wait_seconds", "missed_alightings", "teleports")
@@ -41,6 +45,11 @@ def _trial(job):
     mode = "launch" if condition == "launch" else "link_one"
     layout = condition if condition in ("fixed", "split") else "coupled"
     tape = protocol.make_tape(day, cell, layout=layout, signals=condition == "signals")
+    if layout != "coupled":
+        cfg = tape.config
+        if (cfg.flexible_share != 0 or cfg.berth_capacity != 4
+                or cfg.independent_lanes != (layout == "split")):
+            raise ValueError("Incorrect uncoupled layout")
     arms = (*opponents.ARMS, *_models)
     donor = donor_day = None
     if condition == "shuffle":
@@ -55,9 +64,16 @@ def _trial(job):
         results.update({a: fixed["arms"][a] for a in arms if a in opponents.ARMS})
         arms = [a for a in arms if a in _models]
     for arm in arms:
+        # An individually tuned arm with the shared price has exactly the
+        # matched policy. Only reuse the same mask on this same trial.
+        if arm.endswith("_MPC_tuned") and _prices[arm.split("_")[0]] == _prices["matched"]:
+            results[arm] = results[arm.replace("_tuned", "_matched")].copy()
+            continue
         sim = AccountingSimulator(tape)
         if mode != "link_one":
             sim.tracker = ServiceTracker(tape, forecast_mode=mode)
+        if not sim.tracker.cross:
+            raise ValueError("Live observations must remain available on all layouts")
         policy = bind(sim.tracker, arm, _models, _prices, donor)
         result = sim.run(policy)
         labels = sim.intervals()
@@ -116,17 +132,19 @@ def latency(policies, prices, requests=1000):
 
 def evaluate(policies, prices, training, workers, *, fixed_trials=()):
     start = perf_counter()
-    if policies["BC_MPC_student_L0"][1] or not policies["BC_MPC_student"][1]:
-        raise ValueError("The paired students require restricted L0 and live L1 observation masks")
+    for restricted, live in TWINS:
+        if policies[restricted][1] or not policies[live][1]:
+            raise ValueError(f"Expected restricted {restricted} and live {live} observation masks")
+        if "_drop_" in restricted and policies[restricted][0] is not policies[live][0]:
+            raise ValueError("Dropout twins must share the same frozen weights")
+    norm_b, = [r["normalization"] for r in training["arch_b"] if r["arm"] == "ArchB_L1"]
     check = native.verify(policies, prices, workers=workers)
     print("Native ledger", check["summary"], flush=True)
-    check_l0 = native.verify(policies, prices, workers=workers, restricted_student=True)
-    print("Native L0 student ledger", check_l0["summary"], flush=True)
     jobs = list(product(DAYS, protocol.CELLS, ["primary"]))
     jobs.extend(product(DAYS, protocol.HIGHLIGHTS, ["signals", "launch", "fixed", "split", "shuffle"]))
     # The prespecified baselines have no training-seed dependence. Share their
     # paired observations within this invocation after all policies are frozen.
-    fixed = {(r["day"], r["cell"], r["condition"]): r for r in fixed_trials}
+    fixed = {(r["day"], tuple(r["cell"]), r["condition"]): r for r in fixed_trials}
     jobs = [(*job, fixed.get(job)) for job in jobs]
     with ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=(policies, prices)) as pool:
         trials = []
@@ -135,14 +153,16 @@ def evaluate(policies, prices, training, workers, *, fixed_trials=()):
             if len(trials) % 32 == 0:
                 print(f"Completed {len(trials)} of {len(jobs)} paired cells", flush=True)
     primary = {(t["day"], t["cell"]): t for t in trials if t["condition"] == "primary"}
-    for r in check["trials"] + check_l0["trials"]:
+    for r in check["trials"]:
         fast = primary[r["day"], r["cell"]]
         if (r["manifest_sha256"] != fast["manifest_sha256"]
+                or r["forecast"] != fast["forecast"]
                 or any(fast["arms"][r["arm"]][k] != v for k, v in r["fast"].items())):
             raise AssertionError("Transfer fast run does not match frozen panel")
     print("Paired panels and controls complete", len(trials), flush=True)
     audit = diagnostics.audit(policies["RL1_hybrid"][0], training["normalization"], workers)
+    audit_b = diagnostics.audit(policies["ArchB_L1"][0], norm_b, workers)
     timing = latency(policies, prices)
-    return dict(seed=training["seed"], fast=trials, native=check, native_l0=check_l0,
-                audit=audit, latency=timing, shared_comparators=bool(fixed),
+    return dict(seed=training["seed"], fast=trials, native=check,
+                audit=audit, audit_b=audit_b, latency=timing, shared_comparators=bool(fixed),
                 wall_s=perf_counter()-start)
