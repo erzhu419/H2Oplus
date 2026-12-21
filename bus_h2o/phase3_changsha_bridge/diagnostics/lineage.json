@@ -1,0 +1,3138 @@
+{
+  "H2Oplus": {
+    "archive_hash_source": "reproducibility/h2oplus_v19_completion_safety_results/evaluation_partition_v2/single_jtl110gpu/v19-completion-safety-development-01/h2oplus-v19-completion-safety-baseline-seed6201-events000025000/demand_0p85_jitter120s_seed7401/sumo_seed7301.json",
+    "asset_count_by_archive": {
+      "v19_completion_safety": 14,
+      "v20_formal_confirmation": 15,
+      "v20_full_control": 14
+    },
+    "contract": {
+      "base_dwell_scale_seconds": 130.0,
+      "canonical_prefix_and_first_slot": [
+        "horizon_progress",
+        "simultaneous_decision_count_scaled",
+        "current_decision_index_scaled",
+        "system_waiting_passengers_scaled",
+        "system_in_vehicle_passengers_scaled",
+        "slot_00_active",
+        "slot_00_line_id",
+        "slot_00_station_progress",
+        "slot_00_forward_headway_ratio",
+        "slot_00_backward_headway_ratio",
+        "slot_00_target_forward_headway_scaled",
+        "slot_00_target_backward_headway_scaled",
+        "slot_00_eligible_stranded_capacity_ratio",
+        "slot_00_onboard_capacity_ratio",
+        "slot_00_eligible_demand_per_target_headway_capacity_ratio",
+        "slot_00_base_dwell_scaled",
+        "slot_00_forward_bus_present",
+        "slot_00_backward_bus_present",
+        "slot_00_prior_policy_action"
+      ],
+      "discount_gamma_per_minute": 1.0,
+      "horizon_seconds": 24000.0,
+      "in_vehicle_time_value": 1.0,
+      "max_demand_capacity_ratio": 2.0,
+      "max_headway_ratio": 5.0,
+      "max_hold_seconds": 60.0,
+      "max_queue_capacity_ratio": 2.0,
+      "max_simultaneous_decisions": 16,
+      "max_system_passenger_count_scaled": 1.25,
+      "raw_prefix_and_first_slot": [
+        "decision_time_seconds",
+        "simultaneous_decision_count",
+        "current_decision_index",
+        "system_waiting_passengers",
+        "system_in_vehicle_passengers",
+        "slot_00_active",
+        "slot_00_line_id",
+        "slot_00_station_index",
+        "slot_00_forward_headway_seconds",
+        "slot_00_backward_headway_seconds",
+        "slot_00_target_forward_headway_seconds",
+        "slot_00_target_backward_headway_seconds",
+        "slot_00_eligible_stranded_passengers",
+        "slot_00_onboard_passengers",
+        "slot_00_eligible_arrival_rate_per_second",
+        "slot_00_base_dwell_seconds",
+        "slot_00_forward_bus_present",
+        "slot_00_backward_bus_present",
+        "slot_00_bus_capacity",
+        "slot_00_prior_policy_action"
+      ],
+      "reward_unit_passenger_seconds": 1.0,
+      "scheduled_headway_scale_seconds": 720.0,
+      "system_passenger_count_scale": 20000.0,
+      "waiting_time_value": 2.0
+    },
+    "dataset": {
+      "canonical_width": 229,
+      "raw_width": 245,
+      "reward_semantics": "negative non-overlapping generalized passenger-seconds between chronologically consecutive centralized decision tokens; training scale is external to the dataset",
+      "sha256": "6724dc9fd00f983d93fe5216bf559ccbdf4bbb70f1f31b7fc1b5146387b93899",
+      "transition_semantics": "fixed-width simultaneous event batch serialized as AEC tokens; same-time intermediate rows preserve prior actions",
+      "transitions": 3284718
+    },
+    "derived_passenger_sha256": {
+      "demand_0p75_jitter120s_seed8201": {
+        "passenger_objects.add.xml": "3ead1d3e4c557b51c5826afe5a4040ca4a4e1feeb0ea78fcc008f633eca08835",
+        "passengers_direct.rou.xml": "067c3904a0637404e396f1ed958b6d0c585e13af49faf70b5ba70120d0b77faf",
+        "passengers_transfer.rou.xml": "b6042fc98eaa2fd89e69d3769ef2d970299c1255e9f0fdc33d27eded627d90e0"
+      },
+      "demand_0p75_jitter120s_seed8202": {
+        "passenger_objects.add.xml": "88a8e3da523853d8ab94527c0d1aeed586af8cc7abf6f86ed38c0c3ddadf6f03",
+        "passengers_direct.rou.xml": "113adbc28e0a6eb5fde5d745f734b373403caefc9779214159fbc6760c9de244",
+        "passengers_transfer.rou.xml": "e678d95311d7763531356e838ce0afcd26c14e993e38a7db033d40314d32dc14"
+      },
+      "demand_0p75_jitter120s_seed8203": {
+        "passenger_objects.add.xml": "6d157ad1468ad50fc221b0ff3f6e31357988b074be7391988e030703a252dd2f",
+        "passengers_direct.rou.xml": "1202c2e9c791c13ebcb0b41dc382ae1449adca7e9408a6855fe2732612ef5c82",
+        "passengers_transfer.rou.xml": "d917e5a48a7ae79d9421c656dd8993dd4d930a6211f9ee826bccc3b9463d673a"
+      },
+      "demand_0p75_jitter120s_seed8204": {
+        "passenger_objects.add.xml": "3a04ddcb4fa28899e595d20094ce55babc5d151951a4c1067c3c595f211bcd47",
+        "passengers_direct.rou.xml": "906af39422582ab427351a6359cdca9f75618547ffed862d7d0298af5be5f461",
+        "passengers_transfer.rou.xml": "2024d5117f85fa00f08029801b6db8d81a70c872d33b02840ab90f0e9165def5"
+      },
+      "demand_0p75_jitter120s_seed8205": {
+        "passenger_objects.add.xml": "242c7d2501ea839737f5ce5a4c145d0ed6b97d8b41a09b3be8002594d81b12ae",
+        "passengers_direct.rou.xml": "90acf687c42a0991c4907518d027662a722677398929adb20bfa7cf6ef65f168",
+        "passengers_transfer.rou.xml": "dd81cd0a31ef85f30790cf810bc08388dc1cc9adaa6a568a1e216a8a9e7b875f"
+      },
+      "demand_0p75_jitter120s_seed8206": {
+        "passenger_objects.add.xml": "3fdad79d2058e742991ebc89aa0df1a9ab82a0a875ba8b4cfde5cbe36ce19e73",
+        "passengers_direct.rou.xml": "1e70cf9181057b18a1199e7103e92a25c6db2841027ef2804e6579f1f482a556",
+        "passengers_transfer.rou.xml": "3b66b1e63c0317564ffac567bc89109598ddc27f6edc384b4507561b9c1c120d"
+      },
+      "demand_0p75_jitter120s_seed8207": {
+        "passenger_objects.add.xml": "0791e9cb5c5dcd5986ac3ebcb54fdc79c820e0b4f35563b69389d8989eeb1142",
+        "passengers_direct.rou.xml": "3aa10f0a1ecc1ebd3b9e60f9cbcea68aa97934e5ae740fd52e403e70f21cbf3d",
+        "passengers_transfer.rou.xml": "70b8fe8d37651291cf21e238a011df7610b02dc57ff1c6470b02227ec6de369e"
+      },
+      "demand_0p75_jitter120s_seed8208": {
+        "passenger_objects.add.xml": "4a983f3affac3beff6bdd97dd8c83695f03c1c054fd04a7a2e9c1bf408b3ccd8",
+        "passengers_direct.rou.xml": "3d57799cbe49b6c7a8f043523ae1092bea7a270bbddcb1aed7f5fa8904dfb951",
+        "passengers_transfer.rou.xml": "3327b829746857152c67626d2684d44f92ccdb40b4b38cad1192b7d353eb2bc5"
+      },
+      "demand_0p75_jitter120s_seed8209": {
+        "passenger_objects.add.xml": "f52af1bfcefa2979e2e122a44ea0bf658f66d75e7dae5031be1a4eec626cf8f2",
+        "passengers_direct.rou.xml": "dae62a1f02d63eecbeeced148d0f5b7213fa1280f0d591c6970a94539d37031f",
+        "passengers_transfer.rou.xml": "f897bf127b23b4478ec3e5d886f559a724fb1869ab610b7a1c9b07f5240d5057"
+      },
+      "demand_0p75_jitter120s_seed8210": {
+        "passenger_objects.add.xml": "bc4d828edda0adbe27cb38783318996c061c501e5754dd5578733edc4adc4de7",
+        "passengers_direct.rou.xml": "61937843d47fe9acc899ce607b61f357a20b08358ce36aac527a75f7003a5100",
+        "passengers_transfer.rou.xml": "f8451e1e729df6cb64b4570cea0a5e1dde3f4ffc271d6acd6db501b10386b263"
+      },
+      "demand_0p85_jitter120s_seed7401": {
+        "passenger_objects.add.xml": "27efffbc3cb35e69e85ac0945a44957e3f4876fe22b8829500cd840a3b84bb56",
+        "passengers_direct.rou.xml": "6a455022c3d62104d48b298b88ce65a9f51b8b085a769b48d2e964379e660f82",
+        "passengers_transfer.rou.xml": "6340ac1808f8dba8f2455eb641ba0bd21fd069750785cc89035b92021d499c2d"
+      },
+      "demand_0p85_jitter120s_seed7402": {
+        "passenger_objects.add.xml": "fa75a7d5b018e85246217067dd6f4d0703dfc1d463b881a8c8e283991cb9f85d",
+        "passengers_direct.rou.xml": "54155fcddcf2486afb3e539573c745f02c8c70bc8eefc1450761db4182ae4cfb",
+        "passengers_transfer.rou.xml": "82faf221b14c182c7edfc6bd3234fc09d889537b4268c1f39aa437479b45ca09"
+      },
+      "demand_0p85_jitter120s_seed7403": {
+        "passenger_objects.add.xml": "625a4a21ac3a60bed54975d15d5e05472e0e8649d23e42c3af8fdd80c2614fad",
+        "passengers_direct.rou.xml": "08f42e272f2201bb8139b1d114fd9d96168d9b228f16e9eb925ba5f544666252",
+        "passengers_transfer.rou.xml": "15d3eeb435c56fcb2f0a5e433553e08e18694cf39088af62de25e8188eb63dfa"
+      },
+      "demand_0p85_jitter120s_seed7601": {
+        "passenger_objects.add.xml": "07d9b97e483fc7b06cddef03276a8bd98508192703b3756884f822e6a1d5420d",
+        "passengers_direct.rou.xml": "779d9d783db43ecd024c94a1492ed24537f4b3f8ed82ed68e1f3507a4803a4d7",
+        "passengers_transfer.rou.xml": "de9b32fb91cd495377cf7682410b9ea081316e1b4798e13029673017ebf43d7e"
+      },
+      "demand_0p85_jitter120s_seed7602": {
+        "passenger_objects.add.xml": "fedefd2769848645375cb53e94bd7bd630f33293dda80fc1384e18dfe31bf0d5",
+        "passengers_direct.rou.xml": "8e97b015afd4e4fa5f9017482c67be2fe1b907b995d69b599390627eacffc282",
+        "passengers_transfer.rou.xml": "7f90a78b02eeb634b845167294abdf16cef391ffcd429c6b878940998b965b8f"
+      },
+      "demand_0p85_jitter120s_seed7603": {
+        "passenger_objects.add.xml": "da61cade089bf36ce41f07459e986f9d83c074b5a5f6d0df9157a30c4046ee47",
+        "passengers_direct.rou.xml": "c70c1457b95cad8b80c3a66f3913589890629e67b43443c66b9df95a57568de5",
+        "passengers_transfer.rou.xml": "ee017cd67451efdb0beb13f8dc6910ad682f23ac8f102f76971df616c0f96c15"
+      },
+      "demand_1_jitter120s_seed7401": {
+        "passenger_objects.add.xml": "59df1f2089b341fa801e03df7fdd0978402ae014d0c5c902a9dbbfa1c4521343",
+        "passengers_direct.rou.xml": "b841c4fd278c078023c9261ca16ef4ce1aefbd83cbed9d9f27ab655b47dec106",
+        "passengers_transfer.rou.xml": "22a7503d98ee58dcb925c70154cfda0df3c69562ea824bc28efe49d7108445c1"
+      },
+      "demand_1_jitter120s_seed7402": {
+        "passenger_objects.add.xml": "9c4b4b624b9c28175e33d937558594ae8d7fac0732683cb3d2fc47508119dad2",
+        "passengers_direct.rou.xml": "d6ebae7c2a6301dc36a8356643ea69a0947638019b868b83095ef3bf7739b7d4",
+        "passengers_transfer.rou.xml": "7e3c62363198b0fecfe4dd7a86c0d77e83f6a1b89351b28d2b53739f444936a7"
+      },
+      "demand_1_jitter120s_seed7403": {
+        "passenger_objects.add.xml": "e70b78b01acde13a67db1727434879ec18c34911870fd45abad202b083985c38",
+        "passengers_direct.rou.xml": "8e0b8971f146617339dd1ff7b55ab3a8e09be1bd4e39de7ff4f6bd4abbdc5473",
+        "passengers_transfer.rou.xml": "29233b234e0ebbe4cb89bb6afe378d58ef72fc06025235269dc650ba3d098181"
+      },
+      "demand_1_jitter120s_seed7601": {
+        "passenger_objects.add.xml": "85efc948e537ec2c3fbabae929d6828dbc2dec189c03632bcd37ed2caba9fc75",
+        "passengers_direct.rou.xml": "b53d649eeec873421a5a733c518e8a8cb54d1ce6240aa284d669c1af554d8c0d",
+        "passengers_transfer.rou.xml": "582e0d657934c513cdc8ec90f000ae309287d260d182cdae38dfad80b04fb024"
+      },
+      "demand_1_jitter120s_seed7602": {
+        "passenger_objects.add.xml": "c700f6461434abef763fb7f3e230f991430abecfac67c3cea67c4bcb8ecc74e1",
+        "passengers_direct.rou.xml": "0f1402e9a5e3b034d0607d2ea28df3db8d0dfb5e2fb1494daf8f31b72370183c",
+        "passengers_transfer.rou.xml": "f1e039991081e103cea81a329c384be7e83f3e4c1b01e4a95614f3383f936010"
+      },
+      "demand_1_jitter120s_seed7603": {
+        "passenger_objects.add.xml": "74b0c65d07c9068eb80c4adb4025b5a1d48a384352e10d13884cef8e38e88060",
+        "passengers_direct.rou.xml": "c7074543c3d021e7807c36e819d36ebf7eb8ba3c2061189500235d43181bb95b",
+        "passengers_transfer.rou.xml": "4991404c82a03e752686304cf64788ababa35abca7092fb30619a4364ba28d2f"
+      },
+      "demand_1_jitter120s_seed8201": {
+        "passenger_objects.add.xml": "b30a80b2f81d64502840af7ac27b63fc64e8517856e1f4d9d4dec72d0a6bba4f",
+        "passengers_direct.rou.xml": "892cd2a8222a56ea19e445da98bd57c57f0d062b4defe93a65bedd1ac37a7625",
+        "passengers_transfer.rou.xml": "004cbbe7ef6a5083293d5fe602f7e0beaa88ab56ad36e721525243b7bb7d92bd"
+      },
+      "demand_1_jitter120s_seed8202": {
+        "passenger_objects.add.xml": "e3a8d2b954372956dba2995a065cbc86256d48f113da321677e841ef62440093",
+        "passengers_direct.rou.xml": "77f8b2efca2acde88db2f19f98360886f5c1e76baf41bb11953ac4f4aefa647b",
+        "passengers_transfer.rou.xml": "bfe0371cd680b7f8a71390eb9069cee3f029439af905e55ce6a6ebbdba4bfe83"
+      },
+      "demand_1_jitter120s_seed8203": {
+        "passenger_objects.add.xml": "82e166e995bbcd0436af6df7d03a3e3217f9b5c4b0102236c5c2a734998aa8f8",
+        "passengers_direct.rou.xml": "1003d75dbd992397a042620b492418c584cea1ed310cbae0e4fcd3e20986c4b7",
+        "passengers_transfer.rou.xml": "4e5b33088fb2c75af6b877f21bc3f8e9167bfd4c7a451c77807095e7c54b8ef4"
+      },
+      "demand_1_jitter120s_seed8204": {
+        "passenger_objects.add.xml": "4716f1026b7756771244901daeba21d78354d801bbc2b81d623899b062e0afa8",
+        "passengers_direct.rou.xml": "27f3a6deb5c895f7f1468df7e069e40ce7fc7fa91ef3d1d5fdf6478edaf14249",
+        "passengers_transfer.rou.xml": "3acaf036de25e711fa6d8afdc948df066a9f29d563898ac9bb43c4efa5c90792"
+      },
+      "demand_1_jitter120s_seed8205": {
+        "passenger_objects.add.xml": "3c1ece3f30d01e75059a40d819b0e438a17c9c2f7d0fcf0ad9b105d09127b56b",
+        "passengers_direct.rou.xml": "ccf3dfa3a6cd63bc208893ac631fb6fceae403fc6dffab57d65a0008bf2c2a51",
+        "passengers_transfer.rou.xml": "9ce2f833de27648890f095487acceab6c7485d6a72dcec5e22e72c55258abe95"
+      },
+      "demand_1_jitter120s_seed8206": {
+        "passenger_objects.add.xml": "fce9366482dd00495386f4d321135bc7693879c5752f4af3c70ad6e0f56f887f",
+        "passengers_direct.rou.xml": "313b8f801cb81cc509fb978b123605af6aa7facc3e391e592feb2b7d485606b5",
+        "passengers_transfer.rou.xml": "d47e29e4ab43f606d4262c12fa22db9aaf0d5e68f6124ba6b5ac82c372000690"
+      },
+      "demand_1_jitter120s_seed8207": {
+        "passenger_objects.add.xml": "446e21953bb082e3da2519529ced24613244ba2de2848cd0ef05f3c2b3aae6ca",
+        "passengers_direct.rou.xml": "71fb41ac52d95efb9f48dbe610ab93aacd7db994f612992cad4b277a7aedb05e",
+        "passengers_transfer.rou.xml": "ad7d15b53a7381b983dbdfa5885e77591f5a42adbcbe71fe45a298c193dd5182"
+      },
+      "demand_1_jitter120s_seed8208": {
+        "passenger_objects.add.xml": "02a11f510db6dc8442fd5603238f3b939240241cb0826ae16e80e6341cc47f53",
+        "passengers_direct.rou.xml": "ef961ddfd0e02b7a15bd2cdf0360282adff321547893e569ef6d873e47bb22c9",
+        "passengers_transfer.rou.xml": "e9fa3172e74271b9c239a61ec6128c147ae5195ce57022c63eb369eb103d799a"
+      },
+      "demand_1_jitter120s_seed8209": {
+        "passenger_objects.add.xml": "afae7b83b3aed2dbb61ecf7e4c6d8708ffae44e63ecb54c0e6bfe3a67b5e744c",
+        "passengers_direct.rou.xml": "81dbf3cd8889d9a875703a408384f71d481c3f73ce67fa29a0c766e608ed357f",
+        "passengers_transfer.rou.xml": "c4d36632045feb3db931588054f9829e045f72b986fcd3e671b3ad438e40e1eb"
+      },
+      "demand_1_jitter120s_seed8210": {
+        "passenger_objects.add.xml": "30ae51484218272d301bc3c4eda656866df9583e2e8882a5e33a2c99efa63e55",
+        "passengers_direct.rou.xml": "ff5f3bc2a27f110898ec815ade502f0d646c302cb6c733880b82eaa2a325a055",
+        "passengers_transfer.rou.xml": "b80ee1283ebc07bba89b6b53ee4d12170612914e1725d82a489861ade1c2a37b"
+      },
+      "demand_1p15_jitter120s_seed7401": {
+        "passenger_objects.add.xml": "6c8910ea7e0c8ed7b9f7c5fd6b2e00223ac1c89309d9e02f1de3f45d4e84f2dd",
+        "passengers_direct.rou.xml": "20af64a8938754ca62342047749b4dcc341e8ac2e0677caeefc639e746ff7c04",
+        "passengers_transfer.rou.xml": "8d02adb48b7b9019742205577eb2d2353c44f1f1d735879c0499f5997a124736"
+      },
+      "demand_1p15_jitter120s_seed7402": {
+        "passenger_objects.add.xml": "217a8a6c461228aeaae1d1316a5df879b6d7cdd8cfdb9498488b8541506f0f65",
+        "passengers_direct.rou.xml": "44271cfa88092b067f0147c3c430ff0475cb4ef9145607921c6d8f7d6b6c5c36",
+        "passengers_transfer.rou.xml": "1606166e23080b8e5feab7f44e3fe294923ecfb60a3a116d143d16576bb1094f"
+      },
+      "demand_1p15_jitter120s_seed7403": {
+        "passenger_objects.add.xml": "eb2e47acfa359ba536e9a1f21c77a8fa89dbedf966ff1b1065ce0688de4dce51",
+        "passengers_direct.rou.xml": "00273e41ac9421b5372f1e26654728e40be56897291f9f8d090fa08511cb67b8",
+        "passengers_transfer.rou.xml": "dc99e135b167f246cfc8462fa868dd780fec030b26155f11312e89063d5a1718"
+      },
+      "demand_1p15_jitter120s_seed7601": {
+        "passenger_objects.add.xml": "22914a2a5258032dcdec53e6ab8c94fec8cb2dd219d8d47e7c0525b470a4ca67",
+        "passengers_direct.rou.xml": "32ab4c198f62d5dd46cd6f5a51ea7d6de1863aa25c4beb6dae458f3a3dced7ea",
+        "passengers_transfer.rou.xml": "54072526a2a4c3540700e1db67d700effcbd4ff9a0fea8fac952b687ab44ec80"
+      },
+      "demand_1p15_jitter120s_seed7602": {
+        "passenger_objects.add.xml": "3985e7f86eae53caeec2bd8fee0fa239403f72599c0d67f9ceab6c77683ddc98",
+        "passengers_direct.rou.xml": "904baeba82967499056a5d78952873b512080074013c4d1916dcf470a26201ef",
+        "passengers_transfer.rou.xml": "9d45a01adabb02db4a588fb9ab133b21dcac0e62e0f07964d857d14c7965dd92"
+      },
+      "demand_1p15_jitter120s_seed7603": {
+        "passenger_objects.add.xml": "6520d1918cc26f0b60dde7a78d5e8199153ed061b4a9190e584c239aa1c8e54b",
+        "passengers_direct.rou.xml": "1a64f28bcf13bb0b3549c1af20ad8bab9db4575d31ddb456276761aed1629ea9",
+        "passengers_transfer.rou.xml": "e8d8ea5aea3306e0fd27c6e6f743b9703d0349069f5a6b0e4b03c2e08010635b"
+      },
+      "demand_1p25_jitter120s_seed8201": {
+        "passenger_objects.add.xml": "ed3b5133854346b07467f69bcaf3a1c4e773aeef1c4f966e1d421bf7e9d73a4e",
+        "passengers_direct.rou.xml": "db8c7a32005eec08eea6576d24516170e6536a466a3fe275b9c3acdab0f819f3",
+        "passengers_transfer.rou.xml": "d2e5d072014ce17d82bb3f2e612c350a3517b16930b935865483714febd08bb6"
+      },
+      "demand_1p25_jitter120s_seed8202": {
+        "passenger_objects.add.xml": "0bf56b64b2cbbfb2628f06adc026856754aef0d4333e0683ba7f413d974399f3",
+        "passengers_direct.rou.xml": "a7190cc1ca7ee882b31fbf1f14bfd473615174229118525381f89a4ac5050298",
+        "passengers_transfer.rou.xml": "7d2b2e3db6f94b3c1389632a3b2002bdeadfeb85315a776f92be3e5025ac0a16"
+      },
+      "demand_1p25_jitter120s_seed8203": {
+        "passenger_objects.add.xml": "144e3da3377983f805aa2b7968f8d08a83ef9d0917c0f8024d38bd9805d1ff12",
+        "passengers_direct.rou.xml": "96d29e54a9e8394331f48e2bb3fff2ee6474486e83e853b30a7098951599ab99",
+        "passengers_transfer.rou.xml": "e6cd8d4b271f8f24e04e14304bf765d42626d71515ead575267cf24094cbd92a"
+      },
+      "demand_1p25_jitter120s_seed8204": {
+        "passenger_objects.add.xml": "0fd07d8637e9f210d34f2dfdc0315e6896a605b986f3a6d4afb4f3a296a58b01",
+        "passengers_direct.rou.xml": "bd540806754bdc1933353193177f26a32c3bdfbf722b6610e9bd47be09d9f708",
+        "passengers_transfer.rou.xml": "c49ee99b4176d1f6d3508faf4fd8617bd550713fd0331b350ff990a97665012a"
+      },
+      "demand_1p25_jitter120s_seed8205": {
+        "passenger_objects.add.xml": "2a6954a851e049de2f21675b7454df6a3de0e9ec5954b5517452b139c5338f25",
+        "passengers_direct.rou.xml": "06e54c145b29b636f2d140691d1854daac6214488a7df12cc0b397e455476f81",
+        "passengers_transfer.rou.xml": "2f67269fe6823e187358e14f54a1572aa84aea2850186286f1a2aa7e45addb7e"
+      },
+      "demand_1p25_jitter120s_seed8206": {
+        "passenger_objects.add.xml": "fdace5f175682c53dae5a25811c08d01aa49c9a5ec177d4146fd13f675c4d09f",
+        "passengers_direct.rou.xml": "5b16b9b858da306d4d2d5da3dcfe2515cb204a1a812ce0691709b7be77d37f4d",
+        "passengers_transfer.rou.xml": "9ee012b76757af3ce983c150031968cd86f27759ec349d6d02f4a269e4f74ca2"
+      },
+      "demand_1p25_jitter120s_seed8207": {
+        "passenger_objects.add.xml": "a43430cb0fc3c6dbb90e734c54826350f8a99f2f5f9c30ab79612c884384ec33",
+        "passengers_direct.rou.xml": "bb106e70242c3f37b194b6ce283fe4d75c676dc5ba8aad2b060f7aa1d71acd06",
+        "passengers_transfer.rou.xml": "e8e9ef887b787d02a4472ff9e58673009268189330f1c89da86142f8b15df2c0"
+      },
+      "demand_1p25_jitter120s_seed8208": {
+        "passenger_objects.add.xml": "1e9de2b132366af5adf694c6ea81ed864fac5a818e0963c72437fc8c894d4695",
+        "passengers_direct.rou.xml": "1f079e8b8c12c90ae48384435949255de6de6c790e6c72359a91a7769f6cbb53",
+        "passengers_transfer.rou.xml": "50cf6fa35ff83752e758bcaa235871c5daf7de0939ae535b4f65d8728abce485"
+      },
+      "demand_1p25_jitter120s_seed8209": {
+        "passenger_objects.add.xml": "dce34f3244046bd434dd7df2e6b1090032063186c86ee2e6c4f7a389a4583e4d",
+        "passengers_direct.rou.xml": "db9c8f4afdfd073044d7dac67ddc76d108b5348310a6bfbabbc093a8d363f3aa",
+        "passengers_transfer.rou.xml": "1752d4430d5234abde3b792630f7154b88b5df6d52c224952e25d02a488230cc"
+      },
+      "demand_1p25_jitter120s_seed8210": {
+        "passenger_objects.add.xml": "52afa925a74b9c8e668199181d144a8c1766e31bcad5c7f2ab3f9e57037508fe",
+        "passengers_direct.rou.xml": "263e0eb474022a7e0fa981b3ab5d69b4dd98ba5e4a9a91ab5399c9996ed120b0",
+        "passengers_transfer.rou.xml": "6e84a9629e1a2d5fe7ed83833bbcbeae43f063731c5ed13ca68e889485b5f5d9"
+      }
+    },
+    "frozen_master": "e5f1f4fb2e1a8875e8fa5066ec004fe8740b2ddc",
+    "matched_parent_checkpoints": {
+      "h2oplus_v14_terminal_taper_results/branches_v1/h2oplus_v14_terminal_quarter_seed6201/v14_policies/online_events_000025000.pt": "de2fbe865e668c3a03f6e87f6b5c5e2a85912a5bddfeac5be086862402ba95db",
+      "h2oplus_v14_terminal_taper_results/branches_v1/h2oplus_v14_terminal_quarter_seed6202/v14_policies/online_events_000025000.pt": "be198e4ff5b548a015fb28f1c498e7170197f9a37fa6013f6c29c28d721c8dcf",
+      "h2oplus_v14_terminal_taper_results/branches_v1/h2oplus_v14_terminal_quarter_seed6203/v14_policies/online_events_000025000.pt": "0ac55f8f53ec3385014ff679ad3904b980a3fcbe9438a776cfd8e56bdecbee45",
+      "h2oplus_v14_terminal_taper_results/branches_v1/h2oplus_v14_terminal_quarter_seed6204/v14_policies/online_events_000025000.pt": "7a2dfd2c7ed2dfe38ba2951ee8868247b2a538a96650e3f4bece836298af3c8f",
+      "h2oplus_v14_terminal_taper_results/branches_v1/h2oplus_v14_terminal_quarter_seed6205/v14_policies/online_events_000025000.pt": "eb934c19a2c3df4831e905c36cb99fdaa8d92f09ff259e769c34241cd9f7d03f"
+    },
+    "rollups": {
+      "v19_completion_safety": {
+        "baseline": {
+          "Y_departed": 2397.212808126323,
+          "completion": 0.9669268018006374,
+          "episodes": 45,
+          "passenger_seeds": [
+            7401,
+            7402,
+            7403
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            7301,
+            7302,
+            7303
+          ]
+        },
+        "quarter-load-fifty": {
+          "Y_departed": 2318.2134507537457,
+          "completion": 0.9704642889993825,
+          "episodes": 45,
+          "passenger_seeds": [
+            7401,
+            7402,
+            7403
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            7301,
+            7302,
+            7303
+          ]
+        },
+        "quarter-load-sixty": {
+          "Y_departed": 2310.3856126278956,
+          "completion": 0.9711354347043366,
+          "episodes": 45,
+          "passenger_seeds": [
+            7401,
+            7402,
+            7403
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            7301,
+            7302,
+            7303
+          ]
+        }
+      },
+      "v20_formal_confirmation": {
+        "baseline": {
+          "Y_departed": 2484.858093931035,
+          "completion": 0.9618485470526414,
+          "episodes": 150,
+          "passenger_seeds": [
+            8201,
+            8202,
+            8203,
+            8204,
+            8205,
+            8206,
+            8207,
+            8208,
+            8209,
+            8210
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            8101,
+            8102,
+            8103,
+            8104,
+            8105,
+            8106,
+            8107,
+            8108,
+            8109,
+            8110
+          ]
+        },
+        "quarter-load-sixty": {
+          "Y_departed": 2392.7342398687088,
+          "completion": 0.9665037084473518,
+          "episodes": 150,
+          "passenger_seeds": [
+            8201,
+            8202,
+            8203,
+            8204,
+            8205,
+            8206,
+            8207,
+            8208,
+            8209,
+            8210
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            8101,
+            8102,
+            8103,
+            8104,
+            8105,
+            8106,
+            8107,
+            8108,
+            8109,
+            8110
+          ]
+        }
+      },
+      "v20_full_control": {
+        "baseline": {
+          "Y_departed": 2400.4491297792474,
+          "completion": 0.9667011698569522,
+          "episodes": 45,
+          "passenger_seeds": [
+            7601,
+            7602,
+            7603
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            7501,
+            7502,
+            7503
+          ]
+        },
+        "quarter-load-sixty": {
+          "Y_departed": 2313.501943620132,
+          "completion": 0.9710026468135303,
+          "episodes": 45,
+          "passenger_seeds": [
+            7601,
+            7602,
+            7603
+          ],
+          "sumo": [
+            "1.25.0"
+          ],
+          "sumo_seeds": [
+            7501,
+            7502,
+            7503
+          ]
+        }
+      }
+    },
+    "route_a": "c9acb2cf7ba39f2520ec196eec2564b86f904bab"
+  },
+  "after": {
+    "Catetorical-Feature-SAC-in-bus-simulation": {
+      "branch": "main",
+      "expected": {
+        "branch": "main",
+        "head": "1f7643012319075154a28cfe30805974178a7b5d",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 11756142,
+        "unstaged_diff_sha256": "80974e4a972862f339d915cc61a86fae6c5660d8a0badb23b98d04d43bb9a780"
+      },
+      "head": "1f7643012319075154a28cfe30805974178a7b5d",
+      "matches_pre_phase3": true,
+      "scoped_matches_pre_phase3": true,
+      "staged_diff_bytes": 0,
+      "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unstaged_diff_bytes": 11756142,
+      "unstaged_diff_sha256": "80974e4a972862f339d915cc61a86fae6c5660d8a0badb23b98d04d43bb9a780"
+    },
+    "SUMO_ruiguang_parent": {
+      "branch": "berth",
+      "expected": {
+        "branch": "berth",
+        "head": "b75e9e55f8fefddbb05891cecec51a7cdc7ccf12",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 0,
+        "unstaged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "gitlink_diff": "diff --git a/H2Oplus b/H2Oplus\nindex e5f1f4f..c9acb2c 160000\n--- a/H2Oplus\n+++ b/H2Oplus\n@@ -1 +1 @@\n-Subproject commit e5f1f4fb2e1a8875e8fa5066ec004fe8740b2ddc\n+Subproject commit c9acb2cf7ba39f2520ec196eec2564b86f904bab\n",
+      "head": "b75e9e55f8fefddbb05891cecec51a7cdc7ccf12",
+      "initial_parent_sha256": "c08697a33e8ff3c6b2df8757d893ca6d5e962db3d699cf4736143d6e73924969",
+      "matches_initial_parent": true,
+      "matches_pre_phase3": false,
+      "pathspec": "SUMO_ruiguang/",
+      "scoped": {
+        "branch": "berth",
+        "head": "b75e9e55f8fefddbb05891cecec51a7cdc7ccf12",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 0,
+        "unstaged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scoped_matches_pre_phase3": true,
+      "staged_diff_bytes": 0,
+      "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sumo_files": {
+        "file_count": 165,
+        "initial_tree_sha256": "2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685",
+        "matches_initial": true,
+        "tree_sha256": "2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685"
+      },
+      "unstaged_diff_bytes": 221,
+      "unstaged_diff_sha256": "c08697a33e8ff3c6b2df8757d893ca6d5e962db3d699cf4736143d6e73924969"
+    },
+    "offline-sumo": {
+      "branch": "master",
+      "expected": {
+        "branch": "master",
+        "head": "23c25083126208e8e43097342d6147e807048b44",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 21695419,
+        "unstaged_diff_sha256": "978988835809d50b4152bd594887dd6bae26a52838c98c7887500efea62cb432"
+      },
+      "head": "23c25083126208e8e43097342d6147e807048b44",
+      "matches_pre_phase3": true,
+      "scoped_matches_pre_phase3": true,
+      "staged_diff_bytes": 0,
+      "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unstaged_diff_bytes": 21695419,
+      "unstaged_diff_sha256": "978988835809d50b4152bd594887dd6bae26a52838c98c7887500efea62cb432"
+    }
+  },
+  "archived_derived_cache_sha256": {
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7401/passenger_objects.add.xml": "27efffbc3cb35e69e85ac0945a44957e3f4876fe22b8829500cd840a3b84bb56",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7401/passengers_direct.rou.xml": "6a455022c3d62104d48b298b88ce65a9f51b8b085a769b48d2e964379e660f82",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7401/passengers_transfer.rou.xml": "6340ac1808f8dba8f2455eb641ba0bd21fd069750785cc89035b92021d499c2d",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7402/passenger_objects.add.xml": "fa75a7d5b018e85246217067dd6f4d0703dfc1d463b881a8c8e283991cb9f85d",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7402/passengers_direct.rou.xml": "54155fcddcf2486afb3e539573c745f02c8c70bc8eefc1450761db4182ae4cfb",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7402/passengers_transfer.rou.xml": "82faf221b14c182c7edfc6bd3234fc09d889537b4268c1f39aa437479b45ca09",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7403/passenger_objects.add.xml": "625a4a21ac3a60bed54975d15d5e05472e0e8649d23e42c3af8fdd80c2614fad",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7403/passengers_direct.rou.xml": "08f42e272f2201bb8139b1d114fd9d96168d9b228f16e9eb925ba5f544666252",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_0p85_jitter120s_seed7403/passengers_transfer.rou.xml": "15d3eeb435c56fcb2f0a5e433553e08e18694cf39088af62de25e8188eb63dfa",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7401/passenger_objects.add.xml": "59df1f2089b341fa801e03df7fdd0978402ae014d0c5c902a9dbbfa1c4521343",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7401/passengers_direct.rou.xml": "b841c4fd278c078023c9261ca16ef4ce1aefbd83cbed9d9f27ab655b47dec106",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7401/passengers_transfer.rou.xml": "22a7503d98ee58dcb925c70154cfda0df3c69562ea824bc28efe49d7108445c1",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7402/passenger_objects.add.xml": "9c4b4b624b9c28175e33d937558594ae8d7fac0732683cb3d2fc47508119dad2",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7402/passengers_direct.rou.xml": "d6ebae7c2a6301dc36a8356643ea69a0947638019b868b83095ef3bf7739b7d4",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7402/passengers_transfer.rou.xml": "7e3c62363198b0fecfe4dd7a86c0d77e83f6a1b89351b28d2b53739f444936a7",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7403/passenger_objects.add.xml": "e70b78b01acde13a67db1727434879ec18c34911870fd45abad202b083985c38",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7403/passengers_direct.rou.xml": "8e0b8971f146617339dd1ff7b55ab3a8e09be1bd4e39de7ff4f6bd4abbdc5473",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1_jitter120s_seed7403/passengers_transfer.rou.xml": "29233b234e0ebbe4cb89bb6afe378d58ef72fc06025235269dc650ba3d098181",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7401/passenger_objects.add.xml": "6c8910ea7e0c8ed7b9f7c5fd6b2e00223ac1c89309d9e02f1de3f45d4e84f2dd",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7401/passengers_direct.rou.xml": "20af64a8938754ca62342047749b4dcc341e8ac2e0677caeefc639e746ff7c04",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7401/passengers_transfer.rou.xml": "8d02adb48b7b9019742205577eb2d2353c44f1f1d735879c0499f5997a124736",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7402/passenger_objects.add.xml": "217a8a6c461228aeaae1d1316a5df879b6d7cdd8cfdb9498488b8541506f0f65",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7402/passengers_direct.rou.xml": "44271cfa88092b067f0147c3c430ff0475cb4ef9145607921c6d8f7d6b6c5c36",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7402/passengers_transfer.rou.xml": "1606166e23080b8e5feab7f44e3fe294923ecfb60a3a116d143d16576bb1094f",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7403/passenger_objects.add.xml": "eb2e47acfa359ba536e9a1f21c77a8fa89dbedf966ff1b1065ce0688de4dce51",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7403/passengers_direct.rou.xml": "00273e41ac9421b5372f1e26654728e40be56897291f9f8d090fa08511cb67b8",
+    "bus_h2o/development_scenarios_v19/completion_safety_v1/demand_1p15_jitter120s_seed7403/passengers_transfer.rou.xml": "dc99e135b167f246cfc8462fa868dd780fec030b26155f11312e89063d5a1718",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7601/passenger_objects.add.xml": "07d9b97e483fc7b06cddef03276a8bd98508192703b3756884f822e6a1d5420d",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7601/passengers_direct.rou.xml": "779d9d783db43ecd024c94a1492ed24537f4b3f8ed82ed68e1f3507a4803a4d7",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7601/passengers_transfer.rou.xml": "de9b32fb91cd495377cf7682410b9ea081316e1b4798e13029673017ebf43d7e",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7602/passenger_objects.add.xml": "fedefd2769848645375cb53e94bd7bd630f33293dda80fc1384e18dfe31bf0d5",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7602/passengers_direct.rou.xml": "8e97b015afd4e4fa5f9017482c67be2fe1b907b995d69b599390627eacffc282",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7602/passengers_transfer.rou.xml": "7f90a78b02eeb634b845167294abdf16cef391ffcd429c6b878940998b965b8f",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7603/passenger_objects.add.xml": "da61cade089bf36ce41f07459e986f9d83c074b5a5f6d0df9157a30c4046ee47",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7603/passengers_direct.rou.xml": "c70c1457b95cad8b80c3a66f3913589890629e67b43443c66b9df95a57568de5",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_0p85_jitter120s_seed7603/passengers_transfer.rou.xml": "ee017cd67451efdb0beb13f8dc6910ad682f23ac8f102f76971df616c0f96c15",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7601/passenger_objects.add.xml": "85efc948e537ec2c3fbabae929d6828dbc2dec189c03632bcd37ed2caba9fc75",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7601/passengers_direct.rou.xml": "b53d649eeec873421a5a733c518e8a8cb54d1ce6240aa284d669c1af554d8c0d",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7601/passengers_transfer.rou.xml": "582e0d657934c513cdc8ec90f000ae309287d260d182cdae38dfad80b04fb024",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7602/passenger_objects.add.xml": "c700f6461434abef763fb7f3e230f991430abecfac67c3cea67c4bcb8ecc74e1",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7602/passengers_direct.rou.xml": "0f1402e9a5e3b034d0607d2ea28df3db8d0dfb5e2fb1494daf8f31b72370183c",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7602/passengers_transfer.rou.xml": "f1e039991081e103cea81a329c384be7e83f3e4c1b01e4a95614f3383f936010",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7603/passenger_objects.add.xml": "74b0c65d07c9068eb80c4adb4025b5a1d48a384352e10d13884cef8e38e88060",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7603/passengers_direct.rou.xml": "c7074543c3d021e7807c36e819d36ebf7eb8ba3c2061189500235d43181bb95b",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1_jitter120s_seed7603/passengers_transfer.rou.xml": "4991404c82a03e752686304cf64788ababa35abca7092fb30619a4364ba28d2f",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7601/passenger_objects.add.xml": "22914a2a5258032dcdec53e6ab8c94fec8cb2dd219d8d47e7c0525b470a4ca67",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7601/passengers_direct.rou.xml": "32ab4c198f62d5dd46cd6f5a51ea7d6de1863aa25c4beb6dae458f3a3dced7ea",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7601/passengers_transfer.rou.xml": "54072526a2a4c3540700e1db67d700effcbd4ff9a0fea8fac952b687ab44ec80",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7602/passenger_objects.add.xml": "3985e7f86eae53caeec2bd8fee0fa239403f72599c0d67f9ceab6c77683ddc98",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7602/passengers_direct.rou.xml": "904baeba82967499056a5d78952873b512080074013c4d1916dcf470a26201ef",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7602/passengers_transfer.rou.xml": "9d45a01adabb02db4a588fb9ab133b21dcac0e62e0f07964d857d14c7965dd92",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7603/passenger_objects.add.xml": "6520d1918cc26f0b60dde7a78d5e8199153ed061b4a9190e584c239aa1c8e54b",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7603/passengers_direct.rou.xml": "1a64f28bcf13bb0b3549c1af20ad8bab9db4575d31ddb456276761aed1629ea9",
+    "bus_h2o/development_scenarios_v20/full_control_v1/demand_1p15_jitter120s_seed7603/passengers_transfer.rou.xml": "e8d8ea5aea3306e0fd27c6e6f743b9703d0349069f5a6b0e4b03c2e08010635b",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8201/passenger_objects.add.xml": "3ead1d3e4c557b51c5826afe5a4040ca4a4e1feeb0ea78fcc008f633eca08835",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8201/passengers_direct.rou.xml": "067c3904a0637404e396f1ed958b6d0c585e13af49faf70b5ba70120d0b77faf",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8201/passengers_transfer.rou.xml": "b6042fc98eaa2fd89e69d3769ef2d970299c1255e9f0fdc33d27eded627d90e0",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8202/passenger_objects.add.xml": "88a8e3da523853d8ab94527c0d1aeed586af8cc7abf6f86ed38c0c3ddadf6f03",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8202/passengers_direct.rou.xml": "113adbc28e0a6eb5fde5d745f734b373403caefc9779214159fbc6760c9de244",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8202/passengers_transfer.rou.xml": "e678d95311d7763531356e838ce0afcd26c14e993e38a7db033d40314d32dc14",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8203/passenger_objects.add.xml": "6d157ad1468ad50fc221b0ff3f6e31357988b074be7391988e030703a252dd2f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8203/passengers_direct.rou.xml": "1202c2e9c791c13ebcb0b41dc382ae1449adca7e9408a6855fe2732612ef5c82",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8203/passengers_transfer.rou.xml": "d917e5a48a7ae79d9421c656dd8993dd4d930a6211f9ee826bccc3b9463d673a",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8204/passenger_objects.add.xml": "3a04ddcb4fa28899e595d20094ce55babc5d151951a4c1067c3c595f211bcd47",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8204/passengers_direct.rou.xml": "906af39422582ab427351a6359cdca9f75618547ffed862d7d0298af5be5f461",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8204/passengers_transfer.rou.xml": "2024d5117f85fa00f08029801b6db8d81a70c872d33b02840ab90f0e9165def5",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8205/passenger_objects.add.xml": "242c7d2501ea839737f5ce5a4c145d0ed6b97d8b41a09b3be8002594d81b12ae",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8205/passengers_direct.rou.xml": "90acf687c42a0991c4907518d027662a722677398929adb20bfa7cf6ef65f168",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8205/passengers_transfer.rou.xml": "dd81cd0a31ef85f30790cf810bc08388dc1cc9adaa6a568a1e216a8a9e7b875f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8206/passenger_objects.add.xml": "3fdad79d2058e742991ebc89aa0df1a9ab82a0a875ba8b4cfde5cbe36ce19e73",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8206/passengers_direct.rou.xml": "1e70cf9181057b18a1199e7103e92a25c6db2841027ef2804e6579f1f482a556",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8206/passengers_transfer.rou.xml": "3b66b1e63c0317564ffac567bc89109598ddc27f6edc384b4507561b9c1c120d",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8207/passenger_objects.add.xml": "0791e9cb5c5dcd5986ac3ebcb54fdc79c820e0b4f35563b69389d8989eeb1142",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8207/passengers_direct.rou.xml": "3aa10f0a1ecc1ebd3b9e60f9cbcea68aa97934e5ae740fd52e403e70f21cbf3d",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8207/passengers_transfer.rou.xml": "70b8fe8d37651291cf21e238a011df7610b02dc57ff1c6470b02227ec6de369e",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8208/passenger_objects.add.xml": "4a983f3affac3beff6bdd97dd8c83695f03c1c054fd04a7a2e9c1bf408b3ccd8",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8208/passengers_direct.rou.xml": "3d57799cbe49b6c7a8f043523ae1092bea7a270bbddcb1aed7f5fa8904dfb951",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8208/passengers_transfer.rou.xml": "3327b829746857152c67626d2684d44f92ccdb40b4b38cad1192b7d353eb2bc5",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8209/passenger_objects.add.xml": "f52af1bfcefa2979e2e122a44ea0bf658f66d75e7dae5031be1a4eec626cf8f2",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8209/passengers_direct.rou.xml": "dae62a1f02d63eecbeeced148d0f5b7213fa1280f0d591c6970a94539d37031f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8209/passengers_transfer.rou.xml": "f897bf127b23b4478ec3e5d886f559a724fb1869ab610b7a1c9b07f5240d5057",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8210/passenger_objects.add.xml": "bc4d828edda0adbe27cb38783318996c061c501e5754dd5578733edc4adc4de7",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8210/passengers_direct.rou.xml": "61937843d47fe9acc899ce607b61f357a20b08358ce36aac527a75f7003a5100",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_0p75_jitter120s_seed8210/passengers_transfer.rou.xml": "f8451e1e729df6cb64b4570cea0a5e1dde3f4ffc271d6acd6db501b10386b263",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8201/passenger_objects.add.xml": "b30a80b2f81d64502840af7ac27b63fc64e8517856e1f4d9d4dec72d0a6bba4f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8201/passengers_direct.rou.xml": "892cd2a8222a56ea19e445da98bd57c57f0d062b4defe93a65bedd1ac37a7625",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8201/passengers_transfer.rou.xml": "004cbbe7ef6a5083293d5fe602f7e0beaa88ab56ad36e721525243b7bb7d92bd",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8202/passenger_objects.add.xml": "e3a8d2b954372956dba2995a065cbc86256d48f113da321677e841ef62440093",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8202/passengers_direct.rou.xml": "77f8b2efca2acde88db2f19f98360886f5c1e76baf41bb11953ac4f4aefa647b",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8202/passengers_transfer.rou.xml": "bfe0371cd680b7f8a71390eb9069cee3f029439af905e55ce6a6ebbdba4bfe83",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8203/passenger_objects.add.xml": "82e166e995bbcd0436af6df7d03a3e3217f9b5c4b0102236c5c2a734998aa8f8",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8203/passengers_direct.rou.xml": "1003d75dbd992397a042620b492418c584cea1ed310cbae0e4fcd3e20986c4b7",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8203/passengers_transfer.rou.xml": "4e5b33088fb2c75af6b877f21bc3f8e9167bfd4c7a451c77807095e7c54b8ef4",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8204/passenger_objects.add.xml": "4716f1026b7756771244901daeba21d78354d801bbc2b81d623899b062e0afa8",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8204/passengers_direct.rou.xml": "27f3a6deb5c895f7f1468df7e069e40ce7fc7fa91ef3d1d5fdf6478edaf14249",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8204/passengers_transfer.rou.xml": "3acaf036de25e711fa6d8afdc948df066a9f29d563898ac9bb43c4efa5c90792",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8205/passenger_objects.add.xml": "3c1ece3f30d01e75059a40d819b0e438a17c9c2f7d0fcf0ad9b105d09127b56b",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8205/passengers_direct.rou.xml": "ccf3dfa3a6cd63bc208893ac631fb6fceae403fc6dffab57d65a0008bf2c2a51",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8205/passengers_transfer.rou.xml": "9ce2f833de27648890f095487acceab6c7485d6a72dcec5e22e72c55258abe95",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8206/passenger_objects.add.xml": "fce9366482dd00495386f4d321135bc7693879c5752f4af3c70ad6e0f56f887f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8206/passengers_direct.rou.xml": "313b8f801cb81cc509fb978b123605af6aa7facc3e391e592feb2b7d485606b5",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8206/passengers_transfer.rou.xml": "d47e29e4ab43f606d4262c12fa22db9aaf0d5e68f6124ba6b5ac82c372000690",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8207/passenger_objects.add.xml": "446e21953bb082e3da2519529ced24613244ba2de2848cd0ef05f3c2b3aae6ca",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8207/passengers_direct.rou.xml": "71fb41ac52d95efb9f48dbe610ab93aacd7db994f612992cad4b277a7aedb05e",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8207/passengers_transfer.rou.xml": "ad7d15b53a7381b983dbdfa5885e77591f5a42adbcbe71fe45a298c193dd5182",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8208/passenger_objects.add.xml": "02a11f510db6dc8442fd5603238f3b939240241cb0826ae16e80e6341cc47f53",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8208/passengers_direct.rou.xml": "ef961ddfd0e02b7a15bd2cdf0360282adff321547893e569ef6d873e47bb22c9",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8208/passengers_transfer.rou.xml": "e9fa3172e74271b9c239a61ec6128c147ae5195ce57022c63eb369eb103d799a",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8209/passenger_objects.add.xml": "afae7b83b3aed2dbb61ecf7e4c6d8708ffae44e63ecb54c0e6bfe3a67b5e744c",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8209/passengers_direct.rou.xml": "81dbf3cd8889d9a875703a408384f71d481c3f73ce67fa29a0c766e608ed357f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8209/passengers_transfer.rou.xml": "c4d36632045feb3db931588054f9829e045f72b986fcd3e671b3ad438e40e1eb",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8210/passenger_objects.add.xml": "30ae51484218272d301bc3c4eda656866df9583e2e8882a5e33a2c99efa63e55",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8210/passengers_direct.rou.xml": "ff5f3bc2a27f110898ec815ade502f0d646c302cb6c733880b82eaa2a325a055",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1_jitter120s_seed8210/passengers_transfer.rou.xml": "b80ee1283ebc07bba89b6b53ee4d12170612914e1725d82a489861ade1c2a37b",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8201/passenger_objects.add.xml": "ed3b5133854346b07467f69bcaf3a1c4e773aeef1c4f966e1d421bf7e9d73a4e",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8201/passengers_direct.rou.xml": "db8c7a32005eec08eea6576d24516170e6536a466a3fe275b9c3acdab0f819f3",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8201/passengers_transfer.rou.xml": "d2e5d072014ce17d82bb3f2e612c350a3517b16930b935865483714febd08bb6",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8202/passenger_objects.add.xml": "0bf56b64b2cbbfb2628f06adc026856754aef0d4333e0683ba7f413d974399f3",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8202/passengers_direct.rou.xml": "a7190cc1ca7ee882b31fbf1f14bfd473615174229118525381f89a4ac5050298",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8202/passengers_transfer.rou.xml": "7d2b2e3db6f94b3c1389632a3b2002bdeadfeb85315a776f92be3e5025ac0a16",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8203/passenger_objects.add.xml": "144e3da3377983f805aa2b7968f8d08a83ef9d0917c0f8024d38bd9805d1ff12",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8203/passengers_direct.rou.xml": "96d29e54a9e8394331f48e2bb3fff2ee6474486e83e853b30a7098951599ab99",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8203/passengers_transfer.rou.xml": "e6cd8d4b271f8f24e04e14304bf765d42626d71515ead575267cf24094cbd92a",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8204/passenger_objects.add.xml": "0fd07d8637e9f210d34f2dfdc0315e6896a605b986f3a6d4afb4f3a296a58b01",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8204/passengers_direct.rou.xml": "bd540806754bdc1933353193177f26a32c3bdfbf722b6610e9bd47be09d9f708",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8204/passengers_transfer.rou.xml": "c49ee99b4176d1f6d3508faf4fd8617bd550713fd0331b350ff990a97665012a",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8205/passenger_objects.add.xml": "2a6954a851e049de2f21675b7454df6a3de0e9ec5954b5517452b139c5338f25",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8205/passengers_direct.rou.xml": "06e54c145b29b636f2d140691d1854daac6214488a7df12cc0b397e455476f81",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8205/passengers_transfer.rou.xml": "2f67269fe6823e187358e14f54a1572aa84aea2850186286f1a2aa7e45addb7e",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8206/passenger_objects.add.xml": "fdace5f175682c53dae5a25811c08d01aa49c9a5ec177d4146fd13f675c4d09f",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8206/passengers_direct.rou.xml": "5b16b9b858da306d4d2d5da3dcfe2515cb204a1a812ce0691709b7be77d37f4d",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8206/passengers_transfer.rou.xml": "9ee012b76757af3ce983c150031968cd86f27759ec349d6d02f4a269e4f74ca2",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8207/passenger_objects.add.xml": "a43430cb0fc3c6dbb90e734c54826350f8a99f2f5f9c30ab79612c884384ec33",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8207/passengers_direct.rou.xml": "bb106e70242c3f37b194b6ce283fe4d75c676dc5ba8aad2b060f7aa1d71acd06",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8207/passengers_transfer.rou.xml": "e8e9ef887b787d02a4472ff9e58673009268189330f1c89da86142f8b15df2c0",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8208/passenger_objects.add.xml": "1e9de2b132366af5adf694c6ea81ed864fac5a818e0963c72437fc8c894d4695",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8208/passengers_direct.rou.xml": "1f079e8b8c12c90ae48384435949255de6de6c790e6c72359a91a7769f6cbb53",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8208/passengers_transfer.rou.xml": "50cf6fa35ff83752e758bcaa235871c5daf7de0939ae535b4f65d8728abce485",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8209/passenger_objects.add.xml": "dce34f3244046bd434dd7df2e6b1090032063186c86ee2e6c4f7a389a4583e4d",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8209/passengers_direct.rou.xml": "db9c8f4afdfd073044d7dac67ddc76d108b5348310a6bfbabbc093a8d363f3aa",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8209/passengers_transfer.rou.xml": "1752d4430d5234abde3b792630f7154b88b5df6d52c224952e25d02a488230cc",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8210/passenger_objects.add.xml": "52afa925a74b9c8e668199181d144a8c1766e31bcad5c7f2ab3f9e57037508fe",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8210/passengers_direct.rou.xml": "263e0eb474022a7e0fa981b3ab5d69b4dd98ba5e4a9a91ab5399c9996ed120b0",
+    "bus_h2o/formal_confirmation_scenarios_v20/v1/demand_1p25_jitter120s_seed8210/passengers_transfer.rou.xml": "6e84a9629e1a2d5fe7ed83833bbcbeae43f063731c5ed13ca68e889485b5f5d9"
+  },
+  "base_sha256": {
+    "SUMO_ruiguang": {
+      "b_network/3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+      "b_network/5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+      "c_social_vehicle_rou/5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+      "c_social_vehicle_rou/5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+      "d_bus_rou/2_bus_timetable.rou.xml": "d3a95542ec58c6347e42b59f0e7839b1f78ff4e13f753eaacebef3bed2b8c680",
+      "e_passenger_rou/3_modified_period_workday_passenger_VC_0805.rou.xml": "ed15a19b482a2b8e31180ce42cce86f9daa496597de1e596dca9dc72146b859d",
+      "e_passenger_rou/3_modified_transfer_passenger_0805.rou.xml": "053498bc893e6d79da7efd5eaae96bdf747dcccf865eb5515983d9c8f05c50a0",
+      "online_control/control_sim_traci_period.sumocfg": "49b2b97e0e6ea41af100cfe5cc169f75f98eca5a7d6540a9b77e62c434c07023",
+      "online_control/initialize_obj/save_obj_bus.add.xml": "1d12e7e8bcbe552a98757da85ba05a2e7f3232649d017f2e625c25918476a1dd",
+      "online_control/initialize_obj/save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+      "online_control/initialize_obj/save_obj_line.add.xml": "3436791192adf67e927873637a61718471dabe1afc03b1b679db4ba0327560aa",
+      "online_control/initialize_obj/save_obj_passenger.add.xml": "405b6e0d8dd00fe5b03aecd4d67d58076bf33d0c68bc05b1a807ff4aa76fd3ef",
+      "online_control/initialize_obj/save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+      "online_control/initialize_obj/save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8",
+      "online_control/intersection_delay/a_sorted_busline_edge.xml": "7d26e30d1a1b81a4a94363dfd6788566ba746a4deb8fef5d73fbca8e051d2332"
+    },
+    "frozen_master_evidence": {
+      "b_network/3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+      "b_network/5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+      "c_social_vehicle_rou/5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+      "c_social_vehicle_rou/5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+      "d_bus_rou/2_bus_timetable.rou.xml": "d3a95542ec58c6347e42b59f0e7839b1f78ff4e13f753eaacebef3bed2b8c680",
+      "e_passenger_rou/3_modified_period_workday_passenger_VC_0805.rou.xml": "ed15a19b482a2b8e31180ce42cce86f9daa496597de1e596dca9dc72146b859d",
+      "e_passenger_rou/3_modified_transfer_passenger_0805.rou.xml": "053498bc893e6d79da7efd5eaae96bdf747dcccf865eb5515983d9c8f05c50a0",
+      "online_control/control_sim_traci_period.sumocfg": "49b2b97e0e6ea41af100cfe5cc169f75f98eca5a7d6540a9b77e62c434c07023",
+      "online_control/initialize_obj/save_obj_bus.add.xml": "1d12e7e8bcbe552a98757da85ba05a2e7f3232649d017f2e625c25918476a1dd",
+      "online_control/initialize_obj/save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+      "online_control/initialize_obj/save_obj_line.add.xml": "3436791192adf67e927873637a61718471dabe1afc03b1b679db4ba0327560aa",
+      "online_control/initialize_obj/save_obj_passenger.add.xml": "405b6e0d8dd00fe5b03aecd4d67d58076bf33d0c68bc05b1a807ff4aa76fd3ef",
+      "online_control/initialize_obj/save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+      "online_control/initialize_obj/save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8",
+      "online_control/intersection_delay/a_sorted_busline_edge.xml": "7d26e30d1a1b81a4a94363dfd6788566ba746a4deb8fef5d73fbca8e051d2332"
+    },
+    "route_a_resolved_sources": {
+      "b_network/3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+      "b_network/5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+      "c_social_vehicle_rou/5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+      "c_social_vehicle_rou/5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+      "d_bus_rou/2_bus_timetable.rou.xml": "d3a95542ec58c6347e42b59f0e7839b1f78ff4e13f753eaacebef3bed2b8c680",
+      "e_passenger_rou/3_modified_period_workday_passenger_VC_0805.rou.xml": "ed15a19b482a2b8e31180ce42cce86f9daa496597de1e596dca9dc72146b859d",
+      "e_passenger_rou/3_modified_transfer_passenger_0805.rou.xml": "053498bc893e6d79da7efd5eaae96bdf747dcccf865eb5515983d9c8f05c50a0",
+      "online_control/control_sim_traci_period.sumocfg": "49b2b97e0e6ea41af100cfe5cc169f75f98eca5a7d6540a9b77e62c434c07023",
+      "online_control/initialize_obj/save_obj_bus.add.xml": "1d12e7e8bcbe552a98757da85ba05a2e7f3232649d017f2e625c25918476a1dd",
+      "online_control/initialize_obj/save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+      "online_control/initialize_obj/save_obj_line.add.xml": "3436791192adf67e927873637a61718471dabe1afc03b1b679db4ba0327560aa",
+      "online_control/initialize_obj/save_obj_passenger.add.xml": "405b6e0d8dd00fe5b03aecd4d67d58076bf33d0c68bc05b1a807ff4aa76fd3ef",
+      "online_control/initialize_obj/save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+      "online_control/initialize_obj/save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8",
+      "online_control/intersection_delay/a_sorted_busline_edge.xml": "7d26e30d1a1b81a4a94363dfd6788566ba746a4deb8fef5d73fbca8e051d2332"
+    },
+    "tdag059": {
+      "b_network/3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+      "b_network/5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+      "c_social_vehicle_rou/5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+      "c_social_vehicle_rou/5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+      "d_bus_rou/2_bus_timetable.rou.xml": "d3a95542ec58c6347e42b59f0e7839b1f78ff4e13f753eaacebef3bed2b8c680",
+      "e_passenger_rou/3_modified_period_workday_passenger_VC_0805.rou.xml": "ed15a19b482a2b8e31180ce42cce86f9daa496597de1e596dca9dc72146b859d",
+      "e_passenger_rou/3_modified_transfer_passenger_0805.rou.xml": "053498bc893e6d79da7efd5eaae96bdf747dcccf865eb5515983d9c8f05c50a0",
+      "online_control/control_sim_traci_period.sumocfg": "49b2b97e0e6ea41af100cfe5cc169f75f98eca5a7d6540a9b77e62c434c07023",
+      "online_control/initialize_obj/save_obj_bus.add.xml": "1d12e7e8bcbe552a98757da85ba05a2e7f3232649d017f2e625c25918476a1dd",
+      "online_control/initialize_obj/save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+      "online_control/initialize_obj/save_obj_line.add.xml": "3436791192adf67e927873637a61718471dabe1afc03b1b679db4ba0327560aa",
+      "online_control/initialize_obj/save_obj_passenger.add.xml": "405b6e0d8dd00fe5b03aecd4d67d58076bf33d0c68bc05b1a807ff4aa76fd3ef",
+      "online_control/initialize_obj/save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+      "online_control/initialize_obj/save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8",
+      "online_control/intersection_delay/a_sorted_busline_edge.xml": "7d26e30d1a1b81a4a94363dfd6788566ba746a4deb8fef5d73fbca8e051d2332"
+    }
+  },
+  "before": {
+    "Catetorical-Feature-SAC-in-bus-simulation": {
+      "branch": "main",
+      "expected": {
+        "branch": "main",
+        "head": "1f7643012319075154a28cfe30805974178a7b5d",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 11756142,
+        "unstaged_diff_sha256": "80974e4a972862f339d915cc61a86fae6c5660d8a0badb23b98d04d43bb9a780"
+      },
+      "head": "1f7643012319075154a28cfe30805974178a7b5d",
+      "matches_pre_phase3": true,
+      "scoped_matches_pre_phase3": true,
+      "staged_diff_bytes": 0,
+      "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unstaged_diff_bytes": 11756142,
+      "unstaged_diff_sha256": "80974e4a972862f339d915cc61a86fae6c5660d8a0badb23b98d04d43bb9a780"
+    },
+    "SUMO_ruiguang_parent": {
+      "branch": "berth",
+      "expected": {
+        "branch": "berth",
+        "head": "b75e9e55f8fefddbb05891cecec51a7cdc7ccf12",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 0,
+        "unstaged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "gitlink_diff": "diff --git a/H2Oplus b/H2Oplus\nindex e5f1f4f..c9acb2c 160000\n--- a/H2Oplus\n+++ b/H2Oplus\n@@ -1 +1 @@\n-Subproject commit e5f1f4fb2e1a8875e8fa5066ec004fe8740b2ddc\n+Subproject commit c9acb2cf7ba39f2520ec196eec2564b86f904bab\n",
+      "head": "b75e9e55f8fefddbb05891cecec51a7cdc7ccf12",
+      "initial_parent_sha256": "c08697a33e8ff3c6b2df8757d893ca6d5e962db3d699cf4736143d6e73924969",
+      "matches_initial_parent": true,
+      "matches_pre_phase3": false,
+      "pathspec": "SUMO_ruiguang/",
+      "scoped": {
+        "branch": "berth",
+        "head": "b75e9e55f8fefddbb05891cecec51a7cdc7ccf12",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 0,
+        "unstaged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scoped_matches_pre_phase3": true,
+      "staged_diff_bytes": 0,
+      "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sumo_files": {
+        "file_count": 165,
+        "initial_tree_sha256": "2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685",
+        "matches_initial": true,
+        "tree_sha256": "2a0f05f9f61124186905c7f582082b9ff9cfa20cb4fe059b537381592fd28685"
+      },
+      "unstaged_diff_bytes": 221,
+      "unstaged_diff_sha256": "c08697a33e8ff3c6b2df8757d893ca6d5e962db3d699cf4736143d6e73924969"
+    },
+    "offline-sumo": {
+      "branch": "master",
+      "expected": {
+        "branch": "master",
+        "head": "23c25083126208e8e43097342d6147e807048b44",
+        "staged_diff_bytes": 0,
+        "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "unstaged_diff_bytes": 21695419,
+        "unstaged_diff_sha256": "978988835809d50b4152bd594887dd6bae26a52838c98c7887500efea62cb432"
+      },
+      "head": "23c25083126208e8e43097342d6147e807048b44",
+      "matches_pre_phase3": true,
+      "scoped_matches_pre_phase3": true,
+      "staged_diff_bytes": 0,
+      "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unstaged_diff_bytes": 21695419,
+      "unstaged_diff_sha256": "978988835809d50b4152bd594887dd6bae26a52838c98c7887500efea62cb432"
+    }
+  },
+  "contracts": {
+    "H2Oplus": {
+      "reward": "negative integral of 2*waiting + onboard between consecutive network tokens",
+      "sensor_incompatibility": "Archive uses the realized OD rate per hour, 24,000 s horizon normalization, and the 16-slot v7 contract. Route A requires a frozen causal prior and physical headways.",
+      "sources": [
+        "e5f1f4fb:bus_h2o/sumo_env/rl_bridge.py:483,1193-1230",
+        "SUMO_ruiguang/online_control/sim_obj/stop.py:43-59",
+        "bus_h2o/mdp_contract_v7.py:34-126",
+        "SimpleSAC/evaluate_transit_v19_completion_safety_reserve.py:55-132",
+        "SimpleSAC/evaluate_transit_v20_formal_confirmation.py"
+      ]
+    },
+    "Route_A": {
+      "features": "Headway inputs include the observed gaps, targets and presence flags. A2 adds causal rate and load. MPC shares line, trip, stop, clock, launch, headway, h_H, overlay, budget, handover slack and downstream prior. L0 imputes corridor inputs. L uses load, speed, queues, recent eligible arrivals and competing service ETAs.",
+      "service": "observed serial exchange, four-second minimum, protect final exchange to t+3",
+      "sources": [
+        "bus_h2o/route_a/baseline_contract.py",
+        "bus_h2o/route_a/service_v2.py",
+        "bus_h2o/route_a/continuation.py",
+        "bus_h2o/route_a_control_screen/features.py",
+        "bus_h2o/phase3_changsha_bridge/live_mpc.py"
+      ],
+      "timing": "one command at service readiness, cap charged on whole-second ticks if enabled",
+      "welfare": "sum_i(2*W_i + V_i)/N_registered within fixed entry cohort, including unfinished"
+    },
+    "tdag005": {
+      "action": "0..60 s extra dwell after 4+max(alight,2*board), next state on same bus",
+      "observations": "bus, last station, floor(t/3600), direction, Hf, Hb, 1.5*queue_next + segment_length/speed_limit, 21 directional speeds",
+      "reward": "d_i=abs(H_i-360), w=d_f/(d_f+d_b+1e-6), -w*d_f-(1-w)*d_b-0.5*abs(H_f-H_b)-20*I(max(d_f,d_b)>180). One neighbor uses -d_i before the same outlier test. Cases with neither neighbor are skipped.",
+      "sources": [
+        "env/bus.py:105-136,220-292",
+        "env/sim.py:30-66,86-104,156-238",
+        "sac_v2_bus.py:229-254,540-581"
+      ]
+    },
+    "tdag059": {
+      "action": "clip(30*raw+30,0,60) seconds after predicted exchange, speed factor 1",
+      "adaptive_rule": {
+        "implemented": "clip(0.75*max(0,e_f)-0.35*max(0,e_b))",
+        "notation": "e_i=T_i-H_i, clip to [0,60] seconds",
+        "printed": "clip(0.75*e_f-0.35*e_b)"
+      },
+      "dwell": "4+max(1.5*alight,2.5*board)",
+      "metric": "Mean of recorded wait + max(0,alight-board) per valid travel_data_l leg, including completed transfer legs, excluding unresolved legs.",
+      "return": "sum of next different-station rewards matched to pending same-bus decisions",
+      "reward": "d_i=abs(H_i-T_i), w=d_f/(d_f+d_b+1e-6), R=T_f/max(T_b,1e-6), P_i=20*tanh((d_i-0.5*T_i)/30) if present and T_i>0 else 0. -w*d_f-(1-w)*d_b-abs(H_f-R*H_b)/(1+R)-max(0,P_f+P_b). One neighbor gives -d_i-max(0,P_i), neither gives -50.",
+      "sources": [
+        "env/envs/sumo_gym_env.py:190-252",
+        "env/sumo_env/rl_bridge.py:81,254-309,522-567,600-634,746-906",
+        "_standalone_f543609/SUMO_ruiguang/online_control/sim_obj/passenger.py:43-87",
+        "eval_revision_metrics.py:36-44,70-80,146-205,298-429",
+        "agents/bus_spec.py",
+        "scripts/analyze_revision_results.py:183-192,463-489"
+      ]
+    }
+  },
+  "count_identical_inputs": 15,
+  "paths": {
+    "SUMO_ruiguang": "/home/erzhu419/mine_code/sumo-rl/SUMO_ruiguang",
+    "offline_sumo": "/home/erzhu419/mine_code/offline-sumo",
+    "tdag005": "/home/erzhu419/mine_code/Catetorical-Feature-SAC-in-bus-simulation",
+    "tdag059": "/home/erzhu419/mine_code/sumo-rl/_standalone_f543609/SUMO_ruiguang"
+  },
+  "pre_phase3_reference_sha256": "76d43577ebe8becc97f7a3c4440549f7eba583270659871dff492fd0f72027d0",
+  "route_a_paired_scenarios": [
+    {
+      "background_count": 0,
+      "block": 9101,
+      "continuation": false,
+      "core_count": 11340,
+      "demand": 0.75,
+      "demand_seed": 9201,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "68d1384f2cb7b29ddbd56f9e8f9d623aea2b971f64e03dcad5189a8a3d9c9d69",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "b2c4ba57eda9f3863b3043570d2393f65980f2f286d992d4fd43c11abe8070bf",
+        "passengers_transfer.rou.xml": "6254d73ba08046f0e92b720b8f3b2ee5187112ab2fe9c02cc996bce6815546b8",
+        "save_obj_bus.add.xml": "d2addd2153ae1513f6290345d1f727fc50773b0ee0120084c13e3d0a5391d914",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "e8c54b4d5f6f265d3445a5448d638aee3ba81ef737415648bfd1e14eaa3af962",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 389
+    },
+    {
+      "background_count": 6826,
+      "block": 9101,
+      "continuation": true,
+      "core_count": 11340,
+      "demand": 0.75,
+      "demand_seed": 9201,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "8d48cd3b1c4310b27a23b66b527dbdb22d4e0e12cd144926bd9d756a68ecbf18",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "9cc7a080d2ae8d8c9873635b0b19fd1030d8192b13a8f39fd43d79937693a5ff",
+        "passengers_transfer.rou.xml": "a18b1f8ed3f92135bb73893c81e9a3083787d64d8d8c8a5f1ccbc1db7d05f9ee",
+        "save_obj_bus.add.xml": "2381c939c223dc8ac68eb2a3c72a524b4298a8066fc6b21a25ecc7f5ecf13a1a",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "a098cae225760d2be1aa0a8bd06ff94b7a191313a95bb0da8c6fc696f7ed2287",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 533
+    },
+    {
+      "background_count": 0,
+      "block": 9101,
+      "continuation": false,
+      "core_count": 15079,
+      "demand": 1.0,
+      "demand_seed": 9201,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "68d1384f2cb7b29ddbd56f9e8f9d623aea2b971f64e03dcad5189a8a3d9c9d69",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "639204230e74c258798391339a0bb85eada04b9352c26e1424f8e9a6299a4fdc",
+        "passengers_transfer.rou.xml": "3d8d252eb70a12f899fcb8e9584433c142541e20f5bba25e694f33f9ce5f6677",
+        "save_obj_bus.add.xml": "d2addd2153ae1513f6290345d1f727fc50773b0ee0120084c13e3d0a5391d914",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "3fb66bea27890ec4574d6e9d07ca5058af9781246205ba0724bc329fbf617389",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 389
+    },
+    {
+      "background_count": 9066,
+      "block": 9101,
+      "continuation": true,
+      "core_count": 15079,
+      "demand": 1.0,
+      "demand_seed": 9201,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "8d48cd3b1c4310b27a23b66b527dbdb22d4e0e12cd144926bd9d756a68ecbf18",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "406c4e08d69aac4f76711989c784fc62a82dfba3ac56eb7ef86de17522e5b79b",
+        "passengers_transfer.rou.xml": "d2178d2688e3e266e2e6ee97840a2b7a6001a66d6b909b774444f7217df72b94",
+        "save_obj_bus.add.xml": "2381c939c223dc8ac68eb2a3c72a524b4298a8066fc6b21a25ecc7f5ecf13a1a",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "3e35acdf37cfe0842a7ae4fa0cc55e6595ea2844a14981176dbf6a3c7481edb0",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 533
+    },
+    {
+      "background_count": 0,
+      "block": 9101,
+      "continuation": false,
+      "core_count": 18741,
+      "demand": 1.25,
+      "demand_seed": 9201,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "68d1384f2cb7b29ddbd56f9e8f9d623aea2b971f64e03dcad5189a8a3d9c9d69",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "088725b50598a04cdffb0520b11b28e0cd196abf4f18054f0d917eae061f2993",
+        "passengers_transfer.rou.xml": "7195787d8c8451012f28fcf354514e040816347c47a6df9aebd8000a1b460483",
+        "save_obj_bus.add.xml": "d2addd2153ae1513f6290345d1f727fc50773b0ee0120084c13e3d0a5391d914",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "4bcf1fe309dfc192f7f81137c9ae15b870888251cd2124c62dd524ccffa14b9f",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 389
+    },
+    {
+      "background_count": 11346,
+      "block": 9101,
+      "continuation": true,
+      "core_count": 18741,
+      "demand": 1.25,
+      "demand_seed": 9201,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "8d48cd3b1c4310b27a23b66b527dbdb22d4e0e12cd144926bd9d756a68ecbf18",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "511ab1c8a92ffed9859d3df9051ecb2317b864916300ac26b7aedfefbc122bbf",
+        "passengers_transfer.rou.xml": "f9f12625c80ddae08391f8f4febadeacf01d511c49e95556131175d376fdf919",
+        "save_obj_bus.add.xml": "2381c939c223dc8ac68eb2a3c72a524b4298a8066fc6b21a25ecc7f5ecf13a1a",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "e5ba66900481ec11a46c8c3aca0345bee5629134ede7c160e774c1d0f0b3a4cc",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 533
+    },
+    {
+      "background_count": 0,
+      "block": 9102,
+      "continuation": false,
+      "core_count": 11310,
+      "demand": 0.75,
+      "demand_seed": 9202,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "68d1384f2cb7b29ddbd56f9e8f9d623aea2b971f64e03dcad5189a8a3d9c9d69",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "b266a585926fbf22a08b7bcd1759dd9a3f0944e5d2ec6b3c3e5f9e728801f25d",
+        "passengers_transfer.rou.xml": "7c1f4fe60a8b81f5410617a8e1b609a40b61298c96d0abcfca7721b461e32275",
+        "save_obj_bus.add.xml": "d2addd2153ae1513f6290345d1f727fc50773b0ee0120084c13e3d0a5391d914",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "1c3545b12ecefcb83e4a234ad1a60b4355b5a39a4a7464def293241c0fd2832e",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 389
+    },
+    {
+      "background_count": 6798,
+      "block": 9102,
+      "continuation": true,
+      "core_count": 11310,
+      "demand": 0.75,
+      "demand_seed": 9202,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "8d48cd3b1c4310b27a23b66b527dbdb22d4e0e12cd144926bd9d756a68ecbf18",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "46e3fcd3370cf7dc3a91539dafff644689664b0acc9ae93e1ce55fe699a17085",
+        "passengers_transfer.rou.xml": "888223dc7498b3fcac1ddab5d9d0f0a3e4702614d92c6cfe6d2d8b0939a46363",
+        "save_obj_bus.add.xml": "2381c939c223dc8ac68eb2a3c72a524b4298a8066fc6b21a25ecc7f5ecf13a1a",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "2d6bc6aff2cda84a87e8dc09e110f7fa63e3540b1692faa8b410ecc32c1abba0",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 533
+    },
+    {
+      "background_count": 0,
+      "block": 9102,
+      "continuation": false,
+      "core_count": 15079,
+      "demand": 1.0,
+      "demand_seed": 9202,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "68d1384f2cb7b29ddbd56f9e8f9d623aea2b971f64e03dcad5189a8a3d9c9d69",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "6596842454bb9d731612cdf7a3f792420fa90731a4f93fdec5e0a2399ef49c91",
+        "passengers_transfer.rou.xml": "c088c4bcec5fb81c35a1086daa8e9ea1b82f136442c5428bf5e6b8d584c7ece0",
+        "save_obj_bus.add.xml": "d2addd2153ae1513f6290345d1f727fc50773b0ee0120084c13e3d0a5391d914",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "fe259f6babf2d354d1aacd9c149d29ced023f8b39b187339d5461d1b1d65952b",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 389
+    },
+    {
+      "background_count": 9092,
+      "block": 9102,
+      "continuation": true,
+      "core_count": 15079,
+      "demand": 1.0,
+      "demand_seed": 9202,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "8d48cd3b1c4310b27a23b66b527dbdb22d4e0e12cd144926bd9d756a68ecbf18",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "de78b699c4f8e6fa09ecc61545597f765d595a4677e9ae76135dc06e2d3edf67",
+        "passengers_transfer.rou.xml": "e0ebb0946d6edcd9206f0e31fdbbb07af4e9e5020148e62bb3d89ab85e4b4132",
+        "save_obj_bus.add.xml": "2381c939c223dc8ac68eb2a3c72a524b4298a8066fc6b21a25ecc7f5ecf13a1a",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "ee544d11397ba8a1886c5998d1ad4116031654b9889a255b7e4741f223ca3bd2",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 533
+    },
+    {
+      "background_count": 0,
+      "block": 9102,
+      "continuation": false,
+      "core_count": 18796,
+      "demand": 1.25,
+      "demand_seed": 9202,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "68d1384f2cb7b29ddbd56f9e8f9d623aea2b971f64e03dcad5189a8a3d9c9d69",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "e5dee70dfb5445b77c2fa6cc7b727f942bc8b05939ff62d84b537b7d583bcb60",
+        "passengers_transfer.rou.xml": "e35f61802367bbc4a8550649ac7739f8e97ed186b9a357129d91690c91a62074",
+        "save_obj_bus.add.xml": "d2addd2153ae1513f6290345d1f727fc50773b0ee0120084c13e3d0a5391d914",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "ab6ae3046fdbb97902181a431a5da7ba3ca3a1a561a209c017371b7b3b8f1283",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 389
+    },
+    {
+      "background_count": 11292,
+      "block": 9102,
+      "continuation": true,
+      "core_count": 18796,
+      "demand": 1.25,
+      "demand_seed": 9202,
+      "sha256": {
+        "2_bus_timetable.rou.xml": "8d48cd3b1c4310b27a23b66b527dbdb22d4e0e12cd144926bd9d756a68ecbf18",
+        "3_bus_station.add.xml": "5dc252e76de744add0b6e4d561536546da91a4de83829b5e668360cded29c909",
+        "5_design_social_vehicle.rou.xml": "a9a03ad19c3fb33f4834c908054de314760c5eddf099ec25f4a34f6aa029b8d3",
+        "5_design_social_vehicle_add_addline_lesscar.rou.xml": "71ee6c18edfcc661f6a7f6d2753b041345c79ce8640025a8f9109e7f2bb62101",
+        "5g_changsha_bus_network_with_signal_d.net.xml": "498b59d067d94b44ff5f204e1fd3df1860d29ad74dfe5586cc71713a7b1cdd9b",
+        "passengers_direct.rou.xml": "e4e3379d139895896dfd6c4fcec9dd5b81666277ebb8633948233e36642a41b6",
+        "passengers_transfer.rou.xml": "bb92e526d86e86195c5f78c16c5716696fb04c0ace7a380e7dc5db9de7f7b062",
+        "save_obj_bus.add.xml": "2381c939c223dc8ac68eb2a3c72a524b4298a8066fc6b21a25ecc7f5ecf13a1a",
+        "save_obj_lane.add.xml": "6d083e597fc8b19cfde874488a4c0921abee738ea3ea1ba1f154611f7f9ccc03",
+        "save_obj_line.add.xml": "17258aca254e790f62ec66a42a1d173e71dade49932066a7d2bb1601d354b410",
+        "save_obj_passenger.add.xml": "a11652030cf9c953bd7df45f1402f7360502be4bb209a942feca2858d0c0bfc8",
+        "save_obj_signal.add.xml": "4ee961a5d9263b9fc2c8e5ced272f7bb06c80636ffe15bf2b7fae0fa013a4240",
+        "save_obj_stop.add.xml": "afd2d4099971465258e5acc86943ae34ef9191638b72665516b4888687c392b8"
+      },
+      "trip_count": 533
+    }
+  ],
+  "tdag005": {
+    "implementation": {
+      "SUMO_assets": [],
+      "config": {
+        "passenger_state_update_freq": 20,
+        "route_state_update_freq": 300,
+        "time_step": 1
+      },
+      "model_files": [
+        "model/sac_v2_bus/alpha_values_episode.npy",
+        "model/sac_v2_bus/log_probs_episode.npy",
+        "model/sac_v2_bus/q_values.npy",
+        "model/sac_v2_bus/reg_norms1_episode.npy",
+        "model/sac_v2_bus/reg_norms2_episode.npy",
+        "model/sac_v2_bus/rewards.npy"
+      ],
+      "raw_fields": 28,
+      "reward_array_sha256": "a11b5cb0d0e099582743d41ab95172567a5ad60e8fd4fc1917fc4c44fc9b572c",
+      "sources": {
+        "env/bus.py": "cc243a65a95d556383d34121542320886233f402b696566df31ae8f6a3e28184",
+        "env/sim.py": "5eec3184d21818204aeda5f2c97c0bf2cc21df91d94d6c0715d18a6da742a5e8",
+        "env/station.py": "7437d8e149d7df4bac41af6da6a43c1ca58ceebfd63a2d3d5ec1b2d14685eeff",
+        "sac_v2_bus.py": "3e1273a2ed001a5427ddbb976a078a7454ebffa015c7c8e747491942c46ebc6e"
+      },
+      "unattributed_rewards": [
+        -1148090.6558434442
+      ],
+      "workbooks": {
+        "passenger_OD.xlsx": {
+          "rows": 280,
+          "sha256": "a3f19134c14e0930cf8ed0da500b1d7ebfacc2b88676df56049817a10badc59b"
+        },
+        "route_news.xlsx": {
+          "rows": 42,
+          "sha256": "64b834622655060e749c8990634ef7822020999ede0eed24d1c578d5c27b922b"
+        },
+        "stop_news.xlsx": {
+          "rows": 22,
+          "sha256": "fd5e83e64a1320294e0f7221e40a97fb873a403564eac50a7b77c9ea15afc9d6"
+        },
+        "time_table.xlsx": {
+          "last_launch_seconds": 46980,
+          "rows": 262,
+          "sha256": "f70185306a48ba52b264026706980cd5b7e66b9096c43b57718081e9a54fd1f8"
+        }
+      }
+    },
+    "published": {
+      "abstract_approximate_episode_returns": [
+        -430000,
+        -530000
+      ],
+      "features": [
+        "bus",
+        "station",
+        "time period",
+        "direction",
+        "forward headway",
+        "backward headway",
+        "segment velocity"
+      ],
+      "source": "https://academic.oup.com/tse/article/8/2/tdag005/8530551"
+    }
+  },
+  "tdag059": {
+    "datasets_hold_v3": {
+      "actions": [
+        3374285,
+        1
+      ],
+      "model": {
+        "action_dim": 1,
+        "action_semantics": "raw_tanh_holding_only",
+        "cat_cardinalities": {
+          "bus_id": 389,
+          "direction": 2,
+          "line_id": 12,
+          "station_id": 47,
+          "time_period": 7
+        },
+        "cat_cols": [
+          "line_id",
+          "bus_id",
+          "station_id",
+          "time_period",
+          "direction"
+        ],
+        "dataset_schema_version": "offline-sumo-hold-v3",
+        "hidden_size": 48,
+        "model_spec_version": "bus-holding-v3-hold-only",
+        "obs_dim": 16,
+        "raw_obs_dim": 15
+      },
+      "observation_time_max": 22970.0,
+      "observations": [
+        3374285,
+        16
+      ],
+      "observations_after_18000": 307372,
+      "policies": {
+        "heuristic_best": 675210,
+        "heuristic_weak": 675351,
+        "random": 676089,
+        "sac": 674665,
+        "zero": 672970
+      },
+      "sha256": "f0d9613798b82f868f56c68981fe201a2ce6d9e6d2308ae01ee0c6db88566c49",
+      "terminal_flags": 0,
+      "timeout_flags": 0
+    },
+    "inventory": {
+      "BC": {
+        "script": "train_bc.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "23b8a53cb6ed9ffecbfcb6954e2ba14e4d44046c3fd1572e7419ee23b54d7b05"
+      },
+      "CQL": {
+        "script": "train_cql.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "073c36294d1f11d5f02993bf394e356055f52a5d1e41ee5e7f02e02de79e1d56"
+      },
+      "OnlineSAC": {
+        "script": "train_online_only.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "967c3176d35054a7315b5af76cf1265afa4f146a502587a6c24d706e18cb1a55"
+      },
+      "RE-SAC": {
+        "script": "train_resac_offline.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "acc09505ed858a35fb351480279fdf8e5928773ffc6344946a68ff0deec01687"
+      },
+      "RLPD-0.25": {
+        "script": "train_rlpd.py",
+        "seeds": [
+          42,
+          123,
+          456
+        ],
+        "sha256": "be8fbff453893acf543bad420c101c4bcd1bac5ffc45029e86afac410bccb814"
+      },
+      "RLPD-0.50": {
+        "script": "train_rlpd.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "be8fbff453893acf543bad420c101c4bcd1bac5ffc45029e86afac410bccb814"
+      },
+      "RLPD-0.75": {
+        "script": "train_rlpd.py",
+        "seeds": [
+          42,
+          123,
+          456
+        ],
+        "sha256": "be8fbff453893acf543bad420c101c4bcd1bac5ffc45029e86afac410bccb814"
+      },
+      "RLPD-E10": {
+        "script": "train_rlpd.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "be8fbff453893acf543bad420c101c4bcd1bac5ffc45029e86afac410bccb814"
+      },
+      "RLPD-E10-UTD4": {
+        "script": "train_rlpd.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "be8fbff453893acf543bad420c101c4bcd1bac5ffc45029e86afac410bccb814"
+      },
+      "WSRL": {
+        "script": "scripts/train_wsrl_pipeline.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "c7d2ed41187e4ba7e73305fcb5fecdfe2872801e76bb82c443fff05bf15e589a"
+      },
+      "WSRL-E10": {
+        "script": "scripts/train_wsrl_pipeline.py",
+        "seeds": [
+          42,
+          123,
+          456,
+          789,
+          1024
+        ],
+        "sha256": "c7d2ed41187e4ba7e73305fcb5fecdfe2872801e76bb82c443fff05bf15e589a"
+      }
+    },
+    "policy_input": [
+      "line",
+      "bus",
+      "within-line stop ordinal",
+      "hour index",
+      "direction",
+      "forward headway",
+      "backward headway",
+      "waiting",
+      "line headway",
+      "base dwell",
+      "sim time",
+      "dynamic forward target minus headway if present else 0",
+      "co-line forward headway",
+      "co-line backward headway",
+      "segment mean speed",
+      "previous raw action for same bus else 0"
+    ],
+    "published": {
+      "WSRL_selected_completed_leg_s": 1266,
+      "schedule_completed_leg_s": 1167,
+      "selected_final_returns": {
+        "BC": [
+          -1209223,
+          -1449793
+        ],
+        "CQL": [
+          -1017335,
+          -1137603
+        ],
+        "OnlineSAC": [
+          -789432,
+          -796868
+        ],
+        "RE-SAC": [
+          -727432,
+          -735626
+        ],
+        "RLPD-0.50": [
+          -729183,
+          -740084
+        ],
+        "RLPD-E10": [
+          -722980,
+          -732784
+        ],
+        "WSRL": [
+          -710544,
+          -730584
+        ],
+        "WSRL-E10": [
+          -772436,
+          -778954
+        ]
+      },
+      "source": "https://academic.oup.com/tse/advance-article-pdf/doi/10.1093/tse/tdag059/71188784/tdag059.pdf#page=5"
+    },
+    "reproduction": {
+      "checkpoint_label_audit": {
+        "fragments": [
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "int",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028,
+              2029,
+              2030
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              2031
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "RLPD-0.25",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "RLPD-0.25",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "RLPD-0.25",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "RLPD-0.25",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "RLPD-0.50",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "RLPD-0.50",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "RLPD-0.50",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028,
+              2029
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "RLPD-0.50",
+            "sumo_seeds": [
+              2030,
+              2031
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "250",
+            "inferred_type": "int",
+            "method": "RLPD-0.75",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "250",
+            "inferred_type": "str",
+            "method": "RLPD-0.75",
+            "sumo_seeds": [
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "50",
+            "inferred_type": "int",
+            "method": "RLPD-0.75",
+            "sumo_seeds": [
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "50",
+            "inferred_type": "str",
+            "method": "RLPD-0.75",
+            "sumo_seeds": [
+              42
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "int",
+            "method": "RLPD-E10",
+            "sumo_seeds": [
+              42,
+              123,
+              456
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "RLPD-E10",
+            "sumo_seeds": [
+              789,
+              1024,
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "int",
+            "method": "RLPD-E10-UTD4",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028,
+              2029,
+              2030
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "RLPD-E10-UTD4",
+            "sumo_seeds": [
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "int",
+            "method": "WSRL",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028,
+              2029,
+              2030
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "WSRL",
+            "sumo_seeds": [
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "WSRL",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 789
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "WSRL",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 789
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "str",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              2027,
+              2028,
+              2029,
+              2030,
+              2031
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "250",
+            "inferred_type": "int",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024,
+              2027,
+              2028,
+              2029
+            ],
+            "training_seed": 1024
+          },
+          {
+            "checkpoint": "250",
+            "inferred_type": "str",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              2030,
+              2031
+            ],
+            "training_seed": 1024
+          }
+        ],
+        "normalized_groups": 297,
+        "selected_fragments": [
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "OnlineSAC",
+            "sumo_seeds": [
+              2031
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "RLPD-0.25",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 123
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "int",
+            "method": "RLPD-E10",
+            "sumo_seeds": [
+              42,
+              123,
+              456
+            ],
+            "training_seed": 456
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "RLPD-E10-UTD4",
+            "sumo_seeds": [
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "300",
+            "inferred_type": "str",
+            "method": "WSRL",
+            "sumo_seeds": [
+              2031
+            ],
+            "training_seed": 42
+          },
+          {
+            "checkpoint": "200",
+            "inferred_type": "int",
+            "method": "WSRL-E10",
+            "sumo_seeds": [
+              42,
+              123,
+              456,
+              789,
+              1024
+            ],
+            "training_seed": 123
+          }
+        ],
+        "shard_sha256": {
+          "eval/learned_eval_0c49898ea339_shard_0_59/metrics.csv": "68a396183156090b16ab54e9dcf16419417ba355fb39c9dbbbe849f324735572",
+          "eval/learned_eval_0c49898ea339_shard_118_176/metrics.csv": "80914a01c7ad568f4f7f4e434b01d2eb2b2fc9c8bbf07367ec96f10ae70ff94f",
+          "eval/learned_eval_0c49898ea339_shard_176_234/metrics.csv": "d9ff76c7b469da8e8fe993dbf553307b2b0e6347eb0d4ec64ebfe4c533fded3a",
+          "eval/learned_eval_0c49898ea339_shard_234_292/metrics.csv": "68f18ff21d7093036a22f094f69448cbeb87f912ccadd6e11c17ea7f4c3a717e",
+          "eval/learned_eval_0c49898ea339_shard_292_350/metrics.csv": "59c5f27599d4bbf4e497b7b05d68f2ad6014835015b979f54263fc5f1671e9a5",
+          "eval/learned_eval_0c49898ea339_shard_59_118/metrics.csv": "d599c4ae14c6f2811bea4a294a90e504c3346aca3587a44fd4eafee282213c09",
+          "eval/learned_eval_172adde9cddd_shard_0_35/metrics.csv": "8da99dab25da884fb1e95accdf35de51980c7691a0dd7a5b5b878bcbc0374716",
+          "eval/learned_eval_172adde9cddd_shard_105_140/metrics.csv": "638b70a467cf303784af7833869e6f330c60acdcc8b53720e633203a04cf1b55",
+          "eval/learned_eval_172adde9cddd_shard_35_70/metrics.csv": "308882aeb0fa8ec0cd1d8df03bbfc20c36ca49700f3e299a0884f80dfc4a79be",
+          "eval/learned_eval_172adde9cddd_shard_70_105/metrics.csv": "d5951a94ee3c3508107eb8b1dde2509c451d7059b78bed9fae74c0196c5f616b",
+          "eval/learned_eval_17898a2deda7_shard_0_40/metrics.csv": "3a18bc0fa90d26e688de5609f6c355eb84c5e9523eaa57e54346689b4b3adb25",
+          "eval/learned_eval_17898a2deda7_shard_120_160/metrics.csv": "86a732b26b2c44601363b922dbef81327e1755e6ff4891ee744b20fb93dd07a9",
+          "eval/learned_eval_17898a2deda7_shard_160_200/metrics.csv": "857418f245b667c7fe6491bb49c01e882bb8610d5dc209b54af2fbd0f0bca89f",
+          "eval/learned_eval_17898a2deda7_shard_200_240/metrics.csv": "d27f7454c9047f65f7667d142dacaf31279602d69a15f9b706629c68ba423ba8",
+          "eval/learned_eval_17898a2deda7_shard_40_80/metrics.csv": "ab90cc57551532ab0d0056a4a94bde6523be778b5a6b6d26e1291eacba9d24d5",
+          "eval/learned_eval_17898a2deda7_shard_80_120/metrics.csv": "391814ffc1a2e437761a06c392d6dae1bafdd33eed9252cfb872f7c53c6c3532",
+          "eval/learned_eval_1bfe18e2296a_shard_0_35/metrics.csv": "081ea4b4ec6cf4e763370d4e9fb128b9c816e2531876bbfe5537d7525e15baa6",
+          "eval/learned_eval_1bfe18e2296a_shard_105_140/metrics.csv": "954cc020ecf10fab8a1cb5337dc31ef7272a039822403999dcded28739337c9b",
+          "eval/learned_eval_1bfe18e2296a_shard_140_175/metrics.csv": "247f4a801b47fb6fdc556494d148206f264508815e70daef2d94cb0456541c3d",
+          "eval/learned_eval_1bfe18e2296a_shard_175_210/metrics.csv": "7faaee48ea6f3b1701dd64383d4158a36eca4f0593ce44f3c8073195ab23b6f9",
+          "eval/learned_eval_1bfe18e2296a_shard_35_70/metrics.csv": "8a1adee0eabefc88d61e85586584ee498d0ffb48235efbe05fc3d1550e52b0f4",
+          "eval/learned_eval_1bfe18e2296a_shard_70_105/metrics.csv": "ea72699452ba500ae2a7730a62a9575ab5021b18a50a414ac4a490a0cd0f0960",
+          "eval/learned_eval_233a1874f3d5_shard_0_25/metrics.csv": "6659ec1b17fe25f929cf300197c165e94ce02f275456c53ee3a57970e6976c04",
+          "eval/learned_eval_233a1874f3d5_shard_25_53/metrics.csv": "9d4001f131846608b1f00912caa6b59051a7ec249dcbad4ca9a0b374282be9e1",
+          "eval/learned_eval_233a1874f3d5_shard_53_94/metrics.csv": "f2a9e512bde4e966a1d103e3cfbdbca341f43ff60b4b702521410eebe3d5a830",
+          "eval/learned_eval_309893fbc28e_shard_0_24/metrics.csv": "41b99793f538489be397c52249b7f2ba6c19e3ee2adeb97cb1ee80f609c6fd51",
+          "eval/learned_eval_309893fbc28e_shard_117_140/metrics.csv": "a013f9f230d3517ece1794ca465b39a655fe0e53b4902a2e58471218a2162f35",
+          "eval/learned_eval_309893fbc28e_shard_24_48/metrics.csv": "caacdeabdf4dfead70a0d6b3293e7b2549552bafcc50716aef660c48de985c9e",
+          "eval/learned_eval_309893fbc28e_shard_48_71/metrics.csv": "7b2b5a3607e9bac8f8f3e1fe6b45a8216c54ca2e18f00c63c2a8b435f445e298",
+          "eval/learned_eval_309893fbc28e_shard_71_94/metrics.csv": "f1474611f5022f2c2f1feafd03eb818cf3884bc341661b46319c05c83bb1f4b1",
+          "eval/learned_eval_309893fbc28e_shard_94_117/metrics.csv": "169759fe637421b8031317542a6d79e2eeb83e8e3dbb7e96000fb6b201a1b656",
+          "eval/learned_eval_3b781905033e_shard_0_38/metrics.csv": "bd301460abd35a0244dfa2e5da0008d7322dffb0b57575c65ba79bbdb244a335",
+          "eval/learned_eval_3b781905033e_shard_38_82/metrics.csv": "850f8b150809efd6cfcebbc2d72fdb0a5aa1df2ce26bc32aeae298b817814154",
+          "eval/learned_eval_6cb12e212b2e_shard_0_72/metrics.csv": "9af3c169adff7fb980add1eed21161006fbb9655a7df887b6e5424f4de874aae",
+          "eval/learned_eval_6cb12e212b2e_shard_0_86/metrics.csv": "b2e0b0ef15ee48f83cd81d60531c508d2c7a3e50faacc21aa20ef21e8cb6c6ea",
+          "eval/learned_eval_6cb12e212b2e_shard_144_216/metrics.csv": "4ffb23485631a92e0163375dfa3c293bb0947ffef3ac7785bf1d04c379d84299",
+          "eval/learned_eval_6cb12e212b2e_shard_172_257/metrics.csv": "e26073b16c67d2d40b9653f17c1b8b930adc8b4f6236159a2873dc73f4317241",
+          "eval/learned_eval_6cb12e212b2e_shard_216_288/metrics.csv": "88341d0b95017ede0be547543d216dc6e065fcaf86980a4ce9e1fe71d69957ca",
+          "eval/learned_eval_6cb12e212b2e_shard_257_343/metrics.csv": "b73fc442ed3ee38afa684700bc28ce959df9cd3ce3d47e9895490ef5eceea147",
+          "eval/learned_eval_6cb12e212b2e_shard_288_359/metrics.csv": "ba515f3c72972c59027779df212aa32fe7355580b5ec264d21e1849e87a0108f",
+          "eval/learned_eval_6cb12e212b2e_shard_343_430/metrics.csv": "54e0815cf37ddfb8c0a5beb42eb1cc32e36868f55cef08ac993dbb802158860a",
+          "eval/learned_eval_6cb12e212b2e_shard_359_430/metrics.csv": "a2f06ebd8367094575b28bab8ae3f84dfd884075cf364cf03d1f2ad4f87bffc9",
+          "eval/learned_eval_6cb12e212b2e_shard_72_144/metrics.csv": "5927670fef5383d6c3be60fe92c68bc378ecd8e8315774bf4542e015f57a2665",
+          "eval/learned_eval_6cb12e212b2e_shard_86_172/metrics.csv": "c625bb2d062354a473d5f5953f27b564f4242bcc4673d209704d1989aed3b682",
+          "eval/learned_eval_6dc3a540310f_shard_0_59/metrics.csv": "5e2f0d80977e09f025472d614fbd0e1d6bf26ff8391c10b788b7b315c3ec89e9",
+          "eval/learned_eval_6dc3a540310f_shard_118_176/metrics.csv": "4d6c12df99c0cfbd230577f162ba08b25099717e77708de6dfeac8fcd33ede56",
+          "eval/learned_eval_6dc3a540310f_shard_176_234/metrics.csv": "619c582838c64df7b5003ab02d619d02b20a017e286ba7708f672fe157dcd11c",
+          "eval/learned_eval_6dc3a540310f_shard_234_292/metrics.csv": "651b655bdcf2427939fa3d6677cc03ef4a1ef54fdd4efd04e5a799b8b64c81ac",
+          "eval/learned_eval_6dc3a540310f_shard_292_350/metrics.csv": "f342c2add4f4631eaef8f24327db5befd339a3630c539258a3c576787cb9c933",
+          "eval/learned_eval_6dc3a540310f_shard_59_118/metrics.csv": "50d09a40b612d02fb68815ac1ca9eba9c0cab35109fa232e984a85550239f985",
+          "eval/learned_eval_d3d55050479c_shard_0_59/metrics.csv": "69cfe9878a63464cae6d219fb2688d77248cf1c8c859d550de9809cbb8d2b7b6",
+          "eval/learned_eval_d3d55050479c_shard_118_176/metrics.csv": "649affcec77e5759a70c0117bdd67c9cfc13364054b576bbce82dc68b264c1d8",
+          "eval/learned_eval_d3d55050479c_shard_176_234/metrics.csv": "c8802e978fb12edbc69db27890d5f7ccfc0a8c4a602b686b9fcdf1192233092e",
+          "eval/learned_eval_d3d55050479c_shard_234_292/metrics.csv": "7bce1ea39df9a4dd3e84fb09e7abaae41523520e3849f67eca07933887ffbf64",
+          "eval/learned_eval_d3d55050479c_shard_292_350/metrics.csv": "2f9ef16196f90ab16598050cb0eec84adcfeed63ca416c73166d69f6c9a42161",
+          "eval/learned_eval_d3d55050479c_shard_59_118/metrics.csv": "bc50dd2f15521efa7087c5d24301e9bb940ab68a287a8a93b2c41957ee15a552",
+          "eval/learned_eval_f69346019f4e_shard_0_69/metrics.csv": "0c450ed6372ab75441b57403b98c7a038897a4cf07a49d7824b348303d7b0139",
+          "eval/learned_eval_f69346019f4e_shard_138_206/metrics.csv": "588a8aa5fe81f542de94ee9e05387a5d4fdecfb218f068e87f0ac3124f2266ca",
+          "eval/learned_eval_f69346019f4e_shard_206_274/metrics.csv": "81ce12cdb84992d713e3674025611c59bf526fffa43ec61b265ae7ce8ee4864b",
+          "eval/learned_eval_f69346019f4e_shard_274_342/metrics.csv": "db84748451cd4c205e8e2fbc554b41d1f96fcb3ac464cad72c3275473a3250fa",
+          "eval/learned_eval_f69346019f4e_shard_342_410/metrics.csv": "97e6394c6a755ca60ed356972ec88f32fe311b9942635e0b17b5d82f3c92d855",
+          "eval/learned_eval_f69346019f4e_shard_69_138/metrics.csv": "c9dd8fd512b368b275558922f0655fd587fab19669805306a9e0a0efc4a5a387",
+          "eval/learned_eval_shard_0_35/metrics.csv": "d0642f35991240ce1c15c6eeec44860ea13128d11c6bcdf59c1d3974506ddc86",
+          "eval/learned_eval_shard_105_140/metrics.csv": "bd95989a67ffcfc75703048c2291be3a98256d7de7690d764a2a267cf8ff1986",
+          "eval/learned_eval_shard_140_175/metrics.csv": "3e292450cdbd7e0eabb49d2524d9393e7a0a8be7f0efee268cf7aec91e9f4d08",
+          "eval/learned_eval_shard_175_210/metrics.csv": "270ea7035ead4ffd611d21df81075b494f3d812b4ae8be0e3dba8ec7b8617437",
+          "eval/learned_eval_shard_35_70/metrics.csv": "eea50b9bfc6c72c9f0160f8ca8f84a39ba984592c4eec4676a8893b8f6834dc7",
+          "eval/learned_eval_shard_70_105/metrics.csv": "c24f2152fe57bc669a355b38808e32be3bbe4195e3e6b21a4ed2f985144dc05f"
+        },
+        "typed_groups": 313
+      },
+      "checkpoints": 297,
+      "main_methods_best": {
+        "BC": {
+          "completed_passenger_legs": {
+            "mean": 711.6,
+            "std": 9.386692708297218
+          },
+          "hold_mean_s": {
+            "mean": 6.137089563658555,
+            "std": 3.4106117860032144
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 918.893861545096,
+            "std": 29.5394504283083
+          },
+          "passenger_total_mean_s": {
+            "mean": 1227.741808665207,
+            "std": 27.419967736446583
+          },
+          "passenger_wait_mean_s": {
+            "mean": 308.84794712011075,
+            "std": 5.026210032660459
+          },
+          "return": {
+            "mean": -1209223.22439318,
+            "std": 204750.5062464835
+          }
+        },
+        "CQL": {
+          "completed_passenger_legs": {
+            "mean": 701.24,
+            "std": 7.448019871079807
+          },
+          "hold_mean_s": {
+            "mean": 12.121032848247443,
+            "std": 3.54164626473268
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 945.7168261319799,
+            "std": 19.36276192552856
+          },
+          "passenger_total_mean_s": {
+            "mean": 1253.3245785005804,
+            "std": 19.05326934159923
+          },
+          "passenger_wait_mean_s": {
+            "mean": 307.6077523686005,
+            "std": 5.508992239253038
+          },
+          "return": {
+            "mean": -1017335.3017819143,
+            "std": 28608.63556634304
+          }
+        },
+        "OnlineSAC": {
+          "completed_passenger_legs": {
+            "mean": 673.4200000000001,
+            "std": 27.736203777734243
+          },
+          "hold_mean_s": {
+            "mean": 24.40653924696876,
+            "std": 8.381233165872219
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 1061.6178277836623,
+            "std": 56.48321001559044
+          },
+          "passenger_total_mean_s": {
+            "mean": 1357.8728642491853,
+            "std": 57.003733308343755
+          },
+          "passenger_wait_mean_s": {
+            "mean": 296.25503646552306,
+            "std": 6.573350914024254
+          },
+          "return": {
+            "mean": -789432.4587305599,
+            "std": 31164.860924348544
+          }
+        },
+        "RE-SAC": {
+          "completed_passenger_legs": {
+            "mean": 699.26,
+            "std": 6.316090562998622
+          },
+          "hold_mean_s": {
+            "mean": 12.828523869835227,
+            "std": 1.4889243883366619
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 958.7018397778173,
+            "std": 15.923494616617564
+          },
+          "passenger_total_mean_s": {
+            "mean": 1260.4739689217706,
+            "std": 16.983857261312583
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.7721291439532,
+            "std": 1.9754002684307175
+          },
+          "return": {
+            "mean": -727431.857922932,
+            "std": 5256.4950258611025
+          }
+        },
+        "RLPD-0.25": {
+          "completed_passenger_legs": {
+            "mean": 699.3333333333334,
+            "std": 3.3946035605551117
+          },
+          "hold_mean_s": {
+            "mean": 13.0604274083721,
+            "std": 2.408580229344536
+          },
+          "n": 3,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 969.8845783018681,
+            "std": 17.687461270929347
+          },
+          "passenger_total_mean_s": {
+            "mean": 1263.4364615487714,
+            "std": 17.947707592683248
+          },
+          "passenger_wait_mean_s": {
+            "mean": 293.55188324690323,
+            "std": 1.5754428514095065
+          },
+          "return": {
+            "mean": -741321.6130848852,
+            "std": 1894.2394609476066
+          }
+        },
+        "RLPD-0.50": {
+          "completed_passenger_legs": {
+            "mean": 695.74,
+            "std": 6.6248018838301865
+          },
+          "hold_mean_s": {
+            "mean": 15.111702100171701,
+            "std": 2.5138404643118277
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 981.4798836542761,
+            "std": 23.05342495239144
+          },
+          "passenger_total_mean_s": {
+            "mean": 1282.7487442592958,
+            "std": 32.50251560781385
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.2688606050195,
+            "std": 9.884361384539138
+          },
+          "return": {
+            "mean": -729183.0325598646,
+            "std": 19676.271527355493
+          }
+        },
+        "RLPD-0.75": {
+          "completed_passenger_legs": {
+            "mean": 697.7666666666667,
+            "std": 2.7006172134038673
+          },
+          "hold_mean_s": {
+            "mean": 12.783034865248323,
+            "std": 2.567253873110263
+          },
+          "n": 3,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 963.2799824309219,
+            "std": 16.19893407051784
+          },
+          "passenger_total_mean_s": {
+            "mean": 1259.2083132246992,
+            "std": 17.636152125383312
+          },
+          "passenger_wait_mean_s": {
+            "mean": 295.9283307937774,
+            "std": 4.595589886644024
+          },
+          "return": {
+            "mean": -736652.8456119654,
+            "std": 30168.830945411417
+          }
+        },
+        "RLPD-E10": {
+          "completed_passenger_legs": {
+            "mean": 699.2333333333333,
+            "std": 6.042396507641281
+          },
+          "hold_mean_s": {
+            "mean": 12.800372316977768,
+            "std": 3.294862186504809
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 960.0595331719701,
+            "std": 21.189708050516664
+          },
+          "passenger_total_mean_s": {
+            "mean": 1258.8726922801022,
+            "std": 23.18677154594688
+          },
+          "passenger_wait_mean_s": {
+            "mean": 298.8131591081322,
+            "std": 2.4584451560763596
+          },
+          "return": {
+            "mean": -722979.5729040571,
+            "std": 10870.066314370242
+          }
+        },
+        "RLPD-E10-UTD4": {
+          "completed_passenger_legs": {
+            "mean": 696.62,
+            "std": 4.387710108929293
+          },
+          "hold_mean_s": {
+            "mean": 13.423584034375358,
+            "std": 1.2603655721725724
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 971.7833702873249,
+            "std": 21.62765957670504
+          },
+          "passenger_total_mean_s": {
+            "mean": 1273.4399256536592,
+            "std": 24.51020606001578
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.6565553663342,
+            "std": 4.670379483062667
+          },
+          "return": {
+            "mean": -692068.7968578588,
+            "std": 13940.973083814455
+          }
+        },
+        "WSRL": {
+          "completed_passenger_legs": {
+            "mean": 705.74,
+            "std": 16.18341743884771
+          },
+          "hold_mean_s": {
+            "mean": 13.673485004377572,
+            "std": 3.1620267891830047
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 965.1988034395291,
+            "std": 17.499351802910518
+          },
+          "passenger_total_mean_s": {
+            "mean": 1265.824268758321,
+            "std": 18.136613071369894
+          },
+          "passenger_wait_mean_s": {
+            "mean": 300.62546531879167,
+            "std": 3.841591210932246
+          },
+          "return": {
+            "mean": -710543.904248653,
+            "std": 17161.67355605744
+          }
+        },
+        "WSRL-E10": {
+          "completed_passenger_legs": {
+            "mean": 701.62,
+            "std": 2.7824449680092482
+          },
+          "hold_mean_s": {
+            "mean": 11.522497421848442,
+            "std": 1.5645192312372243
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 954.6403512011353,
+            "std": 15.907300077274202
+          },
+          "passenger_total_mean_s": {
+            "mean": 1260.9343395967364,
+            "std": 15.876650448193919
+          },
+          "passenger_wait_mean_s": {
+            "mean": 306.29398839560105,
+            "std": 1.7562716175794764
+          },
+          "return": {
+            "mean": -772436.1933601983,
+            "std": 19491.87591019314
+          }
+        }
+      },
+      "main_methods_final": {
+        "BC": {
+          "completed_passenger_legs": {
+            "mean": 721.28,
+            "std": 10.6678020229099
+          },
+          "hold_mean_s": {
+            "mean": 3.328758915020934,
+            "std": 4.0625186146138255
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 888.7931023798367,
+            "std": 32.273376039011914
+          },
+          "passenger_total_mean_s": {
+            "mean": 1198.5112134640253,
+            "std": 30.82719863733416
+          },
+          "passenger_wait_mean_s": {
+            "mean": 309.71811108418854,
+            "std": 3.1096603408866454
+          },
+          "return": {
+            "mean": -1449792.777269893,
+            "std": 241668.78020100133
+          }
+        },
+        "CQL": {
+          "completed_passenger_legs": {
+            "mean": 705.72,
+            "std": 6.446471903297205
+          },
+          "hold_mean_s": {
+            "mean": 9.566256956217375,
+            "std": 3.7829987442324358
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 918.585448276254,
+            "std": 25.001345230590715
+          },
+          "passenger_total_mean_s": {
+            "mean": 1225.887849137318,
+            "std": 23.034721968975887
+          },
+          "passenger_wait_mean_s": {
+            "mean": 307.302400861064,
+            "std": 2.493978979391312
+          },
+          "return": {
+            "mean": -1137602.605093475,
+            "std": 145333.7764508856
+          }
+        },
+        "OnlineSAC": {
+          "completed_passenger_legs": {
+            "mean": 676.56,
+            "std": 27.97513181380919
+          },
+          "hold_mean_s": {
+            "mean": 22.6982027960809,
+            "std": 9.383571894886341
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 1045.7134542531571,
+            "std": 60.20497125690893
+          },
+          "passenger_total_mean_s": {
+            "mean": 1342.3459713223358,
+            "std": 61.78805650402665
+          },
+          "passenger_wait_mean_s": {
+            "mean": 296.6325170691787,
+            "std": 2.3144216171732035
+          },
+          "return": {
+            "mean": -796868.2431424849,
+            "std": 34626.11675105426
+          }
+        },
+        "RE-SAC": {
+          "completed_passenger_legs": {
+            "mean": 697.4599999999999,
+            "std": 4.140410607657184
+          },
+          "hold_mean_s": {
+            "mean": 13.220608845336637,
+            "std": 0.9004906156285769
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 963.6625761147037,
+            "std": 6.820657650087059
+          },
+          "passenger_total_mean_s": {
+            "mean": 1264.287130064171,
+            "std": 6.880125489429351
+          },
+          "passenger_wait_mean_s": {
+            "mean": 300.6245539494673,
+            "std": 2.237022058728922
+          },
+          "return": {
+            "mean": -735625.513495912,
+            "std": 12414.213942705836
+          }
+        },
+        "RLPD-0.25": {
+          "completed_passenger_legs": {
+            "mean": 691.1666666666666,
+            "std": 11.035095528962739
+          },
+          "hold_mean_s": {
+            "mean": 15.533201893431732,
+            "std": 3.158106538559816
+          },
+          "n": 3,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 992.9636540179723,
+            "std": 34.83441617895302
+          },
+          "passenger_total_mean_s": {
+            "mean": 1291.365973960757,
+            "std": 44.05505878556236
+          },
+          "passenger_wait_mean_s": {
+            "mean": 298.4023199427845,
+            "std": 9.71227749992382
+          },
+          "return": {
+            "mean": -746556.8263032947,
+            "std": 7450.0402292901845
+          }
+        },
+        "RLPD-0.50": {
+          "completed_passenger_legs": {
+            "mean": 697.74,
+            "std": 7.565579951332217
+          },
+          "hold_mean_s": {
+            "mean": 14.703952848305429,
+            "std": 2.3309655902449555
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 982.3048704010413,
+            "std": 22.599103484369945
+          },
+          "passenger_total_mean_s": {
+            "mean": 1282.1908997083965,
+            "std": 29.83626808278145
+          },
+          "passenger_wait_mean_s": {
+            "mean": 299.8860293073551,
+            "std": 8.356051352043151
+          },
+          "return": {
+            "mean": -740083.509326475,
+            "std": 12199.768310428355
+          }
+        },
+        "RLPD-0.75": {
+          "completed_passenger_legs": {
+            "mean": 694.8333333333334,
+            "std": 5.80459588027741
+          },
+          "hold_mean_s": {
+            "mean": 14.591822958594678,
+            "std": 4.22518866847704
+          },
+          "n": 3,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 980.9901619592415,
+            "std": 35.30004779346033
+          },
+          "passenger_total_mean_s": {
+            "mean": 1280.959572475988,
+            "std": 38.02144741978649
+          },
+          "passenger_wait_mean_s": {
+            "mean": 299.9694105167464,
+            "std": 2.7304451769745195
+          },
+          "return": {
+            "mean": -739924.6028837522,
+            "std": 35289.60647334314
+          }
+        },
+        "RLPD-E10": {
+          "completed_passenger_legs": {
+            "mean": 695.58,
+            "std": 6.271921555631874
+          },
+          "hold_mean_s": {
+            "mean": 14.153264525847984,
+            "std": 1.496682389613797
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 973.3897186187799,
+            "std": 12.761337384444694
+          },
+          "passenger_total_mean_s": {
+            "mean": 1274.1667527868888,
+            "std": 11.97695801154576
+          },
+          "passenger_wait_mean_s": {
+            "mean": 300.7770341681089,
+            "std": 3.0203745048230224
+          },
+          "return": {
+            "mean": -732783.9886588538,
+            "std": 11675.72187760273
+          }
+        },
+        "RLPD-E10-UTD4": {
+          "completed_passenger_legs": {
+            "mean": 695.78,
+            "std": 4.817364424662101
+          },
+          "hold_mean_s": {
+            "mean": 13.7375114804379,
+            "std": 1.078182351274815
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 972.8544321381368,
+            "std": 12.64892444466509
+          },
+          "passenger_total_mean_s": {
+            "mean": 1275.1699471826305,
+            "std": 13.906028175245114
+          },
+          "passenger_wait_mean_s": {
+            "mean": 302.31551504449374,
+            "std": 3.033104366976513
+          },
+          "return": {
+            "mean": -701400.9875438712,
+            "std": 18228.56404347327
+          }
+        },
+        "WSRL": {
+          "completed_passenger_legs": {
+            "mean": 707.24,
+            "std": 7.044359445684185
+          },
+          "hold_mean_s": {
+            "mean": 10.77936004759124,
+            "std": 1.955671427121282
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 947.6478876266212,
+            "std": 19.05502666703555
+          },
+          "passenger_total_mean_s": {
+            "mean": 1247.5744617503901,
+            "std": 20.92964603939676
+          },
+          "passenger_wait_mean_s": {
+            "mean": 299.9265741237689,
+            "std": 4.099124130821812
+          },
+          "return": {
+            "mean": -730584.0080438287,
+            "std": 14757.535851585386
+          }
+        },
+        "WSRL-E10": {
+          "completed_passenger_legs": {
+            "mean": 702.28,
+            "std": 2.610938528575496
+          },
+          "hold_mean_s": {
+            "mean": 11.666659926664293,
+            "std": 1.457492632304515
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 954.3243550159095,
+            "std": 15.134469997755703
+          },
+          "passenger_total_mean_s": {
+            "mean": 1257.7173731612,
+            "std": 18.146229548774684
+          },
+          "passenger_wait_mean_s": {
+            "mean": 303.39301814529045,
+            "std": 6.541253708847087
+          },
+          "return": {
+            "mean": -778953.6265175465,
+            "std": 18358.97288873746
+          }
+        }
+      },
+      "record_coverage": {
+        "equal_native_person_and_leg_counts": 3220,
+        "mean_arrived_by_rule": {
+          "adaptive_headway": 12560.1,
+          "daganzo": 12555.4,
+          "heuristic_best": 12491.1,
+          "nohold": 12666,
+          "schedule_hold": 12672.1
+        },
+        "native_legs_range": [
+          612,
+          738
+        ],
+        "registered": 15079,
+        "traci_arrived_persons_range": [
+          12062,
+          12758
+        ]
+      },
+      "replicate_sets": 50,
+      "rows": 3220,
+      "seeds": [
+        42,
+        123,
+        456,
+        789,
+        1024,
+        2027,
+        2028,
+        2029,
+        2030,
+        2031
+      ],
+      "sha256": "c1ac31de1ab8d4f77d4b199c42d15e5f951a3e31683d387833dbf291c1e37297",
+      "source": "experiment_output/revision_hold_v3_20260718/analysis/full_episode_eval_data.csv",
+      "ten_seed_selected": {
+        "BC": {
+          "completed_passenger_legs": {
+            "mean": 711.6,
+            "std": 9.386692708297218
+          },
+          "hold_mean_s": {
+            "mean": 6.137089563658555,
+            "std": 3.4106117860032144
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 918.893861545096,
+            "std": 29.5394504283083
+          },
+          "passenger_total_mean_s": {
+            "mean": 1227.741808665207,
+            "std": 27.419967736446583
+          },
+          "passenger_wait_mean_s": {
+            "mean": 308.84794712011075,
+            "std": 5.026210032660459
+          },
+          "return": {
+            "mean": -1209223.22439318,
+            "std": 204750.5062464835
+          }
+        },
+        "CQL": {
+          "completed_passenger_legs": {
+            "mean": 701.24,
+            "std": 7.448019871079807
+          },
+          "hold_mean_s": {
+            "mean": 12.121032848247443,
+            "std": 3.54164626473268
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 945.7168261319799,
+            "std": 19.36276192552856
+          },
+          "passenger_total_mean_s": {
+            "mean": 1253.3245785005804,
+            "std": 19.05326934159923
+          },
+          "passenger_wait_mean_s": {
+            "mean": 307.6077523686005,
+            "std": 5.508992239253038
+          },
+          "return": {
+            "mean": -1017335.3017819143,
+            "std": 28608.63556634304
+          }
+        },
+        "OnlineSAC": {
+          "completed_passenger_legs": {
+            "mean": 673.6800000000001,
+            "std": 27.86596490344447
+          },
+          "hold_mean_s": {
+            "mean": 24.41938172203768,
+            "std": 8.381035340929348
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 1062.9700164025653,
+            "std": 56.0397404370282
+          },
+          "passenger_total_mean_s": {
+            "mean": 1361.2345161813603,
+            "std": 55.47261479812477
+          },
+          "passenger_wait_mean_s": {
+            "mean": 298.26449977879486,
+            "std": 3.7976393525059646
+          },
+          "return": {
+            "mean": -794659.0520641893,
+            "std": 32322.34861123381
+          }
+        },
+        "RE-SAC": {
+          "completed_passenger_legs": {
+            "mean": 699.26,
+            "std": 6.316090562998622
+          },
+          "hold_mean_s": {
+            "mean": 12.828523869835227,
+            "std": 1.4889243883366619
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 958.7018397778173,
+            "std": 15.923494616617564
+          },
+          "passenger_total_mean_s": {
+            "mean": 1260.4739689217706,
+            "std": 16.983857261312583
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.7721291439532,
+            "std": 1.9754002684307175
+          },
+          "return": {
+            "mean": -727431.857922932,
+            "std": 5256.4950258611025
+          }
+        },
+        "RLPD-0.25": {
+          "completed_passenger_legs": {
+            "mean": 699.7333333333333,
+            "std": 4.050102879351789
+          },
+          "hold_mean_s": {
+            "mean": 13.025086157814624,
+            "std": 2.451029646624615
+          },
+          "n": 3,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 968.6806327217844,
+            "std": 18.803518414756102
+          },
+          "passenger_total_mean_s": {
+            "mean": 1262.4327448543663,
+            "std": 18.73684804954093
+          },
+          "passenger_wait_mean_s": {
+            "mean": 293.752112132582,
+            "std": 1.8655220108627444
+          },
+          "return": {
+            "mean": -741916.5405675049,
+            "std": 1098.1060682872774
+          }
+        },
+        "RLPD-0.50": {
+          "completed_passenger_legs": {
+            "mean": 695.74,
+            "std": 6.6248018838301865
+          },
+          "hold_mean_s": {
+            "mean": 15.111702100171701,
+            "std": 2.5138404643118277
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 981.4798836542761,
+            "std": 23.05342495239144
+          },
+          "passenger_total_mean_s": {
+            "mean": 1282.7487442592958,
+            "std": 32.50251560781385
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.2688606050195,
+            "std": 9.884361384539138
+          },
+          "return": {
+            "mean": -729183.0325598646,
+            "std": 19676.271527355493
+          }
+        },
+        "RLPD-0.75": {
+          "completed_passenger_legs": {
+            "mean": 697.7666666666667,
+            "std": 2.7006172134038673
+          },
+          "hold_mean_s": {
+            "mean": 12.783034865248323,
+            "std": 2.567253873110263
+          },
+          "n": 3,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 963.2799824309219,
+            "std": 16.19893407051784
+          },
+          "passenger_total_mean_s": {
+            "mean": 1259.2083132246992,
+            "std": 17.636152125383312
+          },
+          "passenger_wait_mean_s": {
+            "mean": 295.9283307937774,
+            "std": 4.595589886644024
+          },
+          "return": {
+            "mean": -736652.8456119654,
+            "std": 30168.830945411417
+          }
+        },
+        "RLPD-E10": {
+          "completed_passenger_legs": {
+            "mean": 700.0,
+            "std": 5.364699432400654
+          },
+          "hold_mean_s": {
+            "mean": 12.67217536399694,
+            "std": 3.195329615945634
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 961.4509407841517,
+            "std": 21.902579135670205
+          },
+          "passenger_total_mean_s": {
+            "mean": 1260.0363679656307,
+            "std": 23.608429961842706
+          },
+          "passenger_wait_mean_s": {
+            "mean": 298.58542718147896,
+            "std": 2.685199155252356
+          },
+          "return": {
+            "mean": -726276.0533927811,
+            "std": 7248.962622923913
+          }
+        },
+        "RLPD-E10-UTD4": {
+          "completed_passenger_legs": {
+            "mean": 696.44,
+            "std": 4.386684397127323
+          },
+          "hold_mean_s": {
+            "mean": 13.392591942799385,
+            "std": 1.2517296356207765
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 971.6666212377555,
+            "std": 21.658865680119565
+          },
+          "passenger_total_mean_s": {
+            "mean": 1273.0465827560113,
+            "std": 24.59398594809131
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.3799615182558,
+            "std": 4.6373577560956205
+          },
+          "return": {
+            "mean": -695370.4765753939,
+            "std": 9160.221437575938
+          }
+        },
+        "WSRL": {
+          "completed_passenger_legs": {
+            "mean": 702.38,
+            "std": 9.453412082417678
+          },
+          "hold_mean_s": {
+            "mean": 13.69001317498288,
+            "std": 3.141074956520934
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 964.4115911797676,
+            "std": 18.43515844535186
+          },
+          "passenger_total_mean_s": {
+            "mean": 1266.3189664810618,
+            "std": 17.52755874952555
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.90737530129417,
+            "std": 3.6374626465993676
+          },
+          "return": {
+            "mean": -715695.4637472823,
+            "std": 10902.950307033409
+          }
+        },
+        "WSRL-E10": {
+          "completed_passenger_legs": {
+            "mean": 701.88,
+            "std": 3.344697295720523
+          },
+          "hold_mean_s": {
+            "mean": 11.524975556729213,
+            "std": 1.562633890637739
+          },
+          "n": 5,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 954.0154046634967,
+            "std": 16.099972672770985
+          },
+          "passenger_total_mean_s": {
+            "mean": 1260.7158844709743,
+            "std": 15.925648150857818
+          },
+          "passenger_wait_mean_s": {
+            "mean": 306.70047980747756,
+            "std": 2.0484663223280433
+          },
+          "return": {
+            "mean": -772987.2173924021,
+            "std": 18746.159959753735
+          }
+        }
+      },
+      "training_jobs": 51,
+      "transportation_baselines": {
+        "adaptive_headway": {
+          "completed_passenger_legs": {
+            "mean": 711.9,
+            "std": 4.954235000930461
+          },
+          "hold_mean_s": {
+            "mean": 6.222058166972433,
+            "std": 0.1685338547778
+          },
+          "n": 10,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 925.6598686845992,
+            "std": 16.263454103900084
+          },
+          "passenger_total_mean_s": {
+            "mean": 1232.0230037063998,
+            "std": 17.026526271237472
+          },
+          "passenger_wait_mean_s": {
+            "mean": 306.36313502180053,
+            "std": 3.570140672836195
+          },
+          "return": {
+            "mean": -731430.12508643,
+            "std": 22426.653343332822
+          }
+        },
+        "daganzo": {
+          "completed_passenger_legs": {
+            "mean": 708.1,
+            "std": 5.566766466171263
+          },
+          "hold_mean_s": {
+            "mean": 6.159009684335032,
+            "std": 0.2022913509226227
+          },
+          "n": 10,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 926.7670380359218,
+            "std": 18.640454297834566
+          },
+          "passenger_total_mean_s": {
+            "mean": 1228.1207446968929,
+            "std": 18.096652182461444
+          },
+          "passenger_wait_mean_s": {
+            "mean": 301.3537066609711,
+            "std": 4.5405646227810434
+          },
+          "return": {
+            "mean": -739124.4994339813,
+            "std": 19843.0269928723
+          }
+        },
+        "heuristic_best": {
+          "completed_passenger_legs": {
+            "mean": 706.1,
+            "std": 5.021066730398144
+          },
+          "hold_mean_s": {
+            "mean": 8.417090147798751,
+            "std": 0.3490080603887737
+          },
+          "n": 10,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 936.5362310259876,
+            "std": 17.465092862193742
+          },
+          "passenger_total_mean_s": {
+            "mean": 1235.8124707228721,
+            "std": 16.347338974050583
+          },
+          "passenger_wait_mean_s": {
+            "mean": 299.27623969688466,
+            "std": 3.9419133392729138
+          },
+          "return": {
+            "mean": -755663.5834236781,
+            "std": 38395.074785885416
+          }
+        },
+        "nohold": {
+          "completed_passenger_legs": {
+            "mean": 731.3,
+            "std": 4.595891885393109
+          },
+          "hold_mean_s": {
+            "mean": 0.0,
+            "std": 0.0
+          },
+          "n": 10,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 860.1052911991895,
+            "std": 15.228613830149925
+          },
+          "passenger_total_mean_s": {
+            "mean": 1171.1811111621998,
+            "std": 16.20785009042235
+          },
+          "passenger_wait_mean_s": {
+            "mean": 311.0758199630103,
+            "std": 2.684276502165365
+          },
+          "return": {
+            "mean": -1653989.1023955804,
+            "std": 51225.353841944336
+          }
+        },
+        "schedule_hold": {
+          "completed_passenger_legs": {
+            "mean": 732.4,
+            "std": 5.758086101783783
+          },
+          "hold_mean_s": {
+            "mean": 0.03133128345110765,
+            "std": 0.0007269679533506759
+          },
+          "n": 10,
+          "passenger_in_vehicle_mean_s": {
+            "mean": 856.4131395995045,
+            "std": 11.850955043090968
+          },
+          "passenger_total_mean_s": {
+            "mean": 1167.366275362146,
+            "std": 11.261196373591703
+          },
+          "passenger_wait_mean_s": {
+            "mean": 310.95313576264175,
+            "std": 3.3746750364802454
+          },
+          "return": {
+            "mean": -1636082.2528883312,
+            "std": 43034.371765806296
+          }
+        }
+      },
+      "validated_against_frozen_tables": true
+    },
+    "source_hashes": {
+      "agents/bus_spec.py": "50922d4ec3d80c0bb612c0fb4a93947a2364402a812b0e957644163a18e0242a",
+      "agents/model.py": "1e95b1a6c592fb3be56ecae84d366281b906a15516be0963800cefa3b87804a7",
+      "env/envs/sumo_gym_env.py": "493083d96aca5ab686294a47d43baeb70d8ce910cffe642137674110c70df8af",
+      "env/sumo_env/rl_bridge.py": "869cb6b79914587019ae22d445cccc836d08daaece7e466993d956e7f1ddc27e",
+      "eval_revision_metrics.py": "7c3a6c6c85bbbcb95ac4de1a38da7514b80a6d62727eb8bb56a454ff282e3f55",
+      "scripts/analyze_revision_results.py": "b448e93718c945aff5b402711ee147fc87fb8f9e96b08d1531f47247b162b7a8",
+      "scripts/train_wsrl_pipeline.py": "c7d2ed41187e4ba7e73305fcb5fecdfe2872801e76bb82c443fff05bf15e589a",
+      "train_offline_only.py": "c68f6a1a43899c038b87ef13beb658550101029f58f2633518cfa1b7c02d882b",
+      "train_wsrl.py": "c384a683624d1659ac8916713c1ee4510a3eca2929f587bed0ebcb1b68bf75a2"
+    }
+  }
+}
